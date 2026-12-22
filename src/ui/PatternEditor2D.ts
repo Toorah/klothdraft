@@ -1,4 +1,5 @@
-// Changed from upstream Atelier 3D: two-finger pan/pinch; touch taps act on release; seam colours moved to seamColors.ts.
+// Changed from upstream Atelier 3D: two-finger pan/pinch; touch taps act on release; seam colours moved to seamColors.ts;
+// reverse button for sewn edges.
 import type { FabricPreset, PatternPanel, PatternPoint, Seam, Vec2 } from '../types';
 import { seamColor } from '../pattern/seamColors';
 import { TouchPinch, type ClientPoint } from './touchPinch';
@@ -397,6 +398,7 @@ export class PatternEditor2D {
   private selectedPointIndex: number | null = null;
   private symmetryMode = false;
   private edgeLabelHits: EdgeLabelHit[] = [];
+  private reverseButton: { x: number; y: number; width: number; height: number } | null = null;
   private activeLengthInput: HTMLInputElement | null = null;
 
   constructor(container: HTMLElement, callbacks: PatternEditorCallbacks) {
@@ -928,6 +930,28 @@ export class PatternEditor2D {
     ctx.restore();
   }
 
+  /** Shown above the hint while a sewn edge is picked with the Seam tool. */
+  private drawReverseButton(ctx: CanvasRenderingContext2D, height: number): void {
+    this.reverseButton = null;
+    if (this.pickedSeams().length === 0) return;
+    const label = '⇄  Reverse sewing direction';
+    ctx.font = this.uiFont(13, 600);
+    const box = {
+      x: RULER_LEFT + 14,
+      y: height - 88,
+      width: ctx.measureText(label).width + 32,
+      height: 44,
+    };
+    this.reverseButton = box;
+    roundedRectPath(ctx, box.x, box.y, box.width, box.height, 10);
+    ctx.fillStyle = '#ffd166';
+    ctx.fill();
+    ctx.fillStyle = '#0b121b';
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(label, box.x + 16, box.y + box.height / 2);
+  }
+
   private drawHud(
     ctx: CanvasRenderingContext2D,
     width: number,
@@ -958,6 +982,7 @@ export class PatternEditor2D {
 
     const toolLabel = this.tool.toUpperCase();
     ctx.save();
+    this.drawReverseButton(ctx, height);
     ctx.font = this.uiFont(10.5, 600);
     const labelWidth = ctx.measureText(toolLabel).width;
     ctx.font = this.uiFont(10.5, 500);
@@ -2504,7 +2529,38 @@ export class PatternEditor2D {
     this.requestRender();
   }
 
+  /** Seams already sewn to the edge(s) picked with the Seam tool. */
+  private pickedSeams(): Seam[] {
+    const picked = this.pendingSeam;
+    if (this.tool !== 'seam' || !picked || this.pendingSeamB) return [];
+    return this.seams.filter(
+      (seam) =>
+        (seam.panelA === picked.panelId && picked.edges.includes(seam.edgeA)) ||
+        (seam.panelB === picked.panelId && picked.edges.includes(seam.edgeB)),
+    );
+  }
+
+  private reversePickedSeams(): void {
+    const picked = this.pendingSeam;
+    for (const seam of this.pickedSeams()) seam.reversed = !seam.reversed;
+    this.emitChange(true);
+    this.pendingSeam = picked; // emitting clears it; keep the edge picked so it can be flipped back
+    this.requestRender();
+  }
+
   private handleSeamClick(position: ScreenPoint, shiftKey: boolean): void {
+    const button = this.reverseButton;
+    if (
+      button &&
+      position.x >= button.x &&
+      position.x <= button.x + button.width &&
+      position.y >= button.y &&
+      position.y <= button.y + button.height
+    ) {
+      this.reversePickedSeams();
+      return;
+    }
+
     const hit = this.nearestEdgeAt(position.x, position.y, 12);
 
     if (!hit) {

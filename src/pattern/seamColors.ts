@@ -14,8 +14,8 @@ export function seamColor(seamIndex: number): string {
   return SEAM_COLORS[seamIndex % SEAM_COLORS.length]!;
 }
 
-/** Seam colour packed for a little-endian `unorm8x4` vertex attribute. */
-export function seamColorRgba8(seamIndex: number): number {
+/** Seam colour packed for a little-endian `unorm8x4` attribute; alpha carries the relative line width (0..1). */
+export function seamColorRgba8(seamIndex: number, width = 1): number {
   const rgb = parseInt(seamColor(seamIndex).slice(1), 16);
-  return ((0xff << 24) | ((rgb & 0xff) << 16) | (rgb & 0xff00) | (rgb >> 16)) >>> 0;
+  return ((Math.round(width * 255) << 24) | ((rgb & 0xff) << 16) | (rgb & 0xff00) | (rgb >> 16)) >>> 0;
 }
