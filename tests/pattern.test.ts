@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { DEFAULT_FABRICS } from '../src/fabric/presets';
 import { createBodiceALineDress, createSimpleTop } from '../src/pattern/presets';
 import { exportPanelsToSvg, importSvgToPanels } from '../src/pattern/svgIO';
+import { seamColorRgba8 } from '../src/pattern/seamColors';
 import { buildGarmentMesh } from '../src/pattern/triangulate';
 import type { PatternPanel, Seam } from '../src/types';
 
@@ -91,6 +92,23 @@ describe('pattern presets', () => {
 });
 
 describe('buildGarmentMesh', () => {
+  it('traces both edges of each seam in that seam\'s colour and leaves other edges out', () => {
+    const { panels, seams } = createSimpleTop();
+    const mesh = buildGarmentMesh(panels, [seams[1]!, seams[2]!], DEFAULT_FABRICS, 3);
+
+    const panelsByColor = new Map<number, Set<number>>();
+    for (let i = 0; i < mesh.seamLines.length; i += 3) {
+      const [a, b, color] = mesh.seamLines.subarray(i, i + 3) as unknown as [number, number, number];
+      expect(mesh.panelIds[a]).toBe(mesh.panelIds[b]);
+      panelsByColor.set(color, (panelsByColor.get(color) ?? new Set()).add(mesh.panelIds[a]!));
+    }
+    expect([...panelsByColor.keys()]).toEqual([seamColorRgba8(0), seamColorRgba8(1)]);
+    for (const ids of panelsByColor.values()) expect(ids.size).toBe(2);
+    expect(seamColorRgba8(0)).toBe(0xff727bff); // #ff7b72 as little-endian rgba8
+
+    expect(buildGarmentMesh(panels, [], DEFAULT_FABRICS, 3).seamLines).toHaveLength(0);
+  });
+
   it.each([
     ['3.0cm', 3.0],
     ['2.2cm', 2.2],

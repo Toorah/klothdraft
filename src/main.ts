@@ -1,6 +1,7 @@
 // Changed from upstream Atelier 3D: Duplicate Selected Panel menu item; copies are placed clear of other panels.
 // Atelier 3D — Multi-tab studio wiring 2D Pattern Editor, Avatar Measurements, Fabric Inspector,
 // Dropdown Menus, Project Storage, and 3D WebGPU NeDO Solver
+// Changed from upstream Atelier 3D: Seam Colours toggle.
 import type { AvatarMeasurements, FabricPreset, GarmentProject, PatternPanel, PlacementZone } from './types';
 import { createBodiceALineDress, createSimpleTop } from './pattern/presets';
 import { exportPanelsToSvg, importSvgToPanels } from './pattern/svgIO';
@@ -945,6 +946,13 @@ async function main(): Promise<void> {
     if (!viewport) return;
     viewport.heatmapMode = !viewport.heatmapMode;
     heatBtn.classList.toggle('active', viewport.heatmapMode);
+  });
+
+  const seamColorsBtn = document.getElementById('btn-seam-colors')!;
+  seamColorsBtn.addEventListener('click', () => {
+    if (!viewport) return;
+    viewport.showSeamColors = !viewport.showSeamColors;
+    seamColorsBtn.classList.toggle('active', viewport.showSeamColors);
   });
 
   const turnBtn = document.getElementById('btn-turntable')!;

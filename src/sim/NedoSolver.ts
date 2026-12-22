@@ -1,3 +1,4 @@
+// Changed from upstream Atelier 3D: seam line vertex buffer.
 // Atelier 3D — Multi-Panel Garment + Stitch + 3D SDF Texture WebGPU NeDO Solver
 import type { GarmentMeshData } from '../types';
 import type { LoadedAvatarSdf } from './avatarLoader';
@@ -28,6 +29,8 @@ export class NedoSolver {
   readonly colorBuf: GPUBuffer;
   readonly normalBuf: GPUBuffer; // aliases inertialBuf (holds smooth normals post-step)
   readonly indexBuf: GPUBuffer;
+  readonly seamLineBuf: GPUBuffer | null;
+  readonly numSeamLines: number;
 
   private simParamsBuf: GPUBuffer;
   private nnParamsBuf: GPUBuffer;
@@ -154,6 +157,8 @@ export class NedoSolver {
     this.uvBuf = this._buf(mesh.uvs, GPUBufferUsage.STORAGE);
     this.colorBuf = this._buf(mesh.vertexColors, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST);
     this.indexBuf = this._buf(mesh.indexBuffer, GPUBufferUsage.INDEX);
+    this.numSeamLines = mesh.seamLines.length / 3;
+    this.seamLineBuf = this.numSeamLines > 0 ? this._buf(mesh.seamLines, GPUBufferUsage.VERTEX) : null;
 
     this.massBuf = this._buf(mesh.vertexMass, S);
     this.facesBuf = this._buf(mesh.facesU32, S);
