@@ -396,6 +396,7 @@ html, body, #app {
   height: 100%;
   display: block;
   cursor: grab;
+  touch-action: none; /* Changed from upstream Atelier 3D: stops the browser taking over drags. */
 }
 #viewport-3d:active { cursor: grabbing; }
 
