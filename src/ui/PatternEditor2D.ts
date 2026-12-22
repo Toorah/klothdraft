@@ -1,4 +1,6 @@
+// Changed from upstream Atelier 3D: two-finger pan/pinch; touch taps act on release.
 import type { FabricPreset, PatternPanel, PatternPoint, Seam, Vec2 } from '../types';
+import { TouchPinch, type ClientPoint } from './touchPinch';
 
 export type EditorTool = 'select' | 'draw' | 'seam';
 
@@ -85,7 +87,13 @@ interface NoDrag {
   kind: 'none';
 }
 
-type DragState = NoDrag | PanDrag | VertexDrag | HandleDrag | PanelDrag;
+/** A touch that acts on release, so a second finger can still turn it into a pinch. */
+interface TapDrag {
+  kind: 'tap';
+  label?: EdgeLabelHit;
+}
+
+type DragState = NoDrag | TapDrag | PanDrag | VertexDrag | HandleDrag | PanelDrag;
 
 const RULER_TOP = 24;
 const RULER_LEFT = 40;
@@ -376,6 +384,13 @@ export class PatternEditor2D {
 
   private drag: DragState = { kind: 'none' };
   private activePointerId: number | null = null;
+  private readonly pinch = new TouchPinch();
+  /** State when the dragging finger landed, restored if the touch becomes a pinch. */
+  private touchStart: {
+    panels: PatternPanel[];
+    selectedPanelId: string | null;
+    selectedPointIndex: number | null;
+  } | null = null;
   private pointerScreen: ScreenPoint | null = null;
   private hoverEdge: EdgeHit | null = null;
 
@@ -1944,7 +1959,7 @@ export class PatternEditor2D {
   /*  Pointer interaction                                                     */
   /* ------------------------------------------------------------------------ */
 
-  private eventScreenPosition(event: MouseEvent): ScreenPoint {
+  private eventScreenPosition(event: ClientPoint): ScreenPoint {
     const rect = this.canvas.getBoundingClientRect();
     const width = rect.width > 0 ? rect.width : this.cssWidth;
     const height = rect.height > 0 ? rect.height : this.cssHeight;
@@ -1964,7 +1979,19 @@ export class PatternEditor2D {
   }
 
   private handlePointerDown = (event: PointerEvent): void => {
-    if (this.destroyed || this.activePointerId !== null) return;
+    if (this.destroyed) return;
+    const action = this.pinch.down(event, this.activePointerId);
+    if (action === 'ignore') return;
+    if (this.activePointerId !== null) this.cancelTouchDrag();
+    if (action === 'pinch') return;
+    const touch = event.pointerType === 'touch';
+    this.touchStart = touch
+      ? {
+          panels: this.panels.map(clonePanel),
+          selectedPanelId: this.selectedPanelId,
+          selectedPointIndex: this.selectedPointIndex,
+        }
+      : null;
     this.canvas.focus({ preventScroll: true });
     const position = this.eventScreenPosition(event);
     this.pointerScreen = position;
@@ -1976,6 +2003,12 @@ export class PatternEditor2D {
     }
     if (event.button !== 0) return;
 
+    if (touch && this.tool !== 'select') {
+      this.capturePointer(event);
+      this.drag = { kind: 'tap' };
+      this.requestRender();
+      return;
+    }
     if (this.tool === 'draw') {
       this.handleDrawClick(position);
       return;
@@ -1987,6 +2020,24 @@ export class PatternEditor2D {
 
     this.handleSelectPointerDown(event, position);
   };
+
+  /** Undo whatever the first finger did when a second finger or the pen takes over. */
+  private cancelTouchDrag(): void {
+    const { drag, touchStart } = this;
+    this.drag = { kind: 'none' };
+    this.activePointerId = null;
+    this.touchStart = null;
+    this.pointerScreen = null;
+    this.hoverEdge = null;
+    if (touchStart) {
+      if (drag.kind === 'vertex' || drag.kind === 'handle' || drag.kind === 'panel') {
+        this.panels = touchStart.panels;
+      }
+      this.selectPanel(touchStart.selectedPanelId);
+      this.selectedPointIndex = touchStart.selectedPointIndex;
+    }
+    this.requestRender();
+  }
 
   private beginPan(event: PointerEvent, position: ScreenPoint): void {
     this.capturePointer(event);
@@ -2219,7 +2270,12 @@ export class PatternEditor2D {
     const labelHit = this.hitEdgeLabel(position.x, position.y);
     if (labelHit) {
       event.preventDefault();
-      this.openEdgeLengthEditor(labelHit);
+      if (event.pointerType === 'touch') {
+        this.capturePointer(event);
+        this.drag = { kind: 'tap', label: labelHit };
+      } else {
+        this.openEdgeLengthEditor(labelHit);
+      }
       return;
     }
 
@@ -2539,6 +2595,18 @@ export class PatternEditor2D {
 
   private handlePointerMove = (event: PointerEvent): void => {
     if (this.destroyed) return;
+    const step = this.pinch.move(event);
+    if (step) {
+      const from = this.eventScreenPosition(step.from);
+      const to = this.eventScreenPosition(step.to);
+      this.panX += to.x - from.x;
+      this.panY += to.y - from.y;
+      this.zoomAt(to.x, to.y, step.scale);
+      this.requestRender();
+      return;
+    }
+    if (this.pinch.active) return;
+    if (this.activePointerId !== null && event.pointerId !== this.activePointerId) return;
     const position = this.eventScreenPosition(event);
     this.pointerScreen = position;
 
@@ -2662,12 +2730,19 @@ export class PatternEditor2D {
   }
 
   private handlePointerUp = (event: PointerEvent): void => {
+    if (this.pinch.up(event)) return;
     if (this.activePointerId !== null && event.pointerId !== this.activePointerId) {
       return;
     }
     const position = this.eventScreenPosition(event);
     this.pointerScreen = position;
+    const drag = this.drag;
     this.finishDrag();
+    if (drag.kind === 'tap') {
+      if (drag.label) this.openEdgeLengthEditor(drag.label);
+      else if (this.tool === 'draw') this.handleDrawClick(position);
+      else if (this.tool === 'seam') this.handleSeamClick(position, event.shiftKey);
+    }
     this.hoverEdge =
       this.tool === 'seam'
         ? this.nearestEdgeAt(position.x, position.y, EDGE_HIT_RADIUS + 1)
@@ -2677,6 +2752,7 @@ export class PatternEditor2D {
   };
 
   private handlePointerCancel = (event: PointerEvent): void => {
+    if (this.pinch.up(event)) return;
     if (this.activePointerId !== null && event.pointerId !== this.activePointerId) {
       return;
     }
@@ -2687,6 +2763,7 @@ export class PatternEditor2D {
   private finishDrag(): void {
     const drag = this.drag;
     this.drag = { kind: 'none' };
+    this.touchStart = null;
 
     if (this.activePointerId !== null) {
       try {
@@ -2807,6 +2884,7 @@ export class PatternEditor2D {
   private handleContextMenu = (event: MouseEvent): void => {
     if (this.destroyed || this.tool !== 'select') return;
     event.preventDefault();
+    if (this.pinch.active) return;
     const position = this.eventScreenPosition(event);
 
     // Right-click a vertex on the selected panel to delete it (if > 3 points)
@@ -3071,6 +3149,7 @@ export class PatternEditor2D {
 
   private emitChange(needsRemesh: boolean): void {
     if (this.destroyed) return;
+    this.touchStart = null;
     this.callbacks.onChange(
       this.panels.map(clonePanel),
       this.seams.map(cloneSeam),

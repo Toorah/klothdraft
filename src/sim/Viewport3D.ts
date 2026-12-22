@@ -1,8 +1,10 @@
 // Atelier 3D — 3D WebGPU Studio Viewport (Orbit + 3D Grab/Pin, Skinned MakeHuman Avatars, Fit Heatmap, PNG Snapshot)
+// Changed from upstream Atelier 3D: single-pointer drag tracking, two-finger pan/pinch.
 import type { AvatarMeasurements } from '../types';
 import { type AvatarGender } from './avatar';
 import { deformSkinnedVertices, SKINNED_VERTEX_STRIDE, type LoadedAvatarMesh } from './avatarLoader';
 import type { NedoSolver } from './NedoSolver';
+import { TouchPinch } from '../ui/touchPinch';
 import {
   getFigureColor,
   packStudioUniforms,
@@ -444,6 +446,8 @@ export class Viewport3D {
   }
 
   private _attachControls(): void {
+    const pinch = new TouchPinch();
+    let activeId: number | null = null;
     let dragging = false;
     let panMode = false;
     let lastX = 0;
@@ -476,7 +480,27 @@ export class Viewport3D {
       ];
     };
 
+    // Drop the current drag without committing it (a second finger or the pen took over).
+    const cancelDrag = () => {
+      if (arrangeDrag) {
+        const [dx, dy, dz] = arrangeDrag.totalDelta;
+        this.boundSolver?.translatePanel(arrangeDrag.panelIndex, -dx, -dy, -dz);
+        arrangeDrag = null;
+        this.canvas.style.cursor = this.tool === 'grab' ? 'crosshair' : 'grab';
+      }
+      dragging = false;
+      this.grab.active = false;
+      activeId = null;
+    };
+
     this.canvas.addEventListener('pointerdown', async (e) => {
+      const action = pinch.down(e, activeId);
+      if (action === 'ignore') return;
+      if (activeId !== null) cancelDrag();
+      if (action === 'pinch') return;
+      activeId = e.pointerId;
+      this.canvas.setPointerCapture(e.pointerId);
+
       // In Arrange mode (simulation paused), left-dragging a floating panel moves it on its hanging plane
       if (
         this.arrangeMode &&
@@ -526,7 +550,6 @@ export class Viewport3D {
           };
           this.onPanelSelect?.(panelIndex);
           this.canvas.style.cursor = 'grabbing';
-          this.canvas.setPointerCapture(e.pointerId);
           return;
         }
       }
@@ -565,23 +588,33 @@ export class Viewport3D {
             solver.togglePin(bestIdx, bestPos);
             return;
           }
+          if (activeId !== e.pointerId) return; // released during readPositions()
           this.grabDepth = bestT;
           this.grab.vertexIndex = bestIdx;
           this.grab.target = [...bestPos];
           this.grab.active = true;
-          this.canvas.setPointerCapture(e.pointerId);
           return;
         }
       }
 
+      if (activeId !== e.pointerId) return;
       dragging = true;
       panMode = e.button === 1;
       lastX = e.clientX;
       lastY = e.clientY;
-      this.canvas.setPointerCapture(e.pointerId);
     });
 
     this.canvas.addEventListener('pointermove', (e) => {
+      const step = pinch.move(e);
+      if (step) {
+        this.dist = Math.max(0.6, Math.min(3.8, this.dist / step.scale));
+        const metresPerPx =
+          (2 * this.dist * Math.tan(Math.PI / 8)) / Math.max(this.canvas.clientHeight, 1);
+        const dy = step.to.clientY - step.from.clientY;
+        this.targetY = Math.max(-0.8, Math.min(0.5, this.targetY + dy * metresPerPx));
+        return;
+      }
+      if (e.pointerId !== activeId) return;
       if (arrangeDrag && this.boundSolver) {
         const ray = this._screenRay(e.clientX, e.clientY);
         const hit = intersectPlane(ray, arrangeDrag.planePoint, arrangeDrag.planeNormal);
@@ -619,7 +652,10 @@ export class Viewport3D {
       }
     });
 
-    const endDrag = () => {
+    const endDrag = (e: PointerEvent) => {
+      pinch.up(e);
+      if (e.pointerId !== activeId) return;
+      activeId = null;
       if (arrangeDrag) {
         const { panelIndex, totalDelta } = arrangeDrag;
         arrangeDrag = null;
