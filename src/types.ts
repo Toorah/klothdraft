@@ -1,3 +1,4 @@
+// Changed from upstream Atelier 3D: seamLines in GarmentMeshData.
 // Shared domain contracts for Atelier 3D (OSS CLO 3D alternative powered by NeDO WebGPU)
 
 export interface Vec2 {
@@ -98,6 +99,7 @@ export interface GarmentMeshData {
   vertElemPtr: Uint32Array;      // numVerts + 1
   vertElemSlots: Uint32Array;    // combined face + hinge + stitch gradient CSR
   stitchesU32: Uint32Array;      // max(numStitches,1) * 2 (vA, vB)
+  seamLines: Uint32Array;        // sewn edge segments * 3 (vA, vB, rgba8 seam colour)
   // Per-face material params (so different panels can have different fabrics!)
   faceMu: Float32Array;          // numFaces
   faceBulk: Float32Array;        // numFaces

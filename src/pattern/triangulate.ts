@@ -1,3 +1,4 @@
+// Changed from upstream Atelier 3D: emits coloured seam line segments.
 // Pattern outline sampling, constrained Delaunay triangulation and garment
 // mesh assembly for the Atelier 3D solver.
 //
@@ -15,6 +16,7 @@ import type {
   Vec2,
   Vec3,
 } from '../types';
+import { seamColorRgba8 } from './seamColors';
 
 interface EdgeRange {
   edgeIdx: number;
@@ -423,6 +425,7 @@ function emptyMesh(): GarmentMeshData {
     vertElemPtr: new Uint32Array(1),
     vertElemSlots: new Uint32Array(0),
     stitchesU32: new Uint32Array(2),
+    seamLines: new Uint32Array(0),
     faceMu: new Float32Array(0),
     faceBulk: new Float32Array(0),
     faceSlope: new Float32Array(0),
@@ -595,13 +598,27 @@ export function buildGarmentMesh(
   const stitchValues: number[] = [];
   const seenStitches = new Set<string>();
 
-  for (const seam of seams) {
+  const seamLineValues: number[] = [];
+
+  for (const [seamIndex, seam] of seams.entries()) {
     const infoA = panelInfoByPanelId.get(seam.panelA);
     const infoB = panelInfoByPanelId.get(seam.panelB);
     if (!infoA || !infoB) continue;
     const rangeA = infoA.edgeRanges[seam.edgeA];
     const rangeB = infoB.edgeRanges[seam.edgeB];
     if (!rangeA || !rangeB || rangeA.count <= 0 || rangeB.count <= 0) continue;
+
+    const color = seamColorRgba8(seamIndex);
+    for (const [info, range] of [[infoA, rangeA], [infoB, rangeB]] as const) {
+      for (let k = 0; k < range.count; k += 1) {
+        const local = range.start + k;
+        seamLineValues.push(
+          info.globalStart + local,
+          info.globalStart + ((local + 1) % info.boundaryCount),
+          color,
+        );
+      }
+    }
 
     const intervals = Math.max(rangeA.count, rangeB.count);
     const pairCount = intervals + 1;
@@ -906,6 +923,7 @@ export function buildGarmentMesh(
     vertElemPtr,
     vertElemSlots,
     stitchesU32,
+    seamLines: new Uint32Array(seamLineValues),
     faceMu,
     faceBulk,
     faceSlope,

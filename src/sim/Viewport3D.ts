@@ -1,5 +1,5 @@
 // Atelier 3D — 3D WebGPU Studio Viewport (Orbit + 3D Grab/Pin, Skinned MakeHuman Avatars, Fit Heatmap, PNG Snapshot)
-// Changed from upstream Atelier 3D: single-pointer drag tracking, two-finger pan/pinch.
+// Changed from upstream Atelier 3D: single-pointer drag tracking, two-finger pan/pinch, seam colours.
 import type { AvatarMeasurements } from '../types';
 import { type AvatarGender } from './avatar';
 import { deformSkinnedVertices, SKINNED_VERTEX_STRIDE, type LoadedAvatarMesh } from './avatarLoader';
@@ -83,6 +83,7 @@ export class Viewport3D {
 
   // Pipelines
   private clothPipeline: GPURenderPipeline;
+  private seamLinePipeline: GPURenderPipeline;
   private staticPipeline: GPURenderPipeline;
   private backdropPipeline: GPURenderPipeline;
   private floorPipeline: GPURenderPipeline;
@@ -118,6 +119,7 @@ export class Viewport3D {
   showDressForm = true;
   turntable = false;
   heatmapMode = false;
+  showSeamColors = true;
   arrangeMode = false;
   tool: Viewport3DTool = 'orbit';
   onPanelSelect?: (panelIndex: number) => void;
@@ -266,6 +268,27 @@ export class Viewport3D {
       fragment: { module: mod, entryPoint: 'cloth_fs', targets: [{ format }] },
       primitive: { topology: 'triangle-list', cullMode: 'none' },
       depthStencil: { format: 'depth24plus', depthWriteEnabled: true, depthCompare: 'less' },
+    });
+
+    // --- Seam lines (one camera-facing quad per sewn edge segment) ---
+    this.seamLinePipeline = device.createRenderPipeline({
+      label: 'seam_line_render',
+      layout: clothLayout,
+      vertex: {
+        module: mod,
+        entryPoint: 'seam_line_vs',
+        buffers: [{
+          arrayStride: 12,
+          stepMode: 'instance',
+          attributes: [
+            { shaderLocation: 0, offset: 0, format: 'uint32x2' },
+            { shaderLocation: 1, offset: 8, format: 'unorm8x4' },
+          ],
+        }],
+      },
+      fragment: { module: mod, entryPoint: 'seam_line_fs', targets: [{ format }] },
+      primitive: { topology: 'triangle-strip', cullMode: 'none' },
+      depthStencil: { format: 'depth24plus', depthWriteEnabled: true, depthCompare: 'less-equal' },
     });
 
     // --- Shadow passes (depth-only, no fragment stage) ---
@@ -827,6 +850,12 @@ export class Viewport3D {
       rpass.setBindGroup(0, this.clothBG);
       rpass.setIndexBuffer(solver.indexBuf, 'uint32');
       rpass.drawIndexed(solver.numFaces * 3);
+
+      if (this.showSeamColors && solver.seamLineBuf) {
+        rpass.setPipeline(this.seamLinePipeline);
+        rpass.setVertexBuffer(0, solver.seamLineBuf);
+        rpass.draw(4, solver.numSeamLines);
+      }
     }
 
     rpass.end();

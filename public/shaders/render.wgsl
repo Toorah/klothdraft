@@ -1,3 +1,4 @@
+// Changed from upstream Atelier 3D: seam line pass.
 // Atelier 3D — Studio PBR: Smooth-Shaded Cloth + Fit/Tension Heatmap
 // + GPU Linear-Blend-Skinned MakeHuman Avatar (soft shadowed studio lighting)
 
@@ -342,6 +343,50 @@ fn cloth_fs(in: ClothVSOut, @builtin(front_facing) is_front: bool) -> @location(
 
     col = tonemap_gamma(col, studio.bg_top.w);
     return vec4<f32>(col, 1.0);
+}
+
+// ---------------------------------------------------------------------------
+// Seam lines: sewn edges in the same colours as the 2D editor
+// ---------------------------------------------------------------------------
+
+struct SeamLineOut {
+    @builtin(position) clip_pos: vec4<f32>,
+    @location(0) color: vec4<f32>,
+};
+
+@vertex
+fn seam_line_vs(
+    @builtin(vertex_index) vid: u32,
+    @location(0) ends: vec2<u32>,
+    @location(1) color: vec4<f32>,
+) -> SeamLineOut {
+    let a = positions[ends.x].xyz;
+    let b = positions[ends.y].xyz;
+    let along = (b - a) / max(length(b - a), 1e-6);
+    let at_b = (vid & 1u) == 1u;
+    let p = select(a, b, at_b);
+    let to_eye = cam.eye_pos.xyz - p;
+    let eye_dist = length(to_eye);
+    let view = to_eye / eye_dist;
+    let across = cross(along, view);
+    let side = across / max(length(across), 1e-4);
+
+    // Width scales with distance, so lines keep the same on-screen thickness.
+    let half_width = eye_dist * 0.0016;
+    let wp = p
+        + side * select(-half_width, half_width, vid >= 2u)
+        + along * select(-half_width, half_width, at_b) * 0.5 // close gaps on curves
+        + view * 0.005; // sit just in front of the cloth
+
+    var out: SeamLineOut;
+    out.clip_pos = cam.view_proj * vec4<f32>(wp, 1.0);
+    out.color = color;
+    return out;
+}
+
+@fragment
+fn seam_line_fs(in: SeamLineOut) -> @location(0) vec4<f32> {
+    return in.color;
 }
 
 // ---------------------------------------------------------------------------

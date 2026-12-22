@@ -1,5 +1,6 @@
-// Changed from upstream Atelier 3D: two-finger pan/pinch; touch taps act on release.
+// Changed from upstream Atelier 3D: two-finger pan/pinch; touch taps act on release; seam colours moved to seamColors.ts.
 import type { FabricPreset, PatternPanel, PatternPoint, Seam, Vec2 } from '../types';
+import { seamColor } from '../pattern/seamColors';
 import { TouchPinch, type ClientPoint } from './touchPinch';
 
 export type EditorTool = 'select' | 'draw' | 'seam';
@@ -100,17 +101,6 @@ const RULER_LEFT = 40;
 const HANDLE_HIT_RADIUS = 8;
 const VERTEX_HIT_RADIUS = 8;
 const EDGE_HIT_RADIUS = 10;
-
-const SEAM_COLORS = [
-  '#ff7b72',
-  '#64d2ff',
-  '#ffd166',
-  '#b79cff',
-  '#5fe3a1',
-  '#ff91d4',
-  '#f2a760',
-  '#8fb4ff',
-];
 
 const FONT_STACK =
   'system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif';
@@ -1268,7 +1258,7 @@ export class PatternEditor2D {
       if (!panelA || !panelB) continue;
       if (panelA.points.length < 2 || panelB.points.length < 2) continue;
 
-      const color = SEAM_COLORS[index % SEAM_COLORS.length] ?? '#8fb4ff';
+      const color = seamColor(index);
       const edgeA = modIndex(seam.edgeA, panelA.points.length);
       const edgeB = modIndex(seam.edgeB, panelB.points.length);
 
