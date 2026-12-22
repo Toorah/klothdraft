@@ -1,4 +1,4 @@
-// Changed from upstream Atelier 3D: emits coloured seam line segments.
+// Changed from upstream Atelier 3D: emits coloured seam lines and connectors.
 // Pattern outline sampling, constrained Delaunay triangulation and garment
 // mesh assembly for the Atelier 3D solver.
 //
@@ -620,19 +620,24 @@ export function buildGarmentMesh(
       }
     }
 
+    // The two mesh vertices sewn together at fraction `t` along the seam.
+    const sewnPair = (t: number): [number, number] => {
+      const tB = seam.reversed ? 1 - t : t;
+      const localA = (rangeA.start + Math.round(t * rangeA.count)) % infoA.boundaryCount;
+      const localB = (rangeB.start + Math.round(tB * rangeB.count)) % infoB.boundaryCount;
+      return [infoA.globalStart + localA, infoB.globalStart + localB];
+    };
+
+    const connectorColor = seamColorRgba8(seamIndex, 0.45);
+    for (const t of [0.1, 0.3, 0.5, 0.7, 0.9]) {
+      seamLineValues.push(...sewnPair(t), connectorColor);
+    }
+
     const intervals = Math.max(rangeA.count, rangeB.count);
     const pairCount = intervals + 1;
     for (let k = 0; k < pairCount; k += 1) {
       const t = pairCount <= 1 ? 0 : k / (pairCount - 1);
-      const tB = seam.reversed ? 1 - t : t;
-
-      const posA = Math.round(t * rangeA.count);
-      const localA = (rangeA.start + posA) % infoA.boundaryCount;
-      const idxA = infoA.globalStart + localA;
-
-      const posB = Math.round(tB * rangeB.count);
-      const localB = (rangeB.start + posB) % infoB.boundaryCount;
-      const idxB = infoB.globalStart + localB;
+      const [idxA, idxB] = sewnPair(t);
 
       if (idxA === idxB) continue;
       const key = idxA < idxB ? `${idxA}:${idxB}` : `${idxB}:${idxA}`;

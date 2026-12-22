@@ -346,7 +346,7 @@ fn cloth_fs(in: ClothVSOut, @builtin(front_facing) is_front: bool) -> @location(
 }
 
 // ---------------------------------------------------------------------------
-// Seam lines: sewn edges in the same colours as the 2D editor
+// Seam lines: sewn edges, and connectors between them, in the 2D editor's colours
 // ---------------------------------------------------------------------------
 
 struct SeamLineOut {
@@ -372,7 +372,7 @@ fn seam_line_vs(
     let side = across / max(length(across), 1e-4);
 
     // Width scales with distance, so lines keep the same on-screen thickness.
-    let half_width = eye_dist * 0.0016;
+    let half_width = eye_dist * 0.0016 * color.a;
     let wp = p
         + side * select(-half_width, half_width, vid >= 2u)
         + along * select(-half_width, half_width, at_b) * 0.5 // close gaps on curves
@@ -386,7 +386,7 @@ fn seam_line_vs(
 
 @fragment
 fn seam_line_fs(in: SeamLineOut) -> @location(0) vec4<f32> {
-    return in.color;
+    return vec4<f32>(in.color.rgb, 1.0);
 }
 
 // ---------------------------------------------------------------------------

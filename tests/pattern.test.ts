@@ -99,6 +99,7 @@ describe('buildGarmentMesh', () => {
     const panelsByColor = new Map<number, Set<number>>();
     for (let i = 0; i < mesh.seamLines.length; i += 3) {
       const [a, b, color] = mesh.seamLines.subarray(i, i + 3) as unknown as [number, number, number];
+      if (color >>> 24 !== 0xff) continue; // connector between the two edges
       expect(mesh.panelIds[a]).toBe(mesh.panelIds[b]);
       panelsByColor.set(color, (panelsByColor.get(color) ?? new Set()).add(mesh.panelIds[a]!));
     }
@@ -107,6 +108,33 @@ describe('buildGarmentMesh', () => {
     expect(seamColorRgba8(0)).toBe(0xff727bff); // #ff7b72 as little-endian rgba8
 
     expect(buildGarmentMesh(panels, [], DEFAULT_FABRICS, 3).seamLines).toHaveLength(0);
+  });
+
+  it('connects sewn vertices across a seam and crosses the connectors when it is reversed', () => {
+    const { panels, seams } = createSimpleTop();
+    const seam = seams[2]!;
+    const connectors = (reversed: boolean): Array<[number, number]> => {
+      const { seamLines, stitchesU32, panelIds } = buildGarmentMesh(
+        panels, [{ ...seam, reversed }], DEFAULT_FABRICS, 3,
+      );
+      const stitched = new Set<string>();
+      for (let i = 0; i < stitchesU32.length; i += 2) stitched.add(`${stitchesU32[i]}:${stitchesU32[i + 1]}`);
+      const out: Array<[number, number]> = [];
+      for (let i = 0; i < seamLines.length; i += 3) {
+        if (seamLines[i + 2]! >>> 24 === 0xff) continue;
+        const [a, b] = [seamLines[i]!, seamLines[i + 1]!];
+        expect(panelIds[a]).not.toBe(panelIds[b]);
+        expect(stitched.has(`${a}:${b}`)).toBe(true);
+        out.push([a, b]);
+      }
+      return out;
+    };
+
+    const plain = connectors(false);
+    const reversed = connectors(true);
+    expect(plain).toHaveLength(5);
+    expect(reversed.map(([a]) => a)).toEqual(plain.map(([a]) => a));
+    expect(reversed.map(([, b]) => b)).toEqual(plain.map(([, b]) => b).reverse());
   });
 
   it.each([
