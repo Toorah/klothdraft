@@ -1,3 +1,4 @@
+// Changed from upstream Atelier 3D: Duplicate Selected Panel menu item; copies are placed clear of other panels.
 // Atelier 3D — Multi-tab studio wiring 2D Pattern Editor, Avatar Measurements, Fabric Inspector,
 // Dropdown Menus, Project Storage, and 3D WebGPU NeDO Solver
 import type { AvatarMeasurements, FabricPreset, GarmentProject, PatternPanel, PlacementZone } from './types';
@@ -718,6 +719,12 @@ async function main(): Promise<void> {
     closeMenus();
     editor2d.mirrorSelectedPanel();
   });
+  document.getElementById('mi-duplicate')!.addEventListener('click', () => {
+    closeMenus();
+    const project = getProject();
+    const sel = project.panels.find((p) => p.id === project.selectedPanelId);
+    if (sel) insertPanelCopy(sel);
+  });
   document.getElementById('mi-delete-panel')!.addEventListener('click', () => {
     closeMenus();
     editor2d.deleteSelectedPanel();
@@ -763,24 +770,24 @@ async function main(): Promise<void> {
   }
 
   function pastePanel(): void {
-    if (!copiedPanel) return;
+    // Keep the clone on the clipboard so repeated pastes keep alternating Front / Back.
+    if (copiedPanel) copiedPanel = JSON.parse(JSON.stringify(insertPanelCopy(copiedPanel))) as PatternPanel;
+  }
+
+  /** Adds an unsewn copy of `source` to the active project and selects it. */
+  function insertPanelCopy(source: PatternPanel): PatternPanel {
     const project = getProject();
     pushUndoState();
-    const clone = JSON.parse(JSON.stringify(copiedPanel)) as PatternPanel;
+    const clone = JSON.parse(JSON.stringify(source)) as PatternPanel;
     clone.id = `panel-copy-${Date.now()}-${pasteSerial++}`;
-    clone.name = `${copiedPanel.name.replace(/\s+Copy(\s+\d+)?$/, '')} Copy`;
+    clone.name = `${source.name.replace(/\s+Copy(\s+\d+)?$/, '')} Copy`;
 
-    let minX = Infinity;
-    let maxX = -Infinity;
-    for (const pt of clone.points) {
-      if (pt.x < minX) minX = pt.x;
-      if (pt.x > maxX) maxX = pt.x;
+    // Place the copy to the right of every panel so it never lands on a neighbour.
+    const minX = Math.min(...clone.points.map((pt) => pt.x));
+    const rightEdge = Math.max(...project.panels.flatMap((p) => p.points.map((pt) => pt.x + p.canvasOffset.x)));
+    if (Number.isFinite(rightEdge - minX)) {
+      clone.canvasOffset.x = Math.round((rightEdge + 12 - minX) * 10) / 10;
     }
-    const widthCm = Number.isFinite(maxX - minX) ? Math.max(20, maxX - minX) : 40;
-    clone.canvasOffset = {
-      x: Math.round((clone.canvasOffset.x + widthCm + 12) * 10) / 10,
-      y: clone.canvasOffset.y,
-    };
 
     // Flip Front <-> Back automatically so duplicating a front bodice gives a ready-to-sew back panel
     if (clone.placement.zone === 'front') {
@@ -799,9 +806,6 @@ async function main(): Promise<void> {
       };
     }
 
-    // Advance clipboard offset so repeated Cmd+V pastes cleanly side-by-side
-    copiedPanel = JSON.parse(JSON.stringify(clone)) as PatternPanel;
-
     project.panels.push(clone);
     project.selectedPanelId = clone.id;
     normalizePanelFabrics(project.panels, project.fabrics);
@@ -809,6 +813,7 @@ async function main(): Promise<void> {
     editor2d.fitToView();
     scheduleAutosave();
     scheduleRemesh(80);
+    return clone;
   }
 
   window.addEventListener('keydown', (e) => {
