@@ -693,8 +693,7 @@ export class PatternEditor2D {
     if (degrees) this.transformSelection((-degrees * Math.PI) / 180, 1);
   }
 
-  public scaleSelection(percent: number): void {
-    const scale = percent / 100;
+  public scaleSelection(scale: number): void {
     if (scale !== 1 && scale >= SCALE_MIN && scale <= SCALE_MAX) this.transformSelection(0, scale);
   }
 
@@ -720,7 +719,22 @@ export class PatternEditor2D {
       this.screenOf(this.chosenMiddle()),
       '100',
       'New size in percent of the size now, from 10 to 1000',
-      (percent) => this.scaleSelection(percent),
+      (percent) => this.scaleSelection(percent / 100),
+    );
+  }
+
+  /** Scale the chosen pieces so that the selected edge gets the length typed in. */
+  public editScaleToEdge(): void {
+    const label = this.selectedEdgeLabel();
+    if (label) this.openScaleToLength(label);
+  }
+
+  private openScaleToLength(hit: EdgeLabelHit): void {
+    this.openNumberInput(
+      { x: hit.x + hit.w / 2, y: hit.y + hit.h / 2 },
+      hit.length.toFixed(1),
+      'Edge length in cm; everything chosen is scaled to match',
+      (length) => this.scaleSelection(length / hit.length),
     );
   }
 
@@ -984,12 +998,18 @@ export class PatternEditor2D {
   }
 
   public editSelectedEdgeLength(): void {
+    const label = this.selectedEdgeLabel();
+    if (label) this.openEdgeLengthEditor(label);
+  }
+
+  /** Length label of the selected edge, or its middle if the label has no room. */
+  private selectedEdgeLabel(): EdgeLabelHit | null {
     const panel = this.getSelectedPanel();
     const edge = this.pickedEdge();
-    if (!panel || !edge) return;
+    if (!panel || !edge) return null;
     const label = this.edgeLabelHits.find((hit) => hit.edgeIndex === edge.edgeIndex);
     const mid = this.screenOf(cubicPoint(this.segment(panel, edge.edgeIndex), 0.5));
-    this.openEdgeLengthEditor(
+    return (
       label ?? {
         panelId: panel.id,
         edgeIndex: edge.edgeIndex,
@@ -998,7 +1018,7 @@ export class PatternEditor2D {
         w: 0,
         h: 0,
         length: this.edgeLength(panel, edge.edgeIndex),
-      },
+      }
     );
   }
 
@@ -1506,6 +1526,7 @@ export class PatternEditor2D {
     const panel = this.getSelectedPanel();
     if (!panel) return;
     if (this.multiPiece) {
+      for (const chosen of this.chosenPanels()) this.drawEdgeLengths(ctx, chosen);
       this.drawTransformHandles(ctx);
       return;
     }
@@ -2803,6 +2824,10 @@ export class PatternEditor2D {
   }
 
   private openEdgeLengthEditor(hit: EdgeLabelHit): void {
+    if (this.multiPiece) {
+      this.openScaleToLength(hit);
+      return;
+    }
     this.openNumberInput(
       { x: hit.x + hit.w / 2, y: hit.y + hit.h / 2 },
       hit.length.toFixed(1),
@@ -2857,7 +2882,8 @@ export class PatternEditor2D {
       finished = true;
       const parsed = Number.parseFloat(input.value.trim().replace(',', '.'));
       this.closeEdgeLengthEditor();
-      if (Number.isFinite(parsed)) apply(parsed);
+      // The value shown is rounded, so leaving it as it was must not change anything.
+      if (Number.isFinite(parsed) && input.value !== value) apply(parsed);
       this.canvas.focus({ preventScroll: true });
     };
     const cancel = () => {

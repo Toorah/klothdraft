@@ -168,6 +168,7 @@ export class ActionBar {
         this.transformButtons();
       }
       this.severalButton(true);
+      if (group > 0) this.text('Tap an edge length to scale everything to it.', true);
     } else if (!piece) {
       this.text('Choose a piece to edit it.');
       this.severalButton(false);
@@ -182,7 +183,12 @@ export class ActionBar {
       });
     } else if (edge) {
       this.text(`Edge, ${edge.length} cm`);
-      this.button('Set length', () => editor.editSelectedEdgeLength());
+      this.button('Set length', () => editor.editSelectedEdgeLength(), {
+        title: 'Move one end of this edge; the other points stay where they are',
+      });
+      this.button('Scale to length', () => editor.editScaleToEdge(), {
+        title: 'Enter the length of this edge and scale the whole piece to match',
+      });
       this.button('Add point', () => editor.addPointToSelectedEdge(), { title: 'Double-click the edge' });
       this.button('Level edge', () => editor.levelSelectedEdge(), {
         disabled: edge.level,
