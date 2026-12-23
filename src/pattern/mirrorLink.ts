@@ -1,0 +1,62 @@
+// Linked mirrored pieces: two panels whose outlines are kept as left/right reflections of each other.
+// The link is mutual (each panel names the other in `mirrorId`), so a copy or a leftover id never counts as linked.
+import type { PanelPlacement, PatternPanel, PatternPoint } from '../types';
+
+export function findTwin(panels: PatternPanel[], panel: PatternPanel | undefined): PatternPanel | undefined {
+  if (!panel?.mirrorId) return undefined;
+  return panels.find((p) => p.id === panel.mirrorId && p.mirrorId === panel.id);
+}
+
+/** Reflect an outline across x = axisX. The point order is reversed to keep it counter-clockwise. */
+export function mirrorPoints(points: PatternPoint[], axisX = 0): PatternPoint[] {
+  return points
+    .map((source) => {
+      const point: PatternPoint = { x: 2 * axisX - source.x, y: source.y };
+      if (source.inHandle) point.outHandle = { x: -source.inHandle.x, y: source.inHandle.y };
+      if (source.outHandle) point.inHandle = { x: -source.outHandle.x, y: source.outHandle.y };
+      return point;
+    })
+    .reverse();
+}
+
+/** The index an edge gets when its outline of `count` points is mirrored (its own inverse). */
+export function mirrorEdge(edge: number, count: number): number {
+  return (((count - 2 - edge) % count) + count) % count;
+}
+
+/** Reflect a 3D placement across the body's centre plane. */
+export function mirrorPlacement(placement: PanelPlacement): PanelPlacement {
+  const { zone, position } = placement;
+  return {
+    zone: zone === 'left' ? 'right' : zone === 'right' ? 'left' : zone,
+    position: { ...position, x: -position.x },
+    rotationY: -placement.rotationY,
+    curvature: placement.curvature,
+  };
+}
+
+/**
+ * Give `twin` the mirrored 3D placement of `panel`. A front or back piece sitting on the centre
+ * line is first moved aside, because its twin would otherwise start in exactly the same place.
+ */
+export function placeTwin(panel: PatternPanel, twin: PatternPanel): void {
+  const { placement } = panel;
+  const xs = panel.points.map((p) => p.x * 0.01);
+  const facing = Math.cos(placement.rotationY);
+  if (Math.abs(facing) > 0.5 && Math.abs(placement.position.x) < (Math.max(...xs) - Math.min(...xs)) / 2) {
+    // The piece's right-hand edge ends up 1 cm from the centre line, as in the 2D layout.
+    const x = -Math.sign(facing) * (Math.max(...xs) + 0.01);
+    panel.placement = { ...placement, position: { ...placement.position, x } };
+  }
+  twin.placement = mirrorPlacement(panel.placement);
+}
+
+/** Copy the mirrored outline of `panel` onto its twin. */
+export function syncTwin(panel: PatternPanel, twin: PatternPanel): void {
+  twin.points = mirrorPoints(panel.points);
+  if (panel.pinnedEdges) {
+    twin.pinnedEdges = panel.pinnedEdges.map((edge) => mirrorEdge(edge, panel.points.length));
+  } else {
+    delete twin.pinnedEdges;
+  }
+}

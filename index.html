@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- Changed from upstream Atelier 3D: Duplicate Selected Panel menu item. -->
+<!-- Changed from upstream Atelier 3D: Duplicate Selected Panel, snapping and linked mirrored piece menu items. -->
 <html lang="en">
 <head>
   <!-- Changed from upstream Atelier 3D: Seam Colours toggle. -->
@@ -50,12 +50,16 @@
             </div>
             <div class="menu-sep"></div>
             <button class="menu-item menu-toggle" id="btn-symmetry"><span>Symmetry (M)</span><span class="check"></span></button>
+            <button class="menu-item menu-toggle" id="btn-mirror-pair"><span>Draw Mirrored Pair (L)</span><span class="check"></span></button>
+            <button class="menu-item menu-toggle" id="btn-snap"><span>Snapping (N)</span><span class="check"></span></button>
             <div class="menu-sep"></div>
             <button class="menu-item" id="mi-undo">Undo (⌘Z)</button>
             <button class="menu-item" id="mi-redo">Redo (⇧⌘Z)</button>
             <div class="menu-sep"></div>
             <button class="menu-item" id="mi-duplicate">Duplicate Selected Panel</button>
             <button class="menu-item" id="mi-mirror">Mirror Selected Panel</button>
+            <button class="menu-item" id="mi-link-mirror">Add Linked Mirrored Panel</button>
+            <button class="menu-item" id="mi-break-link">Break Mirror Link</button>
             <button class="menu-item" id="mi-delete-panel">Delete Selected Panel</button>
             <div class="menu-sep"></div>
             <button class="menu-item" id="mi-fit2d">Fit 2D View</button>
