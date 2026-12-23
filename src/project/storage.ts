@@ -307,7 +307,8 @@ export function parseFabric(value: unknown): FabricPreset | null {
 
   if (value.textureUrl !== undefined) {
     if (typeof value.textureUrl !== 'string') return null;
-    fabric.textureUrl = value.textureUrl;
+    // A web address would make the app contact that server; the app itself only saves embedded photos.
+    if (value.textureUrl.startsWith('data:')) fabric.textureUrl = value.textureUrl;
   }
 
   return fabric;

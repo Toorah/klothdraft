@@ -40,6 +40,18 @@ describe('fabric library', () => {
     expect(a.id).not.toBe(b.id);
   });
 
+  it('keeps embedded photos but not photos on another server', () => {
+    const library = loadLibrary();
+    const embedded = addFabricCopy(library, library[0]!, 'Embedded');
+    embedded.textureUrl = 'data:image/jpeg;base64,AAAA';
+    const remote = addFabricCopy(library, library[0]!, 'Remote');
+    remote.textureUrl = 'https://example.com/photo.jpg';
+    saveLibrary(library);
+    expect(loadLibrary().slice(-2).map((f) => f.textureUrl)).toEqual([embedded.textureUrl, undefined]);
+    expect(reopen(projectWith(library, remote.id)).fabrics.at(-1)).toMatchObject({ name: 'Remote' });
+    expect(reopen(projectWith(library, remote.id)).fabrics.at(-1)!.textureUrl).toBeUndefined();
+  });
+
   it('skips a damaged entry without losing the others', () => {
     const library = loadLibrary();
     const good = addFabricCopy(library, library[0]!, 'Good');

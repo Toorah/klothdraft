@@ -1,7 +1,37 @@
-import { defineConfig } from 'vite';
+// Changed from upstream Atelier 3D: writes the licences of everything bundled to licenses.txt.
+import { readFileSync } from 'node:fs';
+import { defineConfig, type Plugin } from 'vite';
+
+const PDFJS = 'node_modules/pdfjs-dist';
+const LICENSES: [title: string, file: string][] = [
+  ['This app, Atelier 3D (https://github.com/AtelierForAll/Atelier3d) and the NeDO solver weights (https://github.com/zhojyu/nedo)', 'LICENSE'],
+  ['PDF.js (https://github.com/mozilla/pdf.js)', `${PDFJS}/LICENSE`],
+  ['PDF.js: JBIG2 decoder', `${PDFJS}/wasm/LICENSE_JBIG2`],
+  ['PDF.js: JBIG2 decoder, wrapper', `${PDFJS}/wasm/LICENSE_PDFJS_JBIG2`],
+  ['PDF.js: OpenJPEG', `${PDFJS}/wasm/LICENSE_OPENJPEG`],
+  ['PDF.js: OpenJPEG, wrapper', `${PDFJS}/wasm/LICENSE_PDFJS_OPENJPEG`],
+  ['PDF.js: qcms', `${PDFJS}/wasm/LICENSE_QCMS`],
+  ['PDF.js: qcms, wrapper', `${PDFJS}/wasm/LICENSE_PDFJS_QCMS`],
+  ['PDF.js: character maps', `${PDFJS}/cmaps/LICENSE`],
+  ['PDF.js: Foxit fonts', `${PDFJS}/standard_fonts/LICENSE_FOXIT`],
+  ['PDF.js: Liberation Sans', `${PDFJS}/standard_fonts/LICENSE_LIBERATION`],
+  ['Archivo', 'node_modules/@fontsource-variable/archivo/LICENSE'],
+  ['Hanken Grotesk', 'node_modules/@fontsource-variable/hanken-grotesk/LICENSE'],
+  ['IBM Plex Sans', 'node_modules/@fontsource-variable/ibm-plex-sans/LICENSE'],
+];
+
+const licenses: Plugin = {
+  name: 'licenses',
+  apply: 'build',
+  generateBundle() {
+    const source = LICENSES.map(([title, file]) => `==== ${title} ====\n\n${readFileSync(file, 'utf8').trim()}\n`).join('\n\n');
+    this.emitFile({ type: 'asset', fileName: 'licenses.txt', source });
+  },
+};
 
 // A relative base keeps every asset URL valid both on localhost and when the
 // build is served from a GitHub Pages project sub-path (e.g. /atelier-3d/).
 export default defineConfig({
   base: './',
+  plugins: [licenses],
 });

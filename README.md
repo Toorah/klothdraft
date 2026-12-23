@@ -11,7 +11,7 @@ Working name. A sewing pattern app based on [Atelier 3D](https://github.com/Atel
 
 A lightweight, free, open-source **3D garment design & cloth simulation studio** running 100% in the browser on **WebGPU** — powered by a minimal WebGPU port of the [Neural Deformable Optimizer (NeDO)](https://github.com/zhojyu/nedo).
 
-Live app (GitHub Pages): **https://atelierforall.github.io/Atelier3d/** *(requires WebGPU: Chrome 113+, Edge, or Safari 18+)*
+Live app (GitHub Pages): **https://toorah.github.io/sewing-pattern-app/** *(requires WebGPU: Chrome 113+, Edge, or Safari 18+)*
 
 ## Ethos (Read this)
 
@@ -72,7 +72,9 @@ npm run build
 
 ## Acknowledgements & License
 
-- PDF pages are read with [PDF.js](https://github.com/mozilla/pdf.js) (Apache License 2.0).
+- PDF pages are read with [PDF.js](https://github.com/mozilla/pdf.js) (Apache License 2.0), including its image decoders (BSD, MIT, Apache 2.0), character maps (BSD) and stand-in fonts: Foxit (BSD) and Liberation Sans (GPL 2 with font exceptions).
+- Interface fonts: [Archivo](https://github.com/Omnibus-Type/Archivo), [Hanken Grotesk](https://github.com/marcologous/hanken-grotesk) and [IBM Plex Sans](https://github.com/IBM/plex) (SIL Open Font License 1.1).
 - Pretrained neural optimizer weights (`public/weights.bin`) and analytical cloth energy formulation are adapted from [Neural Deformable Optimizer (NeDO)](https://github.com/zhojyu/nedo) by Jingyu Zhou, Chenyang Zhou, Junjie Cao, Miles Macklin, and Anka He Chen (Apache License 2.0).
 - Realistic female & male full-body avatar meshes (`public/avatars/*.bin`, `*.sdf`) are baked from the [MakeHuman / MPFB2](https://github.com/makehumancommunity/mpfb2) base mesh and macrodetail targets (CC0 1.0 Public Domain).
-- Licensed under the [Apache License 2.0](LICENSE).
+- Based on [Atelier 3D](https://github.com/AtelierForAll/Atelier3d) by AtelierForAll. Licensed under the [Apache License 2.0](LICENSE).
+- The build puts all these licence texts in `licenses.txt` next to the app.
