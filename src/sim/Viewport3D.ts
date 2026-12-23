@@ -1,7 +1,7 @@
 // Atelier 3D — 3D WebGPU Studio Viewport (Orbit + 3D Grab/Pin, Skinned MakeHuman Avatars, Fit Heatmap, PNG Snapshot)
 // Changed from upstream Atelier 3D: single-pointer drag tracking, two-finger pan/pinch, seam colours, body-only view,
 // pen moves cloth while fingers move the view, sideways panning, front/side/back buttons,
-// move and turn handles on the selected piece.
+// move and turn handles on the selected piece; the garment can be unbound.
 import type { AvatarMeasurements } from '../types';
 import { type AvatarGender } from './avatar';
 import { deformSkinnedVertices, SKINNED_VERTEX_STRIDE, type LoadedAvatarMesh } from './avatarLoader';
@@ -666,7 +666,8 @@ export class Viewport3D {
       if (wantGrab && this.boundSolver) {
         const solver = this.boundSolver;
         const ray = this._screenRay(e.clientX, e.clientY);
-        const positions = await solver.readPositions();
+        const positions = await solver.readPositions().catch(() => null); // fails if the garment is rebuilt meanwhile
+        if (!positions || this.boundSolver !== solver) return;
         let bestIdx = -1;
         let bestScore = Infinity;
         let bestT = 1.5;
@@ -773,8 +774,10 @@ export class Viewport3D {
     }, { passive: false });
   }
 
-  bindSolver(solver: NedoSolver): void {
+  /** Pass null before destroying the solver, so taps do not read its cloth any more. */
+  bindSolver(solver: NedoSolver | null): void {
     this.boundSolver = solver;
+    if (!solver) return;
     const shadowView = this.shadowTex.createView();
     this.clothBG = this.device.createBindGroup({
       label: 'cloth_main_bg',

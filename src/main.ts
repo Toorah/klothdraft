@@ -366,6 +366,7 @@ async function main(): Promise<void> {
     }
     pendingRebuild = null;
     const project = getProject();
+    viewport.bindSolver(null);
     if (project.panels.length === 0) {
       solver?.destroy();
       solver = null;
