@@ -810,11 +810,11 @@ export function buildGarmentMesh(
     const local = info?.buttons.get(id);
     return local === undefined ? undefined : info!.globalStart + local;
   };
-  const buttonPairs = fastenings(panels).flatMap((f): Array<ButtonPair & { open: boolean; id: string; holeId: string }> => {
+  const buttonPairs = fastenings(panels).flatMap((f): Array<ButtonPair & { open: boolean; id: string }> => {
     const button = cornerOf(f.buttonPanel, f.button.id);
     const hole = cornerOf(f.holePanel, f.hole.id);
     if (button === undefined || hole === undefined) return [];
-    return [{ button, hole, open: !!f.button.open, id: f.button.id, holeId: f.hole.id }];
+    return [{ button, hole, open: !!f.button.open, id: f.button.id }];
   });
   separateStartLayers(positionValues, placedPieces, buttonPairs);
 
@@ -886,17 +886,17 @@ export function buildGarmentMesh(
     if (seam.zip) drawButton(sewnPair(sliderAt(seam))[0], DRAWN.slider, SLIDER_SIZE);
   }
 
-  // A closed button is drawn on top of its buttonhole.
-  const closed = new Map<string, number | null>();
-  for (const { button, hole, open, id, holeId } of buttonPairs) {
+  // A closed button is drawn on top of its buttonhole, which shows past its sides.
+  const closed = new Map<string, number>();
+  for (const { button, hole, open, id } of buttonPairs) {
     if (open || button === hole) continue;
     for (let k = 0; k < BUTTON_STITCHES; k += 1) stitchValues.push(button, hole);
-    closed.set(id, hole).set(holeId, null);
+    closed.set(id, hole);
   }
   for (const panel of panels) {
     for (const { id, kind, along, size } of panel.buttons ?? []) {
-      const vertex = closed.has(id) ? closed.get(id) : cornerOf(panel, id);
-      if (vertex === undefined || vertex === null) continue;
+      const vertex = closed.get(id) ?? cornerOf(panel, id);
+      if (vertex === undefined) continue;
       drawButton(vertex, kind === 'button' ? DRAWN.button : along ? DRAWN.along : DRAWN.across, size);
     }
   }

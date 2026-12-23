@@ -49,7 +49,10 @@ describe('buttons', () => {
     expect(open.positions).toEqual(closed.positions);
     expect(open.facesU32).toEqual(closed.facesU32);
     expect(open.numStitches).toBe(closed.numStitches - 3 * 4);
-    expect(closed.buttons.length / 3).toBe(3); // the button hides its buttonhole
+    expect(closed.buttons.length / 3).toBe(6);
+    const corners = (mesh: typeof open) => new Set(mesh.buttons.filter((_, i) => i % 3 === 0)).size;
+    expect(corners(closed)).toBe(3); // each button lies on its buttonhole
+    expect(corners(open)).toBe(6);
     expect(open.buttons.length / 3).toBe(6);
     const sewn = (mesh: typeof open) => new Set(buildCollisionMesh(mesh).weld).size;
     expect(sewn(open)).toBe(sewn(closed) + 3);
@@ -65,7 +68,7 @@ describe('buttons', () => {
       points: [{ x: x - 1, y: y - 1 }, { x: x + 1, y: y - 1 }, { x: x + 1, y: y + 1 }, { x: x - 1, y: y + 1 }],
     }];
     const mesh = build(jacket);
-    expect(mesh.buttons.length / 3).toBe(3 - 2 + 2);
+    expect(mesh.buttons.length / 3).toBe(6 - 2);
   });
 
   it('come loose when the buttonhole is gone', () => {
