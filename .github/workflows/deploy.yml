@@ -1,6 +1,6 @@
 name: Deploy to GitHub Pages
 
-# Changed from upstream Atelier 3D: manual runs only, so pushes to this private repo never publish a site.
+# Changed from upstream Atelier 3D: manual runs only, so pushes never publish a site; build number.
 on:
   workflow_dispatch:
 
@@ -32,6 +32,8 @@ jobs:
 
       - name: Build
         run: npm run build
+        env:
+          BUILD_NUMBER: ${{ github.run_number }}
 
       - name: Configure Pages
         uses: actions/configure-pages@v5

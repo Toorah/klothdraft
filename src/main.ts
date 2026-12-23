@@ -6,7 +6,7 @@
 // open projects; reference file behind the pieces, and pieces made from it; move and turn handles in 3D;
 // switches for the sewing marks, also when printing; all open tabs return after a reload;
 // choice of design and light or dark; shortcuts run from the table in ui/shortcuts.ts;
-// buttons and zippers that open and close.
+// buttons and zippers that open and close; build number and list of changes.
 import type { AvatarMeasurements, FabricPreset, GarmentProject, PatternPanel, PlacementZone, SheetReference } from './types';
 import { createBodiceALineDress, createSimpleTop } from './pattern/presets';
 import { closedButtons, closureState, renewButtons, setAllOpen } from './pattern/closures';
@@ -28,6 +28,7 @@ import {
 import { FabricPanel } from './ui/FabricPanel';
 import { ActionBar } from './ui/ActionBar';
 import { AvatarPanel } from './ui/AvatarPanel';
+import { initChangeList } from './ui/changeList';
 import { openReference } from './ui/referenceSource';
 import { PatternEditor2D, type EditorTool } from './ui/PatternEditor2D';
 import { attachStaticKeys, fillShortcutList, pressShortcut } from './ui/shortcuts';
@@ -1248,6 +1249,7 @@ async function main(): Promise<void> {
     if (!e.altKey) pressShortcut(e);
   });
 
+  initChangeList(closeMenus);
   attachStaticKeys();
   fillShortcutList(document.getElementById('shortcut-list')!);
   const shortcutsModal = document.getElementById('shortcuts-modal')!;

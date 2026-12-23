@@ -1,5 +1,5 @@
 /* Changed from upstream Atelier 3D: layout per mode, larger targets, colours moved to theme.css;
-   compact desktop layout. */
+   compact desktop layout; list of changes. */
 * { box-sizing: border-box; margin: 0; padding: 0; }
 [hidden] { display: none !important; }
 
@@ -327,6 +327,14 @@ kbd { color: var(--muted); font: inherit; white-space: nowrap; }
 .shortcut-list section { break-inside: avoid; margin-bottom: 20px; }
 .shortcut-list h3 { margin-bottom: 4px; font-size: var(--text-m); font-weight: 600; }
 .shortcut-row { display: flex; justify-content: space-between; gap: 16px; padding: 4px 0; }
+
+/* Build number and list of changes */
+.build-name { margin-left: auto; padding-left: 16px; color: var(--muted); }
+.changes-card { width: 560px; max-height: calc(100vh - 48px); grid-template-rows: auto minmax(0, 1fr) auto; }
+.change-list { outline: none; overflow-y: auto; line-height: 1.45; }
+.change-list h3 { margin-bottom: 4px; font-size: var(--text-m); font-weight: 600; }
+.change-list ul { margin-bottom: 20px; padding-left: 20px; }
+.change-list li { padding: 3px 0; }
 
 @media not all and (any-pointer: coarse) {
   .touch-only { display: none; }
