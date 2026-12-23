@@ -106,14 +106,14 @@ export class ActionBar {
       this.button('Cancel', () => editor.cancel(), { title: 'Discard this line (Esc)' });
       return;
     }
-    if (!sheet.hidden) this.text(`Sheet is ${sheet.size}. To correct that, draw a line over a written length.`, true);
+    if (!sheet.hidden) this.text(`Reference is ${sheet.size}. To correct that, draw a line over a known length.`, true);
     if (sheet.pageCount > 1) {
       this.button('Previous page', () => callbacks.onSheetPage(sheet.page - 1), { disabled: sheet.page === 1 });
       this.text(`Page ${sheet.page} of ${sheet.pageCount}`);
       this.button('Next page', () => callbacks.onSheetPage(sheet.page + 1), { disabled: sheet.page === sheet.pageCount });
     }
-    this.button(sheet.hidden ? 'Show sheet' : 'Hide sheet', () => callbacks.onSheetHidden(!sheet.hidden));
-    this.button('Remove sheet', () => callbacks.onSheetRemove());
+    this.button(sheet.hidden ? 'Show reference' : 'Hide reference', () => callbacks.onSheetHidden(!sheet.hidden));
+    this.button('Remove reference', () => callbacks.onSheetRemove());
   }
 
   /** Asks for the real length of the reference line, starting from its present length. */
@@ -153,7 +153,7 @@ export class ActionBar {
     });
     suggest();
     this.host.append(input, unit);
-    this.button('Set size', apply, { primary: true, title: 'Resize the sheet to match (Enter)' });
+    this.button('Set size', apply, { primary: true, title: 'Resize the reference to match (Enter)' });
     this.button('Cancel', () => this.editor.cancel(), { title: 'Discard this line (Esc)' });
     input.focus();
     input.select();

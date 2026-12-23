@@ -1,5 +1,5 @@
-// Keeps imported PDF files in IndexedDB. They are too big for the localStorage autosave.
-const DB_NAME = 'atelier3d-pdf';
+// Keeps imported reference files in IndexedDB. They are too big for the localStorage autosave.
+const DB_NAME = 'atelier3d-references';
 const STORE = 'files';
 
 async function run<T>(mode: IDBTransactionMode, action: (store: IDBObjectStore) => IDBRequest<T>): Promise<T> {
@@ -21,18 +21,18 @@ async function run<T>(mode: IDBTransactionMode, action: (store: IDBObjectStore) 
   }
 }
 
-export async function putPdf(file: Blob): Promise<string> {
-  const id = `pdf-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+export async function putReferenceFile(file: Blob): Promise<string> {
+  const id = `ref-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
   await run('readwrite', (store) => store.put(file, id));
   return id;
 }
 
-export function getPdf(id: string): Promise<Blob | undefined> {
+export function getReferenceFile(id: string): Promise<Blob | undefined> {
   return run<Blob | undefined>('readonly', (store) => store.get(id));
 }
 
 /** Delete every stored file except `keepId`. */
-export async function prunePdfs(keepId: string | undefined): Promise<void> {
+export async function pruneReferenceFiles(keepId: string | undefined): Promise<void> {
   const ids = await run('readonly', (store) => store.getAllKeys());
   for (const id of ids) if (id !== keepId) await run('readwrite', (store) => store.delete(id));
 }

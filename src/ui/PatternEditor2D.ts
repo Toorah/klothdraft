@@ -1,7 +1,7 @@
 // Changed from upstream Atelier 3D: two-finger pan/pinch; touch taps act on release; seam colours moved to seamColors.ts;
 // reverse button for sewn edges; optional snapping; linked mirrored pieces; colours and font come from theme.css;
 // hints moved out of the canvas; finger and pen rules; selectable edges; public actions for ActionBar.ts;
-// PDF sheet behind the pieces, sized with a reference line.
+// reference sheet behind the pieces, sized with a reference line.
 import type { FabricPreset, PatternPanel, PatternPoint, PlacementZone, Seam, SheetReference, Vec2 } from '../types';
 import { findTwin, mirrorEdge, mirrorPoints, placeTwin, syncTwin } from '../pattern/mirrorLink';
 import { scaleSheetToLine, sheetSize, CM_PER_POINT } from '../pattern/reference';

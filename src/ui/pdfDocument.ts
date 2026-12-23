@@ -1,6 +1,7 @@
-// Opens PDF files with pdf.js. Loaded on demand, because pdf.js is bigger than the rest of the app.
-import { getDocument, GlobalWorkerOptions, type PDFDocumentProxy } from 'pdfjs-dist';
+// Opens PDF files with pdf.js.
+import { getDocument, GlobalWorkerOptions } from 'pdfjs-dist';
 import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
+import type { ReferenceSource } from './referenceSource';
 
 GlobalWorkerOptions.workerSrc = workerUrl;
 
@@ -26,10 +27,28 @@ class BundledDataFactory {
   }
 }
 
-export async function openPdf(file: Blob): Promise<PDFDocumentProxy> {
-  return getDocument({
+export async function openPdf(file: Blob): Promise<ReferenceSource> {
+  const doc = await getDocument({
     data: new Uint8Array(await file.arrayBuffer()),
     BinaryDataFactory: BundledDataFactory,
     useWorkerFetch: false,
   }).promise;
+  return {
+    pageCount: doc.numPages,
+    async openPage(number) {
+      const page = await doc.getPage(number);
+      const { width, height } = page.getViewport({ scale: 1 });
+      return {
+        width,
+        height,
+        render: (canvas, x, y, zoom) =>
+          page.render({
+            canvas,
+            viewport: page.getViewport({ scale: zoom }),
+            transform: [1, 0, 0, 1, -x * zoom, -y * zoom],
+          }),
+      };
+    },
+    close: () => void doc.loadingTask.destroy(),
+  };
 }

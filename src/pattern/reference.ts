@@ -1,7 +1,7 @@
-// Geometry of the PDF sheet shown behind the pattern pieces.
+// Geometry of the reference sheet shown behind the pattern pieces.
 import type { SheetReference, Vec2 } from '../types';
 
-/** PDF pages are measured in points, 72 to the inch. */
+/** Reference pages are measured in points, 72 to the inch. */
 export const CM_PER_POINT = 2.54 / 72;
 
 const MIN_SCALE = 1e-3;

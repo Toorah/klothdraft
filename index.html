@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- Changed from upstream Atelier 3D: separate Pattern, Fit, Mannequin and Fabrics modes; Duplicate piece; Seam colours toggle; snapping and linked mirrored pieces; back icon; PDF reference sheet. -->
+<!-- Changed from upstream Atelier 3D: separate Pattern, Fit, Mannequin and Fabrics modes; Duplicate piece; Seam colours toggle; snapping and linked mirrored pieces; back icon; reference files. -->
 <html lang="en">
 <head>
   <meta charset="utf-8" />
@@ -43,8 +43,8 @@
           <button class="menu-item" id="mi-save-proj">Save project</button>
           <div class="menu-sep"></div>
           <button class="menu-item" id="mi-print-pdf">Print pattern at full size…</button>
-          <button class="menu-item" id="mi-import-svg">Import SVG…</button>
-          <button class="menu-item" id="mi-import-pdf">Import PDF to draft over…</button>
+          <button class="menu-item" id="mi-import-svg">Import SVG as pieces…</button>
+          <button class="menu-item" id="mi-import-reference">Import Reference…</button>
           <button class="menu-item" id="mi-export-svg">Export SVG</button>
           <button class="menu-item" id="mi-snapshot">Save picture of 3D view</button>
         </div>
@@ -64,7 +64,7 @@
       </div>
 
       <input id="svg-file-input" type="file" accept=".svg,image/svg+xml" hidden />
-      <input id="pdf-file-input" type="file" accept=".pdf,application/pdf" hidden />
+      <input id="reference-file-input" type="file" accept=".pdf,.svg,application/pdf,image/*" hidden />
       <input id="proj-file-input" type="file" accept=".json,.atelier.json" hidden />
     </header>
 
@@ -80,7 +80,7 @@
             <button class="btn quiet tool" data-tool="select" title="Select and edit (V)"><svg><use href="#i-select" /></svg>Select</button>
             <button class="btn quiet tool" data-tool="draw" title="Draw a new piece (P)"><svg><use href="#i-draw" /></svg>Draw</button>
             <button class="btn quiet tool" data-tool="seam" title="Join two edges with a seam (S)"><svg><use href="#i-seam" /></svg>Sew</button>
-            <button class="btn quiet tool" id="btn-sheet" data-tool="sheet" title="Set the size of the PDF sheet (R)" hidden><svg><use href="#i-sheet" /></svg>PDF sheet</button>
+            <button class="btn quiet tool" id="btn-sheet" data-tool="sheet" title="Set the size of the reference (R)" hidden><svg><use href="#i-sheet" /></svg>Reference</button>
           </div>
           <button class="btn quiet tool" id="btn-symmetry" aria-pressed="false" title="Edit both halves of a piece together (M)"><svg><use href="#i-symmetry" /></svg>Symmetry</button>
           <button class="btn quiet tool" id="btn-mirror-pair" aria-pressed="false" title="Draw a piece together with its linked mirror image (L)"><svg><use href="#i-pair" /></svg>Mirror pair</button>

@@ -1,14 +1,13 @@
-// Draws the reference PDF behind the pattern pieces: the visible part at screen resolution, and the
+// Draws the reference behind the pattern pieces: the visible part at screen resolution, and the
 // whole page at a fixed resolution to fill in while the view moves.
-import type { PDFDocumentProxy, PDFPageProxy, RenderTask } from 'pdfjs-dist';
 import type { SheetReference } from '../types';
-import { CM_PER_POINT } from '../pattern/reference';
-import { getPdf } from '../project/pdfStore';
+import { getReferenceFile } from '../project/referenceStore';
+import { openReference, type ReferencePage, type ReferenceSource } from './referenceSource';
 
 const OVERVIEW_PIXELS = 2000;
 const DETAIL_DELAY_MS = 150;
 
-/** Part of the page as an image; the rectangle is in PDF points from the top-left corner of the page. */
+/** Part of the page as an image; the rectangle is in points from the top-left corner of the page. */
 interface Tile {
   image: HTMLCanvasElement;
   x: number;
@@ -27,12 +26,6 @@ interface View {
   dpr: number;
 }
 
-/** Page size of the given page, in cm as stored in the file. */
-export async function pageSize(doc: PDFDocumentProxy, page: number): Promise<{ pageWidth: number; pageHeight: number }> {
-  const viewport = (await doc.getPage(page)).getViewport({ scale: 1 });
-  return { pageWidth: viewport.width * CM_PER_POINT, pageHeight: viewport.height * CM_PER_POINT };
-}
-
 /** Turn black lines on white paper into light lines on nothing, keeping the hue of coloured lines. */
 export function paperToOverlay(data: Uint8ClampedArray): void {
   for (let i = 0; i < data.length; i += 4) {
@@ -48,14 +41,14 @@ export function paperToOverlay(data: Uint8ClampedArray): void {
 
 export class SheetLayer {
   private wanted = '';
-  private doc: PDFDocumentProxy | null = null;
-  private docFileId = '';
-  private page: PDFPageProxy | null = null;
+  private source: ReferenceSource | null = null;
+  private sourceFileId = '';
+  private page: ReferencePage | null = null;
   private overview: Tile | null = null;
   private detail: Tile | null = null;
   private detailKey = '';
   private detailTimer: number | undefined;
-  private detailTask: RenderTask | null = null;
+  private detailTask: ReturnType<ReferencePage['render']> | null = null;
 
   constructor(
     private readonly redraw: () => void,
@@ -111,26 +104,25 @@ export class SheetLayer {
 
   destroy(): void {
     this.show(null);
-    void this.doc?.loadingTask.destroy();
-    this.doc = null;
+    this.source?.close();
+    this.source = null;
   }
 
   private async load(ref: SheetReference, wanted: string): Promise<void> {
-    if (this.docFileId !== ref.fileId) {
-      const file = await getPdf(ref.fileId);
-      if (!file) throw new Error('The PDF is no longer stored on this device');
-      const { openPdf } = await import('./pdfDocument');
-      const doc = await openPdf(file);
+    if (this.sourceFileId !== ref.fileId) {
+      const file = await getReferenceFile(ref.fileId);
+      if (!file) throw new Error('The file is no longer stored on this device');
+      const source = await openReference(file);
       if (this.wanted !== wanted) {
-        void doc.loadingTask.destroy();
+        source.close();
         return;
       }
-      void this.doc?.loadingTask.destroy();
-      this.doc = doc;
-      this.docFileId = ref.fileId;
+      this.source?.close();
+      this.source = source;
+      this.sourceFileId = ref.fileId;
     }
-    const page = await this.doc!.getPage(ref.page);
-    const { width, height } = page.getViewport({ scale: 1 });
+    const page = await this.source!.openPage(ref.page);
+    const { width, height } = page;
     const { tile, task } = this.render(page, 0, 0, width, height, OVERVIEW_PIXELS / Math.max(width, height));
     await task.promise;
     if (this.wanted !== wanted) return;
@@ -173,15 +165,11 @@ export class SheetLayer {
     }, DETAIL_DELAY_MS);
   }
 
-  private render(page: PDFPageProxy, x: number, y: number, w: number, h: number, zoom: number) {
+  private render(page: ReferencePage, x: number, y: number, w: number, h: number, zoom: number) {
     const image = document.createElement('canvas');
     image.width = Math.max(1, Math.ceil(w * zoom));
     image.height = Math.max(1, Math.ceil(h * zoom));
-    const task = page.render({
-      canvas: image,
-      viewport: page.getViewport({ scale: zoom }),
-      transform: [1, 0, 0, 1, -x * zoom, -y * zoom],
-    });
+    const task = page.render(image, x, y, zoom);
     const tile: Tile = { image, x, y, w: image.width / zoom, h: image.height / zoom };
     return { tile, task };
   }

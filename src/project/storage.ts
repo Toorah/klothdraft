@@ -1,5 +1,5 @@
 // Changed from upstream Atelier 3D: reads the mirrorId of linked mirrored pieces; saves only the added fabrics a project uses;
-// reads the reference PDF sheet.
+// reads the reference sheet.
 // Local autosave persistence for Atelier 3D garment projects.
 //
 // The on-disk format is a plain GarmentProject with a top-level `version`

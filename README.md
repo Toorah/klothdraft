@@ -44,7 +44,7 @@ Four modes (keys `1` to `4`): **Pattern** (fullscreen 2D), **Fit** (2D next to 3
 
 All colours, fonts and sizes are in `src/theme.css`.
 
-**File > Import PDF to draft over** shows a page of a PDF pattern behind the pieces. With the **PDF sheet** tool (`R`), draw a line over a length written on the sheet and enter that length to size the sheet. The pieces keep their size. The PDF stays on the device and is included in saved project files.
+**File > Import Reference** shows a PDF page, an SVG or an image behind the pieces. With the **Reference** tool (`R`), draw a line over a known length and enter that length to size the reference. The pieces keep their size. The file stays on the device and is included in saved project files.
 
 ## Local Development
 

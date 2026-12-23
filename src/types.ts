@@ -117,7 +117,7 @@ export interface AvatarMeasurements {
   heightCm: number; // default 168 (F) / 178 (M)
 }
 
-/** A page of an imported PDF shown behind the pieces to draft over. The file itself is in project/pdfStore.ts. */
+/** A page of an imported PDF or image shown behind the pieces. The file itself is in project/referenceStore.ts. */
 export interface SheetReference {
   fileId: string;
   name: string;
@@ -141,6 +141,6 @@ export interface GarmentProject {
   avatarGender?: 'female' | 'male';
   measurements?: AvatarMeasurements;
   reference?: SheetReference;
-  /** The PDF of `reference` as a data URL. Only in saved project files, never in the autosave. */
+  /** The file of `reference` as a data URL. Only in saved project files, never in the autosave. */
   referenceFile?: string;
 }

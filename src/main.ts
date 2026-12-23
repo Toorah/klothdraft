@@ -3,11 +3,12 @@
 // Dropdown Menus, Project Storage, and 3D WebGPU NeDO Solver
 // Changed from upstream Atelier 3D: Seam Colours toggle; snapping and linked mirrored pieces; separate workspace modes;
 // messages shown in any mode; pen and finger controls; piece actions in ActionBar.ts; fabric library shared by all
-// open projects; PDF sheet to draft over.
+// open projects; reference file behind the pieces.
 import type { AvatarMeasurements, FabricPreset, GarmentProject, PatternPanel, PlacementZone, SheetReference } from './types';
 import { createBodiceALineDress, createSimpleTop } from './pattern/presets';
 import { exportPanelsToSvg, importSvgToPanels } from './pattern/svgIO';
 import { exportPanelsToPdf, planPdfTiles, type PaperFormat } from './pattern/pdfExport';
+import { CM_PER_POINT } from './pattern/reference';
 import { findTwin, placeTwin } from './pattern/mirrorLink';
 import { buildGarmentMesh } from './pattern/triangulate';
 import { isBuiltInFabric } from './fabric/presets';
@@ -21,7 +22,7 @@ import {
 import { FabricPanel } from './ui/FabricPanel';
 import { ActionBar } from './ui/ActionBar';
 import { AvatarPanel } from './ui/AvatarPanel';
-import { pageSize } from './ui/SheetLayer';
+import { openReference } from './ui/referenceSource';
 import { PatternEditor2D, type EditorTool } from './ui/PatternEditor2D';
 import { getDefaultMeasurements, measurementScales, type AvatarGender } from './sim/avatar';
 import { loadAvatar, type LoadedAvatar } from './sim/avatarLoader';
@@ -29,7 +30,7 @@ import { computeSkinMatrices, evaluateSkeletalClip } from './sim/skeleton';
 import { NedoSolver, type NedoShaderBundle } from './sim/NedoSolver';
 import { Viewport3D } from './sim/Viewport3D';
 import type { FigureFinishId, StudioSceneId } from './sim/studioScenes';
-import { blobToDataUrl, dataUrlToBlob, getPdf, prunePdfs, putPdf } from './project/pdfStore';
+import { blobToDataUrl, dataUrlToBlob, getReferenceFile, pruneReferenceFiles, putReferenceFile } from './project/referenceStore';
 import { loadAutosave, parseProjectJson, saveAutosave, serializeProject } from './project/storage';
 
 interface GarmentTab {
@@ -182,7 +183,7 @@ async function main(): Promise<void> {
   };
   const saved = loadAutosave();
   // Files of projects that were closed or replaced before this visit.
-  prunePdfs(saved?.reference?.fileId).catch((err) => console.error('PDF storage:', err));
+  pruneReferenceFiles(saved?.reference?.fileId).catch((err) => console.error('Reference storage:', err));
   let initialProject: GarmentProject;
   if (saved) {
     const known = library.length;
@@ -568,12 +569,12 @@ async function main(): Promise<void> {
       const before = getProject().reference!.scale;
       changeSheet(sheet);
       hideNotice();
-      // A big change can push the sheet out of view.
+      // A big change can push the reference out of view.
       if (sheet.scale > before * 1.5 || sheet.scale < before / 1.5) editor2d.fitToView();
     },
     onSheetError(error) {
-      console.error('PDF sheet:', error);
-      showNotice('The PDF sheet of this project could not be shown. Import the PDF again.');
+      console.error('Reference:', error);
+      showNotice('The reference of this project could not be shown. Import the file again.');
     },
     onSelectPanel(panelId) {
       getProject().selectedPanelId = panelId;
@@ -753,7 +754,7 @@ async function main(): Promise<void> {
     svgInput.value = '';
   });
 
-  // PDF sheet behind the pieces
+  // Reference file behind the pieces
   function changeSheet(sheet: SheetReference | undefined): void {
     pushUndoState();
     getProject().reference = sheet;
@@ -764,51 +765,55 @@ async function main(): Promise<void> {
   async function showSheetPage(page: number): Promise<void> {
     const sheet = getProject().reference!;
     try {
-      const file = await getPdf(sheet.fileId);
-      if (!file) throw new Error('The PDF is no longer stored on this device');
-      const size = await readPdfPage(file, page);
+      const file = await getReferenceFile(sheet.fileId);
+      if (!file) throw new Error('The file is no longer stored on this device');
+      const size = await readReferencePage(file, page);
       if (getProject().reference === sheet) changeSheet({ ...sheet, ...size, page });
     } catch (err) {
-      console.error('PDF page:', err);
-      showNotice('That page of the PDF could not be read.');
+      console.error('Reference page:', err);
+      showNotice('That page could not be read.');
     }
   }
 
-  async function readPdfPage(file: Blob, page: number) {
-    const { openPdf } = await import('./ui/pdfDocument');
-    const doc = await openPdf(file);
+  async function readReferencePage(file: Blob, number: number) {
+    const source = await openReference(file);
     try {
-      return { ...(await pageSize(doc, page)), pageCount: doc.numPages };
+      const page = await source.openPage(number);
+      return {
+        pageWidth: page.width * CM_PER_POINT,
+        pageHeight: page.height * CM_PER_POINT,
+        pageCount: source.pageCount,
+      };
     } finally {
-      void doc.loadingTask.destroy();
+      source.close();
     }
   }
 
-  const pdfInput = document.getElementById('pdf-file-input') as HTMLInputElement;
-  document.getElementById('mi-import-pdf')!.addEventListener('click', () => {
+  const referenceInput = document.getElementById('reference-file-input') as HTMLInputElement;
+  document.getElementById('mi-import-reference')!.addEventListener('click', () => {
     closeMenus();
-    pdfInput.click();
+    referenceInput.click();
   });
-  pdfInput.addEventListener('change', async () => {
-    const file = pdfInput.files?.[0];
-    pdfInput.value = '';
+  referenceInput.addEventListener('change', async () => {
+    const file = referenceInput.files?.[0];
+    referenceInput.value = '';
     if (!file) return;
     const project = getProject();
-    let page: Awaited<ReturnType<typeof readPdfPage>>;
+    let page: Awaited<ReturnType<typeof readReferencePage>>;
     try {
-      page = await readPdfPage(file, 1);
+      page = await readReferencePage(file, 1);
     } catch (err) {
-      console.error('PDF import:', err);
+      console.error('Reference import:', err);
       const locked = err instanceof Error && err.name === 'PasswordException';
-      showNotice(locked ? 'That PDF needs a password. Import a copy without one.' : 'That file could not be read as a PDF.');
+      showNotice(locked ? 'That PDF needs a password. Import a copy without one.' : 'That file could not be read. Use a PDF, an SVG or an image such as PNG or JPG.');
       return;
     }
     let fileId: string;
     try {
-      fileId = await putPdf(file);
+      fileId = await putReferenceFile(file);
     } catch (err) {
-      console.error('PDF storage:', err);
-      showNotice('This device could not store the PDF. Its browser storage may be full.');
+      console.error('Reference storage:', err);
+      showNotice('This device could not store the file. Its browser storage may be full.');
       return;
     }
     if (getProject() !== project) return;
@@ -905,9 +910,9 @@ async function main(): Promise<void> {
       delete parsed.referenceFile;
       if (reference && referenceFile) {
         try {
-          reference.fileId = await putPdf(await dataUrlToBlob(referenceFile));
+          reference.fileId = await putReferenceFile(await dataUrlToBlob(referenceFile));
         } catch (err) {
-          console.error('PDF storage:', err); // the sheet then reports itself missing
+          console.error('Reference storage:', err); // the reference then reports itself missing
         }
       }
       openNewTab(parsed);
@@ -926,12 +931,12 @@ async function main(): Promise<void> {
     let referenceFile: string | undefined;
     if (project.reference) {
       try {
-        const file = await getPdf(project.reference.fileId);
-        if (!file) throw new Error('The PDF is no longer stored on this device');
+        const file = await getReferenceFile(project.reference.fileId);
+        if (!file) throw new Error('The file is no longer stored on this device');
         referenceFile = await blobToDataUrl(file);
       } catch (err) {
-        console.error('PDF storage:', err);
-        showNotice('The project was saved without its PDF sheet, which could not be read.');
+        console.error('Reference storage:', err);
+        showNotice('The project was saved without its reference, which could not be read.');
       }
     }
     downloadText(`${slug || 'garment'}.atelier.json`, serializeProject({ ...project, referenceFile }), 'application/json');
