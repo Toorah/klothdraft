@@ -50,3 +50,13 @@ export function wrapJacket(belt: boolean): { panels: PatternPanel[]; seams: Seam
   }
   return { panels, seams };
 }
+
+/** The jacket with three buttons on the right front and buttonholes above them on the left front. */
+export function buttonedJacket(): ReturnType<typeof wrapJacket> {
+  const jacket = wrapJacket(false);
+  const [, right, left] = jacket.panels;
+  const heights = [-22, -10, 0];
+  right!.buttons = heights.map((y, i) => ({ id: `b${i}`, kind: 'button', at: { x: 0, y }, size: 1.5, hole: `h${i}` }));
+  left!.buttons = heights.map((y, i) => ({ id: `h${i}`, kind: 'hole', at: { x: 0, y }, size: 1.8 }));
+  return jacket;
+}

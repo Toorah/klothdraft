@@ -3,9 +3,21 @@
 // hints moved out of the canvas; finger and pen rules; selectable edges; public actions for ActionBar.ts;
 // reference sheet behind the pieces, sized with a reference line; rotating, scaling and choosing several pieces;
 // pieces made from outlines in the reference; point types that link the two curve handles;
-// edges turned into curves through sampled points; seam allowance, darts, notches and grainlines; lines, holes and darts inside pieces.
-import type { EdgeMarks, FabricPreset, InnerLine, PatternPanel, PatternPoint, PlacementZone, Seam, SheetReference, Vec2 } from '../types';
+// edges turned into curves through sampled points; seam allowance, darts, notches and grainlines; lines, holes and darts inside pieces;
+// buttons, buttonholes and zippers.
+import type { ButtonMark, EdgeMarks, FabricPreset, InnerLine, PatternPanel, PatternPoint, PlacementZone, Seam, SheetReference, Vec2 } from '../types';
 import { allEdges, allPoints, edgeEnd, flipPoints, mapLines, minPoints, placeOf, setLines } from '../pattern/innerLines';
+import {
+  BUTTON_SIZE,
+  buttonShape,
+  fastenings,
+  HOLE_EXTRA,
+  isJoinedAt,
+  mapButtons,
+  setButtons,
+  setOpen,
+  sliderAt,
+} from '../pattern/closures';
 import { canSewShut, dartSize, dartTips, newDart, openHoles, resizeDart } from '../pattern/holes';
 import { placementRotation, rotate } from '../pattern/placement';
 import { placeOnLines } from '../pattern/patch';
@@ -44,11 +56,12 @@ import { SheetLayer } from './SheetLayer';
 import { isLightTheme, themeValue, themeFont } from './theme';
 import { TouchPinch, type ClientPoint } from './touchPinch';
 
-export type EditorTool = 'select' | 'draw' | 'line' | 'seam' | 'curve' | 'sheet';
+export type EditorTool = 'select' | 'draw' | 'line' | 'seam' | 'button' | 'curve' | 'sheet';
 
 export interface PatternEditorCallbacks {
   onSelectPanel(panelId: string | null): void;
-  onChange(panels: PatternPanel[], seams: Seam[], needsRemesh: boolean): void;
+  /** `needsRemesh` is 'closures' if a closure was opened or closed and nothing else changed. */
+  onChange(panels: PatternPanel[], seams: Seam[], needsRemesh: boolean | 'closures'): void;
   /** Called after every redraw with what is picked now. */
   onContext(context: EditorContext): void;
   /** A finger tapped the canvas while fingers only move the view. */
@@ -79,6 +92,12 @@ export interface EditorContext {
   /** The picked notch or dart. `distance` is measured from the nearer end of its edge; `legs` are the sides of a dart. */
   mark: { kind: MarkRef['kind']; distance: string; width: string; legs: [string, string] } | null;
   shownMarks: MarkKind[];
+  /** The picked button or buttonhole. `open` is null if it is not paired; `outside` if it is not on the cloth. */
+  button: { kind: ButtonMark['kind']; size: string; along: boolean; open: boolean | null; outside: boolean } | null;
+  /** What the Button tool has so far. */
+  buttonStart: ButtonMark['kind'] | null;
+  /** The seam on the picked edge, if it is a zipper; `opening` is how much is undone when it is open. */
+  zip: { open: boolean; opening: string } | null;
   seam: { picked: number; other: number; sewn: boolean; multi: boolean };
   /** The edge being turned into a curve, or null while it is still to be chosen. */
   curve: {
@@ -181,7 +200,7 @@ interface HandleDrag {
 /** The chosen pieces before they are rotated or scaled together around `pivot`, each centred on its middle. */
 interface TransformStart {
   pivot: Vec2;
-  pieces: { panelId: string; points: PatternPoint[]; lines?: InnerLine[]; offset: Vec2; bodyTurn: number; mirrorTurn: number; grain: number }[];
+  pieces: { panelId: string; points: PatternPoint[]; lines?: InnerLine[]; buttons?: ButtonMark[]; twinButtons?: ButtonMark[]; offset: Vec2; bodyTurn: number; mirrorTurn: number; grain: number }[];
 }
 
 interface TransformDrag extends TransformStart {
@@ -198,6 +217,14 @@ interface MarkDrag {
   kind: 'mark';
   handle: MarkHandle;
   /** From the pointer to the handle (cm). */
+  grab: Vec2;
+  moved: boolean;
+}
+
+/** A button or buttonhole; `grab` goes from the pointer to its middle (cm). */
+interface ButtonDrag {
+  kind: 'button';
+  id: string;
   grab: Vec2;
   moved: boolean;
 }
@@ -269,7 +296,7 @@ interface LineDrag {
   kind: 'line';
 }
 
-type DragState = NoDrag | TapDrag | LineDrag | SampleDrag | PanDrag | VertexDrag | HandleDrag | PanelDrag | TransformDrag | MarkDrag | InnerDrag;
+type DragState = NoDrag | TapDrag | LineDrag | SampleDrag | PanDrag | VertexDrag | HandleDrag | PanelDrag | TransformDrag | MarkDrag | InnerDrag | ButtonDrag;
 
 const RULER_TOP = 24;
 const RULER_LEFT = 40;
@@ -298,6 +325,7 @@ const NEW_DART = { width: 2, length: 8 };
 const NEW_INNER_DART = { width: 3, length: 24 };
 const MARK_STEP = 0.5;
 const MAX_ALLOWANCE = 10;
+const MAX_BUTTON = 10;
 /** Gap between the two pieces of a new mirrored pair (cm). */
 const PAIR_GAP = 4;
 /** Cm. Smaller closed outlines in a reference are letters and marks, not pieces. */
@@ -481,6 +509,7 @@ function clonePanel(panel: PatternPanel): PatternPanel {
     placement: { ...panel.placement, position: { ...panel.placement.position } },
   };
   setLines(out, mapLines(panel.lines, (points) => points.map(clonePoint)));
+  setButtons(out, mapButtons(panel.buttons, (points) => points.map(clonePoint)));
   if (panel.pinnedEdges) out.pinnedEdges = panel.pinnedEdges.slice();
   if (panel.mirrorId) out.mirrorId = panel.mirrorId;
   if (panel.mirrorTurn) out.mirrorTurn = panel.mirrorTurn;
@@ -565,6 +594,9 @@ export class PatternEditor2D {
   /** Edge picked with the Select tool; `count` goes stale when points are added or removed. */
   private selectedEdge: (EdgeHit & { count: number }) | null = null;
   private selectedMark: MarkRef | null = null;
+  private selectedButton: string | null = null;
+  /** First half of a pair for the Button tool: a button on the piece, or a new one at `at`. */
+  private buttonStart: { panelId: string; at: Vec2; button?: ButtonMark } | null = null;
   private shownMarks: ReadonlySet<MarkKind> = new Set();
   private pointerType = 'mouse';
   private pressedAt: ScreenPoint | null = null;
@@ -683,6 +715,7 @@ export class PatternEditor2D {
     this.nextPanelNumber = nextPanelNumberFor(this.panels);
     this.draftPoints = [];
     this.curve = null;
+    this.buttonStart = null;
     this.pendingSeam = null;
     this.hoverEdge = null;
     this.drag = { kind: 'none' };
@@ -718,6 +751,7 @@ export class PatternEditor2D {
     this.sheetLine = [];
     this.draftPoints = [];
     this.curve = null;
+    this.buttonStart = null;
     this.pendingSeam = null;
     this.hoverEdge = null;
     this.drag = { kind: 'none' };
@@ -766,6 +800,7 @@ export class PatternEditor2D {
 
     panel.points = mirrorPoints(panel.points);
     setLines(panel, mapLines(panel.lines, flipPoints));
+    setButtons(panel, mapButtons(panel.buttons, flipPoints));
     setGrain(panel, Math.PI - grainOf(panel));
     this.selectedMark = null;
     const twin = findTwin(this.panels, panel);
@@ -773,6 +808,7 @@ export class PatternEditor2D {
       if (piece.mirrorTurn) piece.mirrorTurn = -piece.mirrorTurn;
       if (piece.placement.turn) piece.placement.turn = -piece.placement.turn;
     }
+    if (twin) setButtons(twin, mapButtons(twin.buttons, flipPoints));
 
     if (panel.pinnedEdges) {
       panel.pinnedEdges = panel.pinnedEdges.map((edge) => mirrorEdge(edge, count));
@@ -783,7 +819,10 @@ export class PatternEditor2D {
       for (const seam of this.seams) {
         if (seam.panelA === id) {
           seam.edgeA = mirrorEdge(seam.edgeA, count);
-          if (seam.edgeA < count) seam.reversed = !seam.reversed;
+          if (seam.edgeA < count) {
+            seam.reversed = !seam.reversed;
+            if (seam.zip) seam.zip = { ...seam.zip, from: seam.zip.from === 'start' ? 'end' : 'start' };
+          }
         }
         if (seam.panelB === id) {
           seam.edgeB = mirrorEdge(seam.edgeB, count);
@@ -854,6 +893,7 @@ export class PatternEditor2D {
     this.selectedPointIndex = null;
     this.selectedEdge = null;
     this.selectedMark = null;
+    this.selectedButton = null;
     this.requestRender();
   }
 
@@ -906,6 +946,8 @@ export class PatternEditor2D {
         panelId: panel.id,
         points: panel.points,
         lines: panel.lines,
+        buttons: panel.buttons,
+        twinButtons: findTwin(this.panels, panel)?.buttons,
         offset: panel.canvasOffset,
         bodyTurn: panel.placement.turn ?? 0,
         mirrorTurn: panel.mirrorTurn ?? 0,
@@ -921,6 +963,7 @@ export class PatternEditor2D {
       const [offset] = turnPoints([{ x: start.offset.x - pivot.x, y: start.offset.y - pivot.y }], angle, scale);
       panel.points = turnPoints(start.points, angle, scale);
       setLines(panel, mapLines(start.lines, (points) => turnPoints(points, angle, scale)));
+      setButtons(panel, mapButtons(start.buttons, (points) => turnPoints(points, angle, scale)));
       panel.canvasOffset = { x: pivot.x + offset!.x, y: pivot.y + offset!.y };
       setGrain(panel, start.grain + angle);
       if (panel.placement.moved) panel.placement.turn = start.bodyTurn + angle;
@@ -931,7 +974,9 @@ export class PatternEditor2D {
       const both = pieces.some((piece) => piece.panelId === twin.id);
       panel.mirrorTurn = start.mirrorTurn + (both ? 2 * angle : angle);
       twin.mirrorTurn = panel.mirrorTurn;
-      if (!both) syncTwin(panel, twin);
+      if (both) continue;
+      syncTwin(panel, twin);
+      setButtons(twin, mapButtons(start.twinButtons, (points) => turnPoints(points, 0, scale)));
     }
   }
 
@@ -1303,6 +1348,7 @@ export class PatternEditor2D {
     twin.id = makeId('panel');
     twin.name = `${panel.name} (Mirrored)`;
     twin.mirrorId = panel.id;
+    delete twin.buttons;
     panel.mirrorId = twin.id;
     syncTwin(panel, twin);
     placeTwin(panel, twin);
@@ -1353,6 +1399,8 @@ export class PatternEditor2D {
       this.curve = null;
     } else if (this.draftPoints.length > 0) {
       this.draftPoints = [];
+    } else if (this.buttonStart) {
+      this.buttonStart = null;
     } else if (this.pendingSeam || this.pendingSeamB) {
       this.pendingSeam = null;
       this.pendingSeamB = null;
@@ -1549,6 +1597,9 @@ export class PatternEditor2D {
       shape: this.shapeContext(),
       mark: this.markContext(),
       shownMarks: [...this.shownMarks],
+      button: this.buttonContext(),
+      buttonStart: this.buttonStart && (this.buttonStart.button?.kind ?? 'button'),
+      zip: this.zipContext(),
       seam: {
         picked: this.pendingSeam?.edges.length ?? 0,
         other: this.pendingSeamB?.edges.length ?? 0,
@@ -1737,6 +1788,7 @@ export class PatternEditor2D {
     }
 
     this.drawSeams(ctx);
+    this.drawButtons(ctx);
     if (this.shownMarks.size > 0) {
       for (const panel of this.panels) {
         drawMarks(ctx, panel, this.shownMarks, (p) => this.screenOfPoint(panel, p), this.isChosen(panel));
@@ -2406,6 +2458,10 @@ export class PatternEditor2D {
 
       this.drawSeamEdge(ctx, panelA, edgeA, color, 1);
       this.drawSeamEdge(ctx, panelB, edgeB, color, seam.reversed ? -1 : 1);
+      if (seam.zip) {
+        this.drawZip(ctx, panelA, edgeA, seam, false);
+        this.drawZip(ctx, panelB, edgeB, seam, seam.reversed);
+      }
     }
   }
 
@@ -3594,6 +3650,10 @@ export class PatternEditor2D {
       this.handleSeamClick(position, event.shiftKey);
       return;
     }
+    if (this.tool === 'button') {
+      this.handleButtonClick(position);
+      return;
+    }
 
     this.handleSelectPointerDown(event, position);
   };
@@ -3607,7 +3667,7 @@ export class PatternEditor2D {
     this.pointerScreen = null;
     this.hoverEdge = null;
     if (touchStart) {
-      if (drag.kind === 'vertex' || drag.kind === 'handle' || drag.kind === 'panel' || drag.kind === 'rotate' || drag.kind === 'scale' || drag.kind === 'mark' || drag.kind === 'inner') {
+      if (drag.kind === 'vertex' || drag.kind === 'handle' || drag.kind === 'panel' || drag.kind === 'rotate' || drag.kind === 'scale' || drag.kind === 'mark' || drag.kind === 'button' || drag.kind === 'inner') {
         this.panels = touchStart.panels;
       } else if (drag.kind === 'sample') {
         this.curve!.samples[drag.index] = drag.start;
@@ -3878,6 +3938,22 @@ export class PatternEditor2D {
           return;
         }
       }
+    }
+
+    this.selectedButton = null;
+    const button = selected && this.hitButton(position, [selected])?.button;
+    if (selected && button) {
+      this.selectedPointIndex = null;
+      this.selectedEdge = null;
+      this.selectedMark = null;
+      this.selectedButton = button.id;
+      const world = this.screenToWorld(position.x, position.y);
+      const at = this.worldOfPoint(selected, button.at);
+      this.capturePointer(event);
+      this.drag = { kind: 'button', id: button.id, grab: { x: at.x - world.x, y: at.y - world.y }, moved: false };
+      this.canvas.style.cursor = 'grabbing';
+      this.requestRender();
+      return;
     }
 
     const mark = selected && this.hitMark(position);
@@ -4206,6 +4282,360 @@ export class PatternEditor2D {
     this.syncSelectedTwin();
   }
 
+  /* ------------------------------------------------------------------------ */
+  /*  Buttons and zippers                                                     */
+  /* ------------------------------------------------------------------------ */
+
+  private hitButton(position: ScreenPoint, panels = this.panels): { panel: PatternPanel; button: ButtonMark } | null {
+    let best: { panel: PatternPanel; button: ButtonMark } | null = null;
+    let bestDistance = Infinity;
+    for (const panel of panels) {
+      for (const button of panel.buttons ?? []) {
+        const { x, y } = this.screenOfPoint(panel, button.at);
+        const d = Math.hypot(position.x - x, position.y - y);
+        if (d > Math.max(this.reach(VERTEX_HIT_RADIUS), (button.size / 2) * this.scale) || d >= bestDistance) continue;
+        bestDistance = d;
+        best = { panel, button };
+      }
+    }
+    return best;
+  }
+
+  /** Whether there is cloth at this point of the piece. */
+  private isOnCloth(panel: PatternPanel, at: Vec2): boolean {
+    return (
+      pointInPolygon(this.worldOfPoint(panel, at), this.flattenPanel(panel)) &&
+      ![...this.openHoles(panel).values()].some((hole) => pointInPolygon(at, hole))
+    );
+  }
+
+  /** Where the partner of the started button belongs on its linked mirrored piece, in that piece's coordinates. */
+  private matchingSpot(): { panel: PatternPanel; at: Vec2 } | null {
+    const panel = this.buttonStart && this.findPanel(this.buttonStart.panelId);
+    const twin = findTwin(this.panels, panel ?? undefined);
+    if (!panel || !twin) return null;
+    const [at] = turnPoints(flipPoints([this.buttonStart!.at]), panel.mirrorTurn ?? 0);
+    return { panel: twin, at: at! };
+  }
+
+  /** The first tap chooses or places a button, the second its buttonhole. */
+  private handleButtonClick(position: ScreenPoint): void {
+    const start = this.buttonStart;
+    let target: NonNullable<typeof start> | null = null;
+    const hit = this.hitButton(position);
+    const match = this.matchingSpot();
+    const matchScreen = match && this.screenOfPoint(match.panel, match.at);
+    if (hit) target = { panelId: hit.panel.id, at: hit.button.at, button: hit.button };
+    else if (match && matchScreen && Math.hypot(position.x - matchScreen.x, position.y - matchScreen.y) <= this.reach(14)) {
+      target = { panelId: match.panel.id, at: match.at };
+    } else {
+      const panel = this.hitPanelAt(position.x, position.y);
+      const at = panel && this.buttonSpot(panel, this.screenToWorld(position.x, position.y));
+      if (panel && at) target = { panelId: panel.id, at };
+    }
+    if (!target) return;
+    if (!start) this.buttonStart = target;
+    else if (start.button && start.button === target.button) this.buttonStart = null;
+    else this.pairButtons(start, target);
+    this.requestRender();
+  }
+
+  /** `world` as a spot on the piece, snapped if that is on, or null if there is no cloth. */
+  private buttonSpot(panel: PatternPanel, world: Vec2, skip?: ButtonMark): Vec2 | null {
+    const align = [...(panel.buttons ?? []).filter((b) => b !== skip).map((b) => b.at), ...panel.points];
+    this.snap = this.snapWorld(world, align.map((p) => this.worldOfPoint(panel, p)), [panel.id, panel.mirrorId], panel);
+    const { x, y } = this.snap ?? world;
+    const at = { x: x - panel.canvasOffset.x, y: y - panel.canvasOffset.y };
+    return this.isOnCloth(panel, at) ? at : null;
+  }
+
+  private pairButtons(start: { panelId: string; at: Vec2; button?: ButtonMark }, end: typeof start): void {
+    const kind = start.button?.kind ?? 'button';
+    const mark = ({ panelId, at, button }: typeof start, wanted: ButtonMark['kind'], size: number): ButtonMark => {
+      if (button) {
+        if (button.kind !== wanted) {
+          button.kind = wanted;
+          delete button.hole;
+          delete button.open;
+        }
+        return button;
+      }
+      const made: ButtonMark = { id: makeId('button'), kind: wanted, at: { x: at.x, y: at.y }, size };
+      const panel = this.findPanel(panelId)!;
+      setButtons(panel, [...(panel.buttons ?? []), made]);
+      return made;
+    };
+    // A new row of buttons takes the size of the last pair.
+    const last = fastenings(this.panels).at(-1);
+    const size = start.button?.kind === 'hole' ? start.button.size - HOLE_EXTRA : (start.button?.size ?? last?.button.size ?? BUTTON_SIZE);
+    const [buttonEnd, holeEnd] = kind === 'button' ? [start, end] : [end, start];
+    const button = mark(buttonEnd, 'button', Math.max(size, 0.3));
+    const isNew = !holeEnd.button;
+    const hole = mark(holeEnd, 'hole', button.size + HOLE_EXTRA);
+    if (isNew && last?.hole.along) hole.along = true;
+    for (const other of this.panels.flatMap((p) => p.buttons ?? [])) {
+      if (other.hole !== hole.id) continue;
+      delete other.hole;
+      delete other.open;
+    }
+    button.hole = hole.id;
+    delete button.open;
+    this.buttonStart = null;
+    this.emitChange(true);
+  }
+
+  private dragButton({ id, grab }: ButtonDrag, position: ScreenPoint): void {
+    const panel = this.getSelectedPanel();
+    const button = panel?.buttons?.find((b) => b.id === id);
+    if (!panel || !button) return;
+    const world = this.screenToWorld(position.x, position.y);
+    const at = this.buttonSpot(panel, { x: world.x + grab.x, y: world.y + grab.y }, button);
+    if (at) button.at = at;
+  }
+
+  private pickedButton(): ButtonMark | undefined {
+    if (this.tool !== 'select' || !this.selectedButton) return undefined;
+    return this.getSelectedPanel()?.buttons?.find((b) => b.id === this.selectedButton);
+  }
+
+  private pickedFastening() {
+    const picked = this.pickedButton();
+    return picked && fastenings(this.panels).find((f) => f.button === picked || f.hole === picked);
+  }
+
+  private buttonContext(): EditorContext['button'] {
+    const picked = this.pickedButton();
+    if (!picked) return null;
+    const pair = this.pickedFastening();
+    return {
+      kind: picked.kind,
+      size: picked.size.toFixed(1),
+      along: !!picked.along,
+      open: pair ? !!pair.button.open : null,
+      outside: !this.isOnCloth(this.getSelectedPanel()!, picked.at),
+    };
+  }
+
+  /** The seams on the picked edge or edges. */
+  private seamsAtPick(): Seam[] {
+    if (this.tool === 'seam') return this.pickedSeams();
+    const edge = this.pickedEdge();
+    if (!edge) return [];
+    return this.seams.filter(
+      (s) =>
+        (s.panelA === edge.panelId && s.edgeA === edge.edgeIndex) || (s.panelB === edge.panelId && s.edgeB === edge.edgeIndex),
+    );
+  }
+
+  private pickedZips(): Seam[] {
+    return this.seamsAtPick().filter((seam) => seam.zip);
+  }
+
+  private zipLength(seam: Seam): number {
+    const panel = this.findPanel(seam.panelA);
+    return panel ? this.edgeLength(panel, seam.edgeA) : 0;
+  }
+
+  private zipContext(): EditorContext['zip'] {
+    const [seam] = this.pickedZips();
+    return seam ? { open: !!seam.open, opening: (seam.zip!.opening * this.zipLength(seam)).toFixed(1) } : null;
+  }
+
+  private emitSeamChange(needsRemesh: true | 'closures'): void {
+    const picked = this.pendingSeam;
+    this.emitChange(needsRemesh);
+    this.pendingSeam = picked; // emitting clears it; keep the edge picked for the next change
+    this.requestRender();
+  }
+
+  /** Turn the picked seams into zippers, or back into plain seams. A zipper opens from its higher end on the body. */
+  public toggleZip(): void {
+    const on = this.pickedZips().length === 0;
+    for (const seam of this.seamsAtPick()) {
+      setOpen(seam, false);
+      delete seam.zip;
+      const panel = this.findPanel(seam.panelA);
+      const ends = panel && this.edgeEnds(bodyPiece(panel), seam.edgeA);
+      if (!on || !panel || !ends) continue;
+      const [a, b] = ends.map((p) => this.mapPoint3D(panel, p).y) as [number, number];
+      seam.zip = { from: a > b ? 'start' : 'end', opening: 1 };
+    }
+    this.emitSeamChange(true);
+  }
+
+  public turnZip(): void {
+    for (const seam of this.pickedZips()) {
+      seam.zip = { ...seam.zip!, from: seam.zip!.from === 'start' ? 'end' : 'start' };
+    }
+    this.emitSeamChange('closures');
+  }
+
+  public editZipOpening(): void {
+    const [seam] = this.pickedZips();
+    const panel = seam && this.findPanel(seam.panelA);
+    if (!seam || !panel) return;
+    const picked = this.pendingSeam;
+    this.openNumberInput(
+      this.screenOf(cubicPoint(this.segment(panel, seam.edgeA), 0.5)),
+      (seam.zip!.opening * this.zipLength(seam)).toFixed(1),
+      'How far the zipper is open, in cm',
+      (length) => {
+        if (length < 0) return;
+        this.pendingSeam = picked;
+        for (const zipped of this.pickedZips()) {
+          if (length > 0) zipped.zip = { ...zipped.zip!, opening: Math.min(1, length / (this.zipLength(zipped) || 1)) };
+          setOpen(zipped, length > 0);
+        }
+        this.emitSeamChange('closures');
+      },
+    );
+  }
+
+  /** Open the picked button or zipper, or close it. */
+  public toggleOpen(): void {
+    const pair = this.pickedFastening();
+    if (pair) setOpen(pair.button, !pair.button.open);
+    const zips = pair ? [] : this.pickedZips();
+    for (const seam of zips) setOpen(seam, !zips[0]!.open);
+    if (pair) this.emitChange('closures');
+    else this.emitSeamChange('closures');
+    this.requestRender();
+  }
+
+  public editButtonSize(): void {
+    const panel = this.getSelectedPanel();
+    const picked = this.pickedButton();
+    if (!panel || !picked) return;
+    const pair = this.pickedFastening();
+    this.openNumberInput(
+      this.screenOfPoint(panel, picked.at),
+      picked.size.toFixed(1),
+      picked.kind === 'button' ? 'Diameter of the button in cm; its buttonhole follows' : 'Length of the buttonhole in cm',
+      (size) => {
+        if (size < 0.3 || size > MAX_BUTTON) return;
+        picked.size = size;
+        if (pair && picked === pair.button) pair.hole.size = size + HOLE_EXTRA;
+        this.emitChange(true);
+        this.requestRender();
+      },
+    );
+  }
+
+  public turnButtonhole(): void {
+    const picked = this.pickedButton();
+    if (!picked) return;
+    if (picked.along) delete picked.along;
+    else picked.along = true;
+    this.emitChange(true);
+    this.requestRender();
+  }
+
+  /** Delete the picked button together with its buttonhole, or the other way round. */
+  public deleteSelectedButton(): boolean {
+    const picked = this.pickedButton();
+    if (!picked) return false;
+    const pair = this.pickedFastening();
+    const gone = pair ? [pair.button, pair.hole] : [picked];
+    for (const panel of this.panels) setButtons(panel, panel.buttons?.filter((b) => !gone.includes(b)));
+    this.selectedButton = null;
+    this.emitChange(true);
+    this.requestRender();
+    return true;
+  }
+
+  private drawButtons(ctx: CanvasRenderingContext2D): void {
+    ctx.save();
+    ctx.lineCap = 'round';
+    const pairs = fastenings(this.panels);
+    for (const { button, buttonPanel, hole, holePanel } of pairs) {
+      ctx.strokeStyle = themeValue('draft-outline');
+      ctx.globalAlpha = button.open ? 0.25 : 0.6;
+      ctx.lineWidth = 1;
+      ctx.setLineDash([2, 5]);
+      tracePolyline(ctx, [this.screenOfPoint(buttonPanel, button.at), this.screenOfPoint(holePanel, hole.at)], false);
+      ctx.stroke();
+    }
+    ctx.globalAlpha = 1;
+    ctx.setLineDash([]);
+    const closed = new Set(pairs.flatMap((f) => (f.button.open ? [] : [f.button, f.hole])));
+    for (const panel of this.panels) {
+      for (const button of panel.buttons ?? []) {
+        const at = this.screenOfPoint(panel, button.at);
+        const picked = this.pickedButton() === button || this.buttonStart?.button === button;
+        ctx.strokeStyle = themeValue(picked ? 'draft-point-active' : this.isChosen(panel) ? 'draft-outline-active' : 'draft-outline');
+        ctx.lineWidth = picked ? 2.5 : 1.5;
+        for (const { points, closed: loop } of buttonShape(button, grainOf(panel), !!button.along)) {
+          tracePolyline(ctx, points.map((p) => this.screenOfPoint(panel, p)), !!loop);
+          if (loop) {
+            ctx.fillStyle = closed.has(button) ? themeValue('draft-label-border') : themeValue('draft-bg');
+            ctx.fill();
+          }
+          ctx.stroke();
+        }
+        if (!picked) continue;
+        ctx.beginPath();
+        ctx.arc(at.x, at.y, Math.max(9, (button.size / 2) * this.scale + 5), 0, Math.PI * 2);
+        ctx.stroke();
+      }
+    }
+    this.drawButtonStart(ctx);
+    ctx.restore();
+  }
+
+  /** The started button, a line to the pointer, and where its partner would match on a linked piece. */
+  private drawButtonStart(ctx: CanvasRenderingContext2D): void {
+    const panel = this.buttonStart && this.findPanel(this.buttonStart.panelId);
+    if (!panel) return;
+    const at = this.screenOfPoint(panel, this.buttonStart!.at);
+    ctx.strokeStyle = themeValue('draft-pick');
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(at.x, at.y, Math.max(5, (BUTTON_SIZE / 2) * this.scale), 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.setLineDash([3, 5]);
+    ctx.lineWidth = 1;
+    const match = this.matchingSpot();
+    if (match) {
+      const spot = this.screenOfPoint(match.panel, match.at);
+      ctx.beginPath();
+      ctx.arc(spot.x, spot.y, 9, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    if (this.pointerScreen) {
+      tracePolyline(ctx, [at, this.pointerScreen], false);
+      ctx.stroke();
+    }
+    ctx.setLineDash([]);
+  }
+
+  /** Teeth along one edge of a zipper, faint where it is open, and its slider. */
+  private drawZip(ctx: CanvasRenderingContext2D, panel: PatternPanel, edge: number, seam: Seam, backwards: boolean): void {
+    const segment = this.segment(panel, edge);
+    const count = Math.max(2, Math.floor((this.segmentLength(segment) * this.scale) / 5));
+    const across = (t: number, reach: number): [ScreenPoint, ScreenPoint] => {
+      const tangent = cubicTangent(segment, t);
+      const length = Math.hypot(tangent.x, tangent.y) || 1;
+      const [nx, ny] = [(tangent.y / length) * reach, (tangent.x / length) * reach];
+      const p = this.screenOf(cubicPoint(segment, t));
+      return [{ x: p.x - nx, y: p.y - ny }, { x: p.x + nx, y: p.y + ny }];
+    };
+    ctx.save();
+    ctx.strokeStyle = themeValue('draft-outline-active');
+    ctx.lineWidth = 1.5;
+    for (let i = 0; i <= count; i += 1) {
+      const t = i / count;
+      ctx.globalAlpha = isJoinedAt(seam, backwards ? 1 - t : t) ? 1 : 0.3;
+      tracePolyline(ctx, across(t, 3.5), false);
+      ctx.stroke();
+    }
+    ctx.globalAlpha = 1;
+    ctx.lineWidth = 5;
+    const slider = sliderAt(seam);
+    tracePolyline(ctx, across(backwards ? 1 - slider : slider, 6), false);
+    ctx.stroke();
+    ctx.restore();
+  }
+
   /** Add a piece with this counter-clockwise outline, given in table positions. */
   private addPanel(points: PatternPoint[]): PatternPanel {
     let minX = Infinity;
@@ -4498,7 +4928,7 @@ export class PatternEditor2D {
     if (drag.kind === 'pan' && event.pointerType === 'touch') this.pointerScreen = null;
     else this.pointerScreen = position;
 
-    if ((drag.kind === 'vertex' || drag.kind === 'handle' || drag.kind === 'panel' || drag.kind === 'rotate' || drag.kind === 'scale' || drag.kind === 'sample' || drag.kind === 'mark' || drag.kind === 'inner') && !drag.moved) {
+    if ((drag.kind === 'vertex' || drag.kind === 'handle' || drag.kind === 'panel' || drag.kind === 'rotate' || drag.kind === 'scale' || drag.kind === 'sample' || drag.kind === 'mark' || drag.kind === 'button' || drag.kind === 'inner') && !drag.moved) {
       // A press that barely moves only selects, so tapping a point never nudges it.
       const travel = pressedAt ? Math.hypot(position.x - pressedAt.x, position.y - pressedAt.y) : Infinity;
       if (travel < (DRAG_START[event.pointerType] ?? 0)) return;
@@ -4617,6 +5047,13 @@ export class PatternEditor2D {
       return;
     }
 
+    if (this.drag.kind === 'button') {
+      this.dragButton(this.drag, position);
+      this.drag.moved = true;
+      this.requestRender();
+      return;
+    }
+
     if (this.drag.kind === 'mark') {
       this.dragMark(this.drag, position, this.snapping || event.shiftKey);
       this.drag.moved = true;
@@ -4681,7 +5118,7 @@ export class PatternEditor2D {
         this.canvas.style.cursor = 'pointer';
         return;
       }
-      if (this.hitMark(position)) {
+      if (this.hitMark(position) || this.hitButton(position, [selected])) {
         this.canvas.style.cursor = 'grab';
         return;
       }
@@ -4735,6 +5172,7 @@ export class PatternEditor2D {
       else if (this.tool === 'sheet' && this.outlines) this.pickOutline(position);
       else if (this.tool === 'sheet') this.addSheetLinePoint(position);
       else if (this.tool === 'seam') this.handleSeamClick(position, event.shiftKey);
+      else if (this.tool === 'button') this.handleButtonClick(position);
     }
     this.hoverEdge = this.edgeToPick(position);
     this.updateCursor(position);
@@ -4780,6 +5218,8 @@ export class PatternEditor2D {
       }
     } else if (drag.kind === 'mark') {
       if (drag.moved) this.emitChange(drag.handle.part === 'grain' || drag.handle.kind === 'dart');
+    } else if (drag.kind === 'button') {
+      if (drag.moved) this.emitChange(true);
     } else if (drag.kind === 'panel') {
       if (drag.moved) this.emitChange(false);
     }
@@ -5102,7 +5542,7 @@ export class PatternEditor2D {
         this.undoDraftPoint();
         return;
       }
-      if (this.tool === 'select' && (this.deleteSelectedPoint() || this.deleteSelectedMark() || this.deleteInnerLine())) {
+      if (this.tool === 'select' && (this.deleteSelectedPoint() || this.deleteSelectedMark() || this.deleteSelectedButton() || this.deleteInnerLine())) {
         event.preventDefault();
         return;
       }
@@ -5152,6 +5592,7 @@ export class PatternEditor2D {
     this.selectedPointIndex = null;
     this.selectedEdge = null;
     this.selectedMark = null;
+    this.selectedButton = null;
     this.callbacks.onSelectPanel(panelId);
     this.requestRender();
   }
@@ -5163,7 +5604,7 @@ export class PatternEditor2D {
     if (panel && twin) syncTwin(panel, twin);
   }
 
-  private emitChange(needsRemesh: boolean): void {
+  private emitChange(needsRemesh: boolean | 'closures'): void {
     if (this.destroyed) return;
     this.syncSelectedTwin();
     this.touchStart = null;

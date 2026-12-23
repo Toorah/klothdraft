@@ -74,6 +74,7 @@ export class ActionBar {
     if (context.tool === 'draw') this.renderDraw(context);
     else if (context.tool === 'line') this.renderLine(context);
     else if (context.tool === 'seam') this.renderSeam(context);
+    else if (context.tool === 'button') this.renderButton(context);
     else if (context.tool === 'curve') this.renderCurve(context);
     else if (context.tool === 'sheet') this.renderSheet(context);
     else this.renderSelection(context);
@@ -113,7 +114,15 @@ export class ActionBar {
     this.button('Cancel', () => editor.cancel(), { title: 'Discard this line' });
   }
 
-  private renderSeam({ seam }: EditorContext): void {
+  private renderButton({ buttonStart }: EditorContext): void {
+    if (!buttonStart) this.text('Tap where a button goes, or a button to pair it again.', true);
+    else {
+      this.text(`Now tap where its ${buttonStart === 'button' ? 'buttonhole' : 'button'} goes.`, true);
+      this.button('Cancel', () => this.editor.cancel(), { title: 'Discard this one' });
+    }
+  }
+
+  private renderSeam({ seam, zip }: EditorContext): void {
     const { editor } = this;
     if (seam.picked === 0) this.text('Choose an edge, then the edge it is sewn to.');
     else if (seam.other > 0) this.text(`${seam.picked} and ${seam.other} edges`);
@@ -131,6 +140,8 @@ export class ActionBar {
       this.button('Reverse direction', () => editor.reversePickedSeams(), {
         title: 'Swap which ends of the two edges meet',
       });
+      this.button('Zipper', () => editor.toggleZip(), { pressed: !!zip, title: 'Make this seam a zipper that can be opened' });
+      if (zip) this.zipButtons(zip);
       this.button('Remove seam', () => editor.removePickedSeams());
     }
     this.button('Several edges', () => editor.setMultiEdge(!seam.multi), {
@@ -248,7 +259,7 @@ export class ActionBar {
     input.select();
   }
 
-  private renderSelection({ piece, point, edge, shape, mark, shownMarks, group }: EditorContext): void {
+  private renderSelection({ piece, point, edge, shape, mark, shownMarks, group, button, zip }: EditorContext): void {
     const { editor } = this;
     const shown = (kind: MarkKind) => shownMarks.includes(kind);
     if (group !== null) {
@@ -273,6 +284,21 @@ export class ActionBar {
         title: point.canDelete ? undefined : `A ${point.inner ? 'line this short' : 'piece with three points'} can only be deleted as a whole`,
       });
       if (point.inner) this.deleteLineButton(false); // here Backspace deletes the point
+    } else if (button) {
+      const what = button.kind === 'button' ? 'Button' : 'Buttonhole';
+      this.text(`${what}, ${button.size} cm. Drag it to move it.`, true);
+      if (button.outside) this.text('Not on the cloth, so it holds nothing.', true);
+      if (button.open === null) {
+        this.text(`Not paired. Use the Button tool to give it a ${button.kind === 'button' ? 'buttonhole' : 'button'}.`, true);
+      } else this.openButton(button.open);
+      this.button('Set size', () => editor.editButtonSize());
+      if (button.kind === 'hole') {
+        this.button('Along grain', () => editor.turnButtonhole(), {
+          pressed: button.along,
+          title: 'Turn the buttonhole along the grain instead of across it',
+        });
+      }
+      this.button('Delete button', () => editor.deleteSelectedButton(), { title: 'Also deletes its other half' });
     } else if (mark) {
       const place = `${mark.distance} cm from the end`;
       if (mark.kind === 'notch') this.text(`Notch, ${place}`, true);
@@ -309,10 +335,16 @@ export class ActionBar {
         this.button('Set width', () => editor.editInnerDart('width'));
         this.button('Set length', () => editor.editInnerDart('length'));
         this.curveButton(edge);
-      } else this.edgeButtons(edge);
+      } else {
+        if (zip) this.text('Zipper');
+        if (zip) this.zipButtons(zip);
+        this.edgeButtons(edge);
+      }
       this.deleteLineButton();
     } else if (edge) {
       this.text(`Edge, ${edge.length} cm${edge.sewn ? `, ${edge.sewn} cm with darts closed` : ''}`, true);
+      if (zip) this.text('Zipper');
+      if (zip) this.zipButtons(zip);
       if (shown('allowance')) this.allowanceButton('this edge');
       if (shown('darts')) {
         this.button('Add dart', () => editor.addMark('dart'), { title: 'Add a dart where you chose the edge' });
@@ -365,6 +397,17 @@ export class ActionBar {
       this.severalButton(false);
       this.button('Delete', () => editor.deleteSelectedPanel());
     }
+  }
+
+  private openButton(open: boolean): void {
+    this.button('Open', () => this.editor.toggleOpen(), { pressed: open, title: 'Open or close this closure on the body' });
+  }
+
+  private zipButtons({ open, opening }: NonNullable<EditorContext['zip']>): void {
+    this.text(open ? `Open ${opening} cm` : 'Closed');
+    this.openButton(open);
+    this.button('Set opening', () => this.editor.editZipOpening(), { title: 'Enter how far the zipper is open' });
+    this.button('Open from other end', () => this.editor.turnZip());
   }
 
   /** Actions for an edge of the outline or of a line inside. */

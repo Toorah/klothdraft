@@ -1,7 +1,7 @@
 // Atelier 3D — 3D WebGPU Studio Viewport (Orbit + 3D Grab/Pin, Skinned MakeHuman Avatars, Fit Heatmap, PNG Snapshot)
 // Changed from upstream Atelier 3D: single-pointer drag tracking, two-finger pan/pinch, seam colours, body-only view,
 // pen moves cloth while fingers move the view, sideways panning, front/side/back buttons,
-// move and turn handles on the selected piece; the garment can be unbound.
+// move and turn handles on the selected piece; the garment can be unbound; buttons and zippers.
 import type { AvatarMeasurements } from '../types';
 import { type AvatarGender } from './avatar';
 import { deformSkinnedVertices, SKINNED_VERTEX_STRIDE, type LoadedAvatarMesh } from './avatarLoader';
@@ -88,6 +88,7 @@ export class Viewport3D {
   // Pipelines
   private clothPipeline: GPURenderPipeline;
   private seamLinePipeline: GPURenderPipeline;
+  private buttonPipeline: GPURenderPipeline;
   private staticPipeline: GPURenderPipeline;
   private backdropPipeline: GPURenderPipeline;
   private floorPipeline: GPURenderPipeline;
@@ -304,6 +305,27 @@ export class Viewport3D {
         }],
       },
       fragment: { module: mod, entryPoint: 'seam_line_fs', targets: [{ format }] },
+      primitive: { topology: 'triangle-strip', cullMode: 'none' },
+      depthStencil: { format: 'depth24plus', depthWriteEnabled: true, depthCompare: 'less-equal' },
+    });
+
+    // --- Buttons, buttonholes and zipper sliders (one square on the cloth each) ---
+    this.buttonPipeline = device.createRenderPipeline({
+      label: 'button_render',
+      layout: clothLayout,
+      vertex: {
+        module: mod,
+        entryPoint: 'button_vs',
+        buffers: [{
+          arrayStride: 12,
+          stepMode: 'instance',
+          attributes: [
+            { shaderLocation: 0, offset: 0, format: 'uint32x2' },
+            { shaderLocation: 1, offset: 8, format: 'float32' },
+          ],
+        }],
+      },
+      fragment: { module: mod, entryPoint: 'button_fs', targets: [{ format }] },
       primitive: { topology: 'triangle-strip', cullMode: 'none' },
       depthStencil: { format: 'depth24plus', depthWriteEnabled: true, depthCompare: 'less-equal' },
     });
@@ -935,6 +957,16 @@ export class Viewport3D {
         rpass.setPipeline(this.seamLinePipeline);
         rpass.setVertexBuffer(0, solver.seamLineBuf);
         rpass.draw(4, solver.numSeamLines);
+      }
+      if (solver.closureLineBuf) {
+        rpass.setPipeline(this.seamLinePipeline);
+        rpass.setVertexBuffer(0, solver.closureLineBuf);
+        rpass.draw(4, solver.numClosureLines);
+      }
+      if (solver.buttonBuf) {
+        rpass.setPipeline(this.buttonPipeline);
+        rpass.setVertexBuffer(0, solver.buttonBuf);
+        rpass.draw(4, solver.numButtons);
       }
     }
 

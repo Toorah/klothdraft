@@ -1,6 +1,7 @@
 // Sewing marks: seam allowance, darts and notches belong to an edge (PatternPoint.edge), the grain direction to the
 // piece. Positions along an edge are fractions of its length, so they keep their place when the piece changes.
 import type { Dart, EdgeMarks, PatternPanel, PatternPoint, Vec2 } from '../types';
+import { buttonShape } from './closures';
 import { dartTips } from './holes';
 import { allEdges, allPoints, edgeEnd, placeOf } from './innerLines';
 import { curvePoint, edgeCurve, polygonCentroid } from './curve';
@@ -294,7 +295,7 @@ export interface MarkLine {
   closed?: boolean;
 }
 
-/** The lines inside a piece, for printing and exports. Holes and the sides of darts are solid, the middle of a dart dashed. */
+/** The lines and buttons inside a piece, for printing and exports. Holes and the sides of darts are solid, the middle of a dart dashed. */
 export function innerLinePaths(panel: PatternPanel): MarkLine[] {
   const points = allPoints(panel);
   const edges = allEdges(panel).slice(panel.points.length);
@@ -306,6 +307,9 @@ export function innerLinePaths(panel: PatternPanel): MarkLine[] {
       dashed: !placeOf(panel, edge)!.line!.cut,
     })),
     ...middles.map((middle): MarkLine => ({ kind: 'line', points: middle, dashed: true })),
+    ...(panel.buttons ?? []).flatMap((button) =>
+      buttonShape(button, grainOf(panel), !!button.along).map((shape): MarkLine => ({ kind: 'line', ...shape })),
+    ),
   ];
 }
 

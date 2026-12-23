@@ -1,5 +1,5 @@
 // Changed from upstream Atelier 3D: reads the mirrorId and mirrorTurn of linked mirrored pieces; saves only the added fabrics a project uses;
-// reads the reference sheet, tilted placements and point types; sewing marks and grain; inner lines; the autosave holds every open tab.
+// reads the reference sheet, tilted placements and point types; sewing marks and grain; inner lines; closures; the autosave holds every open tab.
 // Local autosave persistence for Atelier 3D garment projects.
 //
 // The on-disk format is a plain GarmentProject with a top-level `version`
@@ -11,6 +11,7 @@
 import { canSewShut } from '../pattern/holes';
 import type {
   AvatarMeasurements,
+  ButtonMark,
   FabricPreset,
   GarmentProject,
   InnerLine,
@@ -137,6 +138,19 @@ function parseInnerLine(value: unknown): InnerLine | null {
   return line;
 }
 
+/** Unreadable buttons are left out, because nothing counts on their order. */
+function parseButton(value: unknown): ButtonMark[] {
+  const at = isRecord(value) ? parseVec2(value.at) : null;
+  const size = isRecord(value) ? asFiniteNumber(value.size) : null;
+  if (!isRecord(value) || !at || !size || size <= 0 || typeof value.id !== 'string') return [];
+  if (value.kind !== 'button' && value.kind !== 'hole') return [];
+  const button: ButtonMark = { id: value.id, kind: value.kind, at, size };
+  if (value.along === true) button.along = true;
+  if (typeof value.hole === 'string') button.hole = value.hole;
+  if (value.open === true) button.open = true;
+  return [button];
+}
+
 function parsePlacement(value: unknown): PanelPlacement | null {
   if (!isRecord(value)) return null;
 
@@ -192,6 +206,8 @@ function parsePanel(value: unknown): PatternPanel | null {
   };
 
   if (lines.length > 0) panel.lines = lines;
+  const buttons = Array.isArray(value.buttons) ? value.buttons.flatMap(parseButton) : [];
+  if (buttons.length > 0) panel.buttons = buttons;
 
   if (value.pinnedEdges !== undefined) {
     if (!Array.isArray(value.pinnedEdges)) return null;
@@ -226,14 +242,13 @@ function parseSeam(value: unknown): Seam | null {
   const edgeB = asNonNegativeInteger(value.edgeB);
   if (edgeA === null || edgeB === null) return null;
 
-  return {
-    id,
-    panelA,
-    edgeA,
-    panelB,
-    edgeB,
-    reversed: value.reversed,
-  };
+  const seam: Seam = { id, panelA, edgeA, panelB, edgeB, reversed: value.reversed };
+  const { zip } = value;
+  if (isRecord(zip) && (zip.from === 'start' || zip.from === 'end')) {
+    seam.zip = { from: zip.from, opening: Math.max(0, Math.min(1, asFiniteNumber(zip.opening) ?? 1)) };
+    if (value.open === true) seam.open = true;
+  }
+  return seam;
 }
 
 export function parseFabric(value: unknown): FabricPreset | null {
