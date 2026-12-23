@@ -6,11 +6,18 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Atelier 3D</title>
   <script>
-    // Before the first paint, so the page does not start in another design.
+    // Before the first paint, so the page does not start in another design or layout.
     for (const option of ['design', 'appearance']) {
       const saved = localStorage.getItem(`atelier-3d-${option}`);
       if (saved) document.documentElement.dataset[option] = saved;
     }
+    // Anything that can be touched counts as a tablet, unless the user chose a layout.
+    function applyLayout() {
+      const saved = localStorage.getItem('atelier-3d-layout');
+      const device = matchMedia('(any-pointer: coarse)').matches ? 'tablet' : 'desktop';
+      document.documentElement.dataset.layout = saved === 'tablet' || saved === 'desktop' ? saved : device;
+    }
+    applyLayout();
   </script>
   <link rel="stylesheet" href="/src/theme.css" />
   <link rel="stylesheet" href="/src/styles.css" />
@@ -71,7 +78,7 @@
         <button class="btn quiet icon" id="mi-redo" aria-label="Redo" title="Redo"><svg><use href="#i-redo" /></svg></button>
         <button class="btn quiet desktop-only" id="btn-shortcuts">Shortcuts</button>
         <div class="dropdown align-end">
-          <button class="btn quiet menu-trigger" aria-expanded="false">Appearance</button>
+          <button class="btn quiet menu-trigger" aria-expanded="false">Preferences</button>
           <div class="dropdown-menu">
             <div class="menu-field">
               <label for="design-select">Design</label>
@@ -87,6 +94,14 @@
                 <option value="auto">Match device</option>
                 <option value="light">Light</option>
                 <option value="dark">Dark</option>
+              </select>
+            </div>
+            <div class="menu-field">
+              <label for="layout-select">Layout</label>
+              <select id="layout-select">
+                <option value="auto">Match device</option>
+                <option value="tablet">Tablet</option>
+                <option value="desktop">Desktop</option>
               </select>
             </div>
           </div>

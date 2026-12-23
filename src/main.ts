@@ -28,8 +28,8 @@ import { ActionBar } from './ui/ActionBar';
 import { AvatarPanel } from './ui/AvatarPanel';
 import { openReference } from './ui/referenceSource';
 import { PatternEditor2D, type EditorTool } from './ui/PatternEditor2D';
-import { attachStaticKeys, desktopLayout, fillShortcutList, pressShortcut } from './ui/shortcuts';
-import { isLightTheme, onThemeChange, setThemeOption } from './ui/theme';
+import { attachStaticKeys, fillShortcutList, pressShortcut } from './ui/shortcuts';
+import { isLightTheme, onThemeChange, savedLayout, setLayout, setThemeOption } from './ui/theme';
 import { getDefaultMeasurements, measurementScales, type AvatarGender } from './sim/avatar';
 import { loadAvatar, type LoadedAvatar } from './sim/avatarLoader';
 import { computeSkinMatrices, evaluateSkeletalClip } from './sim/skeleton';
@@ -654,7 +654,12 @@ async function main(): Promise<void> {
     onSheetRemove: () => changeSheet(undefined),
     onSheetSizeRejected: () => showNotice('Enter the length of the line as a number above zero.'),
   });
-  desktopLayout.addEventListener('change', () => actionBar.redraw());
+  const layoutSelect = document.getElementById('layout-select') as HTMLSelectElement;
+  layoutSelect.value = savedLayout();
+  layoutSelect.addEventListener('change', () => {
+    setLayout(layoutSelect.value);
+    actionBar.redraw();
+  });
   if (viewport) viewport.onIgnoredTouch = showFingerTip;
   setFingerEdits(localStorage.getItem(FINGER_KEY) === '1');
 

@@ -1,11 +1,12 @@
 // Buttons for whatever is picked in the 2D editor, so every step works by pen or finger
-// without double-clicks, right-clicks or keys. On a desktop the actions for a selection are in a menu instead,
+// without double-clicks, right-clicks or keys. In the desktop layout the actions for a selection are in a menu instead,
 // which shows their shortcuts.
 import type { PlacementZone } from '../types';
 import type { PointType } from '../pattern/pointType';
 import type { MarkKind } from '../pattern/marks';
 import type { EditorContext, PatternEditor2D } from './PatternEditor2D';
-import { attachKeys, desktopLayout } from './shortcuts';
+import { attachKeys } from './shortcuts';
+import { isDesktopLayout } from './theme';
 
 export interface ActionBarCallbacks {
   onPlace(zone: PlacementZone): void;
@@ -354,7 +355,7 @@ export class ActionBar {
 
   private button(label: string, run: () => void, options: ButtonOptions = {}): void {
     const el = document.createElement('button');
-    const inMenu = desktopLayout.matches && this.context!.tool === 'select';
+    const inMenu = isDesktopLayout() && this.context!.tool === 'select';
     el.type = 'button';
     el.className = `${inMenu ? 'menu-item' : 'btn'}${options.primary ? ' primary' : ''}${options.pressed ? ' active' : ''}`;
     el.textContent = label;

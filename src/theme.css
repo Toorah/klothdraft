@@ -108,12 +108,10 @@
 [data-appearance="light"] { color-scheme: light; }
 [data-appearance="dark"] { color-scheme: dark; }
 
-/* The values above are for a mouse. Fingers and pens need larger targets. src/ui/shortcuts.ts asks the same. */
-@media (any-pointer: coarse) {
-  :root {
-    --control: 44px;
-    --text-s: 13px;
-    --text-m: 15px;
-    --text-l: 16px;
-  }
+/* The values above are for a mouse. Fingers and pens need larger targets. index.html chooses the layout. */
+[data-layout="tablet"] {
+  --control: 44px;
+  --text-s: 13px;
+  --text-m: 15px;
+  --text-l: 16px;
 }

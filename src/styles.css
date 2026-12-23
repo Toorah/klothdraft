@@ -324,14 +324,18 @@ kbd { color: var(--muted); font: inherit; white-space: nowrap; }
 .shortcut-list h3 { margin-bottom: 4px; font-size: var(--text-m); font-weight: 600; }
 .shortcut-row { display: flex; justify-content: space-between; gap: 16px; padding: 4px 0; }
 
+@media not all and (any-pointer: coarse) {
+  .touch-only { display: none; }
+}
+
 /* Tablet: touch and pen need buttons, not keys. */
-@media (any-pointer: coarse) {
+[data-layout="tablet"] {
   .desktop-only, .menu-item kbd { display: none; }
 }
 
 /* Desktop: smaller controls; keys, tooltips and menus stand in for some buttons and labels. */
-@media not all and (any-pointer: coarse) {
-  .touch-only, #btn-zoom-in, #btn-zoom-out { display: none; }
+[data-layout="desktop"] {
+  #btn-zoom-in, #btn-zoom-out { display: none; }
   .topbar { padding: 4px 8px; }
   .tool-rail { padding: 4px; }
   .tool { width: 36px; min-height: 36px; padding: 0; font-size: 0; } /* the name stays for screen readers */

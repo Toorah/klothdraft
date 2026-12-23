@@ -1,7 +1,5 @@
-import { describe, expect, it, vi } from 'vitest';
-
-vi.stubGlobal('matchMedia', () => ({ matches: true }));
-const { EDITOR_KEYS, SHORTCUTS, eventKeys } = await import('../src/ui/shortcuts');
+import { describe, expect, it } from 'vitest';
+import { EDITOR_KEYS, SHORTCUTS, eventKeys } from '../src/ui/shortcuts';
 
 const press = (key: string, mods: { shiftKey?: boolean; metaKey?: boolean; ctrlKey?: boolean } = {}) =>
   eventKeys({ key, shiftKey: false, metaKey: false, ctrlKey: false, ...mods });

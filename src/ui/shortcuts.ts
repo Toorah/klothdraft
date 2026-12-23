@@ -1,9 +1,6 @@
 // Every keyboard shortcut of the app, in one table: it puts keys in tooltips and menus, runs them, and fills the
 // shortcut list. "Mod" is Cmd on a Mac and Ctrl elsewhere.
 
-/** Laid out for mouse and keyboard. A device that can be touched gets the tablet layout; src/theme.css asks the same. */
-export const desktopLayout = matchMedia('not all and (any-pointer: coarse)');
-
 export interface Shortcut {
   /** What it does. For buttons in ActionBar.ts this is the text of the button; several texts share one key. */
   label: string | string[];
