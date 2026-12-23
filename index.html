@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- Changed from upstream Atelier 3D: separate Pattern, Fit, Mannequin and Fabrics modes; Duplicate piece; Seam colours toggle; snapping and linked mirrored pieces; back icon; reference files. -->
+<!-- Changed from upstream Atelier 3D: separate Pattern, Fit, Mannequin and Fabrics modes; Duplicate piece; Seam colours toggle; snapping and linked mirrored pieces; back icon; reference files; curve tool. -->
 <html lang="en">
 <head>
   <meta charset="utf-8" />
@@ -14,6 +14,7 @@
     <symbol id="i-select" viewBox="0 0 24 24"><path d="M6 3.5 18.5 12l-5.8 1.2L9.8 19z" /></symbol>
     <symbol id="i-draw" viewBox="0 0 24 24"><path d="M5 19 8 6l11 3-3 10z" /><circle cx="5" cy="19" r="1.8" /><circle cx="8" cy="6" r="1.8" /><circle cx="19" cy="9" r="1.8" /></symbol>
     <symbol id="i-seam" viewBox="0 0 24 24"><path d="M8 4v16M16 4v16" /><path d="M8 7h8M8 12h8M8 17h8" stroke-dasharray="2 2" /></symbol>
+    <symbol id="i-curve" viewBox="0 0 24 24"><path d="M4 20C4 10 10 4 20 4" /><circle cx="4" cy="20" r="1.8" /><circle cx="8.7" cy="8.7" r="1.8" /><circle cx="20" cy="4" r="1.8" /></symbol>
     <symbol id="i-symmetry" viewBox="0 0 24 24"><path d="M12 3v18" stroke-dasharray="3 2.5" /><path d="M9 7 4 17h5zM15 7l5 10h-5z" /></symbol>
     <symbol id="i-pair" viewBox="0 0 24 24"><path d="M9 5 3 9v10h6zM15 5l6 4v10h-6z" /><path d="M9 12h6" /></symbol>
     <symbol id="i-snap" viewBox="0 0 24 24"><path d="M6 4v8a6 6 0 0 0 12 0V4h-4v8a2 2 0 0 1-4 0V4zM6 8h4M14 8h4" /></symbol>
@@ -80,6 +81,7 @@
             <button class="btn quiet tool" data-tool="select" title="Select and edit (V)"><svg><use href="#i-select" /></svg>Select</button>
             <button class="btn quiet tool" data-tool="draw" title="Draw a new piece (P)"><svg><use href="#i-draw" /></svg>Draw</button>
             <button class="btn quiet tool" data-tool="seam" title="Join two edges with a seam (S)"><svg><use href="#i-seam" /></svg>Sew</button>
+            <button class="btn quiet tool" data-tool="curve" title="Fit a curve between two lines (C)"><svg><use href="#i-curve" /></svg>Curve</button>
             <button class="btn quiet tool" id="btn-sheet" data-tool="sheet" title="Set the size of the reference (R)" hidden><svg><use href="#i-sheet" /></svg>Reference</button>
           </div>
           <button class="btn quiet tool" id="btn-symmetry" aria-pressed="false" title="Edit both halves of a piece together (M)"><svg><use href="#i-symmetry" /></svg>Symmetry</button>

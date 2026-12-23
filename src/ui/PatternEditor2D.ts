@@ -2,12 +2,15 @@
 // reverse button for sewn edges; optional snapping; linked mirrored pieces; colours and font come from theme.css;
 // hints moved out of the canvas; finger and pen rules; selectable edges; public actions for ActionBar.ts;
 // reference sheet behind the pieces, sized with a reference line; rotating, scaling and choosing several pieces;
-// pieces made from outlines in the reference; point types that link the two curve handles.
+// pieces made from outlines in the reference; point types that link the two curve handles;
+// curves fitted through guide points between two lines.
 import type { FabricPreset, PatternPanel, PatternPoint, PlacementZone, Seam, SheetReference, Vec2 } from '../types';
 import { placementRotation, rotate } from '../pattern/placement';
 import { findTwin, mirrorEdge, mirrorPoints, placeTwin, syncTwin } from '../pattern/mirrorLink';
 import { moveHandle, pointType, releaseSymmetric, setPointType, type PointType } from '../pattern/pointType';
 import { bodyOutline, levelTurn, recenterPanel, turnPoints } from '../pattern/turn';
+import { curveThrough, guideIndex, replaceEdges, runsOn } from '../pattern/curveThrough';
+import type { Cubic } from '../pattern/curveFit';
 import { outlinePoints, type Outline } from '../pattern/outlines';
 import { scaleSheetToLine, sheetSize, CM_PER_POINT } from '../pattern/reference';
 import { seamColor } from '../pattern/seamColors';
@@ -15,7 +18,7 @@ import { SheetLayer } from './SheetLayer';
 import { themeValue } from './theme';
 import { TouchPinch, type ClientPoint } from './touchPinch';
 
-export type EditorTool = 'select' | 'draw' | 'seam' | 'sheet';
+export type EditorTool = 'select' | 'draw' | 'seam' | 'curve' | 'sheet';
 
 export interface PatternEditorCallbacks {
   onSelectPanel(panelId: string | null): void;
@@ -29,8 +32,8 @@ export interface PatternEditorCallbacks {
   onSheetError(error: unknown): void;
   /** The reference has no closed outlines to make pieces from. */
   onNoOutlines(): void;
-  /** Pieces were made from outlines, which ends the work with the Reference tool. */
-  onOutlinesUsed(): void;
+  /** Pieces were made from outlines or a curve was finished, which ends the work with that tool. */
+  onToolDone(): void;
 }
 
 /** What is picked in the editor, for the action bar. */
@@ -44,6 +47,17 @@ export interface EditorContext {
   point: { type: PointType; canDelete: boolean } | null;
   edge: { curved: boolean; length: string; level: boolean } | null;
   seam: { picked: number; other: number; sewn: boolean; multi: boolean };
+  curve: {
+    /** Lines chosen so far; the curve starts with the second. */
+    lines: number;
+    length: string;
+    guides: number;
+    guidePicked: boolean;
+    /** Whether the curve runs on from the first and the second line without a corner. */
+    smooth: [boolean, boolean];
+    /** Finishing removes a seam, because it replaces the sewn edges by another number of edges. */
+    losesSeam: boolean;
+  };
   sheet: {
     size: string;
     page: number;
@@ -156,6 +170,32 @@ interface NoDrag {
   kind: 'none';
 }
 
+/** A guide point of the curve tool; `start` is where it was, so a pinch can put it back. */
+interface GuideDrag {
+  kind: 'guide';
+  index: number;
+  start: Vec2;
+  moved: boolean;
+}
+
+/** A line of the outline picked with the curve tool: where it was tapped and where the curve meets it (0 to 1). */
+interface CurveLine {
+  edgeIndex: number;
+  tap: number;
+  t: number;
+}
+
+/** The curve being made. It runs along the outline from the first line to the second. */
+interface CurveDraft {
+  panelId: string;
+  lines: CurveLine[];
+  /** Table positions the curve passes, in order. */
+  guides: Vec2[];
+  picked: number | null;
+  /** Chosen by hand; null follows from the direction of the lines. */
+  smooth: [boolean | null, boolean | null];
+}
+
 /** A touch that acts on release, so a second finger can still turn it into a pinch. */
 interface TapDrag {
   kind: 'tap';
@@ -181,7 +221,7 @@ interface LineDrag {
   kind: 'line';
 }
 
-type DragState = NoDrag | TapDrag | LineDrag | PanDrag | VertexDrag | HandleDrag | PanelDrag | TransformDrag;
+type DragState = NoDrag | TapDrag | LineDrag | GuideDrag | PanDrag | VertexDrag | HandleDrag | PanelDrag | TransformDrag;
 
 const RULER_TOP = 24;
 const RULER_LEFT = 40;
@@ -510,6 +550,9 @@ export class PatternEditor2D {
   private mirrorPairMode = false;
   private snapping = false;
   private snap: Snap | null = null;
+  private curve: CurveDraft | null = null;
+  /** The curve as last drawn. */
+  private curveShape: Cubic[] = [];
   private sheet: SheetReference | null = null;
   private readonly sheetLayer: SheetLayer;
   /** Reference line on the sheet: no points, a start, or both ends. */
@@ -610,6 +653,7 @@ export class PatternEditor2D {
 
     this.nextPanelNumber = nextPanelNumberFor(this.panels);
     this.draftPoints = [];
+    this.curve = null;
     this.pendingSeam = null;
     this.hoverEdge = null;
     this.drag = { kind: 'none' };
@@ -638,6 +682,7 @@ export class PatternEditor2D {
     this.stopPicking();
     this.sheetLine = [];
     this.draftPoints = [];
+    this.curve = null;
     this.pendingSeam = null;
     this.hoverEdge = null;
     this.drag = { kind: 'none' };
@@ -940,6 +985,8 @@ export class PatternEditor2D {
     if (this.tool === 'sheet') {
       this.sheetLine = [];
       this.stopPicking();
+    } else if (this.curve) {
+      this.curve = null;
     } else if (this.draftPoints.length > 0) {
       this.draftPoints = [];
     } else if (this.pendingSeam || this.pendingSeamB) {
@@ -1006,7 +1053,7 @@ export class PatternEditor2D {
     this.stopPicking();
     this.emitChange(true);
     this.callbacks.onSelectPanel(made.length === 1 ? made[0]! : null);
-    this.callbacks.onOutlinesUsed();
+    this.callbacks.onToolDone();
     this.requestRender();
   }
 
@@ -1122,6 +1169,7 @@ export class PatternEditor2D {
         sewn: this.pickedSeams().length > 0,
         multi: this.multiEdge,
       },
+      curve: this.curveContext(),
       sheet: this.sheetContext(),
     };
   }
@@ -1151,7 +1199,13 @@ export class PatternEditor2D {
     return Math.abs(levelTurn(p0, p3)) < 1e-4;
   }
 
+  /** Take back the last step of the outline or curve being made. Returns false if there is none. */
   public undoDraftPoint(): boolean {
+    if (this.curve) {
+      if (this.curve.guides.length > 0) this.deleteGuide();
+      else this.cancel();
+      return true;
+    }
     if (this.draftPoints.length === 0) return false;
     this.draftPoints.pop();
     this.requestRender();
@@ -1303,6 +1357,7 @@ export class PatternEditor2D {
     if (this.tool === 'draw') this.snap = this.pointerScreen && this.snapDraft(this.pointerScreen);
     else if (this.drag.kind === 'none') this.snap = null;
     this.drawDraft(ctx);
+    this.drawCurve(ctx);
     this.drawOutlines(ctx);
     this.drawSheetLine(ctx);
     this.drawSnap(ctx);
@@ -1616,6 +1671,7 @@ export class PatternEditor2D {
       ctx.stroke();
       ctx.restore();
     }
+    if (this.curve?.lines.length === 2) return; // room for the guide points
     this.drawEdgeLengths(ctx, panel);
     this.drawVerticesAndHandles(ctx, panel);
     if (this.tool === 'select') this.drawTransformHandles(ctx);
@@ -2470,6 +2526,352 @@ export class PatternEditor2D {
   }
 
   /* ------------------------------------------------------------------------ */
+  /*  Curve tool                                                              */
+  /* ------------------------------------------------------------------------ */
+
+  /** Edge under the pointer that a tap would pick with the Seam or Curve tool. */
+  private edgeToPick(position: ScreenPoint): EdgeHit | null {
+    const picking = this.tool === 'seam' || (this.tool === 'curve' && this.curve?.lines.length !== 2);
+    if (!picking) return null;
+    const radius = this.reach(EDGE_HIT_RADIUS);
+    // Prefer the piece the curve is on, or else the chosen one, where two pieces touch.
+    const own = this.tool === 'curve' && (this.curve ? this.findPanel(this.curve.panelId) : this.getSelectedPanel());
+    return (
+      (own && this.nearestEdgeInPanel(own, position.x, position.y, radius)) ||
+      this.nearestEdgeAt(position.x, position.y, radius)
+    );
+  }
+
+  /** Make a curve in place of the picked edge, between the lines next to it. Needs the Curve tool. */
+  public startCurveAt(edgeIndex: number): void {
+    const panel = this.getSelectedPanel();
+    if (!panel) return;
+    const count = panel.points.length;
+    this.curve = {
+      panelId: panel.id,
+      lines: [
+        { edgeIndex: modIndex(edgeIndex - 1, count), tap: 1, t: 1 },
+        { edgeIndex: modIndex(edgeIndex + 1, count), tap: 0, t: 0 },
+      ],
+      guides: [],
+      picked: null,
+      smooth: [null, null],
+    };
+    this.requestRender();
+  }
+
+  public get selectedEdgeIndex(): number | null {
+    return this.pickedEdge()?.edgeIndex ?? null;
+  }
+
+  private handleCurveClick(position: ScreenPoint): void {
+    const { curve } = this;
+    if (curve?.lines.length === 2) {
+      const guide = this.snapGuide(position, null);
+      const ends = this.curveEnds(curve);
+      if (!ends) return;
+      const index = guideIndex([ends.start, ...curve.guides, ends.end], guide) - 1;
+      curve.guides.splice(index, 0, guide);
+      curve.picked = index;
+      this.requestRender();
+      return;
+    }
+
+    const hit = this.edgeToPick(position);
+    if (!hit) return;
+    const line: CurveLine = { edgeIndex: hit.edgeIndex, tap: hit.t, t: hit.t };
+    const first = curve?.panelId === hit.panelId ? curve.lines[0] : undefined;
+    if (first?.edgeIndex === hit.edgeIndex) {
+      this.curve = null; // a second tap on the same line takes it back
+    } else {
+      // Choosing a piece reloads the data and drops the curve, so that comes first.
+      this.selectPanel(hit.panelId);
+      this.curve = {
+        panelId: hit.panelId,
+        lines: first ? [first, line] : [line],
+        guides: [],
+        picked: null,
+        smooth: [null, null],
+      };
+      if (first) this.orderLines(this.curve);
+    }
+    this.hoverEdge = null;
+    this.requestRender();
+  }
+
+  /** Put the picked lines in the order of the outline, so that the curve takes the nearer way between them. */
+  private orderLines(curve: CurveDraft): void {
+    const panel = this.findPanel(curve.panelId)!;
+    const count = panel.points.length;
+    const [a, b] = curve.lines as [CurveLine, CurveLine];
+    const at = ({ edgeIndex, tap }: CurveLine) => cubicPoint(this.segment(panel, edgeIndex), tap);
+    // From the end of one line to the start of the other.
+    const reach = (from: CurveLine, to: CurveLine) =>
+      modIndex(from.edgeIndex + 1, count) === to.edgeIndex
+        ? 0
+        : distance(at(from), this.segment(panel, from.edgeIndex).p3) + distance(at(to), this.segment(panel, to.edgeIndex).p0);
+    curve.lines = reach(a, b) <= reach(b, a) ? [a, b] : [b, a];
+    this.placeCurveEnds(curve);
+  }
+
+  /** Lines that share a corner are cut where they were tapped; others are kept whole. Points between become guides. */
+  private placeCurveEnds(curve: CurveDraft): void {
+    const panel = this.findPanel(curve.panelId)!;
+    const count = panel.points.length;
+    const [from, to] = curve.lines as [CurveLine, CurveLine];
+    curve.guides = [];
+    curve.picked = null;
+    curve.smooth = [null, null];
+    if (modIndex(from.edgeIndex + 1, count) !== to.edgeIndex) {
+      from.t = 1;
+      to.t = 0;
+      for (let i = modIndex(from.edgeIndex + 2, count); i !== to.edgeIndex; i = modIndex(i + 1, count)) {
+        curve.guides.push(this.worldOfPoint(panel, panel.points[i]!));
+      }
+      return;
+    }
+    const near = (line: CurveLine, end: 0 | 1) => {
+      const { p0, p3 } = this.segment(panel, line.edgeIndex);
+      const tap = cubicPoint(this.segment(panel, line.edgeIndex), line.tap);
+      return distance(tap, end === 0 ? p0 : p3) * this.scale <= this.reach(VERTEX_HIT_RADIUS);
+    };
+    from.t = near(from, 0) ? 0 : Math.min(from.tap, 0.95);
+    to.t = near(to, 1) ? 1 : Math.max(to.tap, 0.05);
+  }
+
+  /** Let the curve replace the other part of the outline between the two lines. */
+  public takeOtherSide(): void {
+    if (this.curve?.lines.length !== 2) return;
+    this.curve.lines.reverse();
+    this.placeCurveEnds(this.curve);
+    this.requestRender();
+  }
+
+  public deleteGuide(): void {
+    const { curve } = this;
+    if (!curve || curve.guides.length === 0) return;
+    curve.guides.splice(curve.picked ?? curve.guides.length - 1, 1);
+    curve.picked = null;
+    this.requestRender();
+  }
+
+  /** `end` is 0 for the first line and 1 for the second. */
+  public toggleCurveSmooth(end: 0 | 1): void {
+    const ends = this.curve && this.curveEnds(this.curve);
+    if (!ends) return;
+    this.curve!.smooth[end] = !ends.smooth[end];
+    this.requestRender();
+  }
+
+  public finishCurve(): void {
+    const { curve } = this;
+    const panel = curve && this.findPanel(curve.panelId);
+    const ends = curve && this.curveEnds(curve);
+    if (!curve || !panel || !ends) return;
+    const { x, y } = panel.canvasOffset;
+    const local = (p: Vec2): Vec2 => ({ x: p.x - x, y: p.y - y });
+    const curves = this.curvesOf(curve, ends).map((c) => c.map(local) as unknown as Cubic);
+
+    const axisX = this.panelSymmetryAxisX(panel);
+    const sides = [curves[0]![0], curves[curves.length - 1]![3]].map((p) => p.x - axisX);
+    const oneSided = sides.every((d) => d > -0.15) || sides.every((d) => d < 0.15);
+    this.putCurve(panel, curves);
+    if (this.symmetryMode && oneSided) {
+      const flip = (p: Vec2): Vec2 => ({ x: 2 * axisX - p.x, y: p.y });
+      this.putCurve(panel, curves.map(([a, b, c, d]): Cubic => [flip(d), flip(c), flip(b), flip(a)]).reverse());
+    }
+
+    this.curve = null;
+    this.selectedPointIndex = null;
+    this.selectedEdge = null;
+    this.emitChange(true);
+    this.callbacks.onToolDone();
+    this.requestRender();
+  }
+
+  /** Replace the part of the outline between the two ends of `curves`, adding points for the ends if needed. */
+  private putCurve(panel: PatternPanel, curves: Cubic[]): void {
+    const pointAt = (p: Vec2, isEnd: boolean): PatternPoint | null => {
+      // Mirrored ends can be slightly off on a piece that is not quite symmetric.
+      const present = panel.points.slice().sort((a, b) => distance(a, p) - distance(b, p))[0];
+      if (present && distance(present, p) <= 0.15) return present;
+      const s = this.screenOfPoint(panel, p);
+      const hit = this.nearestEdgeInPanel(panel, s.x, s.y, 0.5 * this.scale);
+      const count = panel.points.length;
+      if (!hit || !this.insertPointOnEdge(panel, hit.edgeIndex, hit.t)) return null;
+      // A cut line stays sewn on the part that is left, which is the far one on the second line.
+      if (isEnd) this.remapEdges(panel, count + 1, (edge) => (edge === hit.edgeIndex ? edge + 1 : edge));
+      return panel.points[hit.edgeIndex + 1]!;
+    };
+    const from = pointAt(curves[0]![0], false);
+    const to = pointAt(curves[curves.length - 1]![3], true);
+    if (!from || !to || from === to) return;
+    const count = panel.points.length;
+    const { points, edgeMap } = replaceEdges(panel.points, panel.points.indexOf(from), panel.points.indexOf(to), curves);
+    panel.points = points;
+    this.remapEdges(panel, count, edgeMap);
+  }
+
+  /** Both ends of the curve on the table, with the direction of the outline and whether the curve follows it. */
+  private curveEnds(
+    curve: CurveDraft,
+  ): { start: Vec2; end: Vec2; along: [Vec2, Vec2]; smooth: [boolean, boolean] } | null {
+    const panel = this.findPanel(curve.panelId);
+    const [from, to] = curve.lines;
+    if (!panel || !from || !to) return null;
+    const axisX = panel.canvasOffset.x + this.panelSymmetryAxisX(panel);
+    const end = ({ edgeIndex, t }: CurveLine): { at: Vec2; along: Vec2 } => {
+      const segment = this.segment(panel, edgeIndex);
+      const at = cubicPoint(segment, t);
+      const along = cubicTangent(segment, t);
+      // On the symmetry axis the other half continues the curve, so smooth means level there.
+      const level = this.symmetryMode && Math.abs(at.x - axisX) < 0.15 && Math.abs(along.x) > 1e-6;
+      return { at, along: level ? { x: Math.sign(along.x), y: 0 } : along };
+    };
+    const [a, b] = [end(from), end(to)];
+    const row = [a.at, ...curve.guides, b.at];
+    const chord = (i: number): Vec2 => ({ x: row[i + 1]!.x - row[i]!.x, y: row[i + 1]!.y - row[i]!.y });
+    return {
+      start: a.at,
+      end: b.at,
+      along: [a.along, b.along],
+      smooth: [
+        curve.smooth[0] ?? runsOn(a.along, chord(0)),
+        curve.smooth[1] ?? runsOn(b.along, chord(row.length - 2)),
+      ],
+    };
+  }
+
+  private curvesOf(curve: CurveDraft, ends: NonNullable<ReturnType<PatternEditor2D['curveEnds']>>): Cubic[] {
+    const { start, end, along, smooth } = ends;
+    return curveThrough(
+      [start, ...curve.guides, end],
+      smooth[0] ? along[0] : undefined,
+      smooth[1] ? along[1] : undefined,
+    );
+  }
+
+  private curveContext(): EditorContext['curve'] {
+    const { curve } = this;
+    const ends = curve && this.curveEnds(curve);
+    const panel = curve && this.findPanel(curve.panelId);
+    if (!ends || !panel) {
+      return { lines: curve?.lines.length ?? 0, length: '', guides: 0, guidePicked: false, smooth: [false, false], losesSeam: false };
+    }
+    let length = 0;
+    const [from, to] = curve.lines as [CurveLine, CurveLine];
+    const count = panel.points.length;
+    // Edges the curve takes the place of. A line that is only cut keeps its seam on the part that is left.
+    const replaced: number[] = [];
+    if (from.t === 0) replaced.push(from.edgeIndex);
+    for (let i = modIndex(from.edgeIndex + 1, count); i !== to.edgeIndex; i = modIndex(i + 1, count)) replaced.push(i);
+    if (to.t === 1) replaced.push(to.edgeIndex);
+    const cuts = [from, to].filter(({ t }) => t > 0 && t < 1).length;
+    for (const [p0, p1, p2, p3] of this.curveShape) length += this.segmentLength({ p0, p1, p2, p3, curved: true });
+    const sewn = (panelId: string, edge: number) => panelId === panel.id && replaced.includes(edge);
+    return {
+      lines: 2,
+      length: length.toFixed(1),
+      guides: curve.guides.length,
+      guidePicked: curve.picked !== null,
+      smooth: ends.smooth,
+      losesSeam:
+        replaced.length + cuts !== this.curveShape.length &&
+        this.seams.some((seam) => sewn(seam.panelA, seam.edgeA) || sewn(seam.panelB, seam.edgeB)),
+    };
+  }
+
+  private snapGuide(position: ScreenPoint, index: number | null): Vec2 {
+    const world = this.screenToWorld(position.x, position.y);
+    const ends = this.curve && this.curveEnds(this.curve);
+    if (!ends) return world;
+    const align = [ends.start, ends.end, ...this.curve!.guides.filter((_, i) => i !== index)];
+    const panel = this.findPanel(this.curve!.panelId);
+    this.snap = this.snapWorld(world, align, [panel?.id, panel?.mirrorId]);
+    return { x: this.snap?.x ?? world.x, y: this.snap?.y ?? world.y };
+  }
+
+  /** Start dragging the guide under the pointer, if there is one. */
+  private grabGuide(event: PointerEvent, position: ScreenPoint): boolean {
+    let index = -1;
+    let best = this.reach(VERTEX_HIT_RADIUS);
+    this.curve?.guides.forEach((guide, i) => {
+      const s = this.screenOf(guide);
+      const d = Math.hypot(position.x - s.x, position.y - s.y);
+      if (d <= best) {
+        best = d;
+        index = i;
+      }
+    });
+    if (index < 0) return false;
+    this.curve!.picked = index;
+    this.capturePointer(event);
+    this.drag = { kind: 'guide', index, start: this.curve!.guides[index]!, moved: false };
+    this.requestRender();
+    return true;
+  }
+
+  private drawCurve(ctx: CanvasRenderingContext2D): void {
+    this.curveShape = [];
+    const { curve } = this;
+    const panel = curve && this.findPanel(curve.panelId);
+    if (!curve || !panel) return;
+    ctx.save();
+    ctx.lineCap = 'round';
+    ctx.strokeStyle = themeValue('draft-pick');
+    ctx.lineWidth = 3;
+    for (const { edgeIndex } of curve.lines) {
+      tracePolyline(ctx, this.sampleEdgeScreen(panel, edgeIndex, 36), false);
+      ctx.stroke();
+    }
+    const ends = this.curveEnds(curve);
+    if (ends) {
+      this.curveShape = this.curvesOf(curve, ends);
+      ctx.strokeStyle = themeValue('draft-new');
+      ctx.beginPath();
+      for (const shape of this.curveShape) {
+        const [a, b, c, d] = shape.map((p) => this.screenOf(p)) as [ScreenPoint, ScreenPoint, ScreenPoint, ScreenPoint];
+        ctx.moveTo(a.x, a.y);
+        ctx.bezierCurveTo(b.x, b.y, c.x, c.y, d.x, d.y);
+      }
+      ctx.stroke();
+
+      // Squares are the points the finished curve will have; circles are guides.
+      ctx.fillStyle = themeValue('draft-point-fill');
+      ctx.lineWidth = 1.5;
+      for (const shape of this.curveShape.slice(1)) {
+        const p = this.screenOf(shape[0]);
+        ctx.beginPath();
+        ctx.rect(p.x - 8, p.y - 8, 16, 16);
+        ctx.stroke();
+      }
+      curve.guides.forEach((guide, i) => {
+        const p = this.screenOf(guide);
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, i === curve.picked ? 5.2 : 4, 0, Math.PI * 2);
+        ctx.fillStyle = themeValue(i === curve.picked ? 'draft-point-active' : 'draft-point-fill');
+        ctx.fill();
+        ctx.stroke();
+      });
+
+      ctx.font = this.uiFont(12, 600);
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      [ends.start, ends.end].forEach((end, i) => {
+        const p = this.screenOf(end);
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, 9, 0, Math.PI * 2);
+        ctx.fillStyle = themeValue('draft-point-fill');
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = themeValue('draft-label-text');
+        ctx.fillText(String(i + 1), p.x, p.y + 0.5);
+      });
+    }
+    ctx.restore();
+  }
+
+  /* ------------------------------------------------------------------------ */
   /*  Path building / geometry                                                */
   /* ------------------------------------------------------------------------ */
 
@@ -2598,7 +3000,10 @@ export class PatternEditor2D {
   }
 
   private edgeLength(panel: PatternPanel, edgeIndex: number): number {
-    const segment = this.segment(panel, edgeIndex);
+    return this.segmentLength(this.segment(panel, edgeIndex));
+  }
+
+  private segmentLength(segment: Segment): number {
     const steps = Math.max(16, this.segmentSteps(segment));
     let length = 0;
     let previous = segment.p0;
@@ -2854,6 +3259,7 @@ export class PatternEditor2D {
     }
     if (event.button !== 0) return;
 
+    if (this.tool === 'curve' && this.grabGuide(event, position)) return;
     if (touch && this.tool !== 'select') {
       this.capturePointer(event);
       this.drag = { kind: 'tap' };
@@ -2862,6 +3268,11 @@ export class PatternEditor2D {
     }
     if (this.tool === 'draw') {
       this.handleDrawClick(position);
+      return;
+    }
+    if (this.tool === 'curve') {
+      this.handleCurveClick(position);
+      this.grabGuide(event, position);
       return;
     }
     if (this.tool === 'sheet' && this.outlines) {
@@ -2893,6 +3304,8 @@ export class PatternEditor2D {
     if (touchStart) {
       if (drag.kind === 'vertex' || drag.kind === 'handle' || drag.kind === 'panel' || drag.kind === 'rotate' || drag.kind === 'scale') {
         this.panels = touchStart.panels;
+      } else if (drag.kind === 'guide') {
+        this.curve!.guides[drag.index] = drag.start;
       }
       this.alsoChosen = touchStart.alsoChosen;
       this.selectPanel(touchStart.selectedPanelId);
@@ -3548,7 +3961,7 @@ export class PatternEditor2D {
     if (drag.kind === 'pan' && event.pointerType === 'touch') this.pointerScreen = null;
     else this.pointerScreen = position;
 
-    if ((drag.kind === 'vertex' || drag.kind === 'handle' || drag.kind === 'panel' || drag.kind === 'rotate' || drag.kind === 'scale') && !drag.moved) {
+    if ((drag.kind === 'vertex' || drag.kind === 'handle' || drag.kind === 'panel' || drag.kind === 'rotate' || drag.kind === 'scale' || drag.kind === 'guide') && !drag.moved) {
       // A press that barely moves only selects, so tapping a point never nudges it.
       const travel = pressedAt ? Math.hypot(position.x - pressedAt.x, position.y - pressedAt.y) : Infinity;
       if (travel < (DRAG_START[event.pointerType] ?? 0)) return;
@@ -3561,6 +3974,13 @@ export class PatternEditor2D {
       if (start && (this.sheetLine.length === 2 || travel >= (DRAG_START[event.pointerType] ?? 0))) {
         this.sheetLine = [start, this.screenToWorld(position.x, position.y)];
       }
+      this.requestRender();
+      return;
+    }
+
+    if (this.drag.kind === 'guide') {
+      this.drag.moved = true;
+      this.curve!.guides[this.drag.index] = this.snapGuide(position, this.drag.index);
       this.requestRender();
       return;
     }
@@ -3687,10 +4107,7 @@ export class PatternEditor2D {
       return;
     }
 
-    this.hoverEdge =
-      this.tool === 'seam'
-        ? this.nearestEdgeAt(position.x, position.y, this.reach(EDGE_HIT_RADIUS))
-        : null;
+    this.hoverEdge = this.edgeToPick(position);
     this.updateCursor(position);
     this.requestRender();
   };
@@ -3755,14 +4172,12 @@ export class PatternEditor2D {
     if (drag.kind === 'tap') {
       if (drag.label) this.openEdgeLengthEditor(drag.label);
       else if (this.tool === 'draw') this.handleDrawClick(position);
+      else if (this.tool === 'curve') this.handleCurveClick(position);
       else if (this.tool === 'sheet' && this.outlines) this.pickOutline(position);
       else if (this.tool === 'sheet') this.addSheetLinePoint(position);
       else if (this.tool === 'seam') this.handleSeamClick(position, event.shiftKey);
     }
-    this.hoverEdge =
-      this.tool === 'seam'
-        ? this.nearestEdgeAt(position.x, position.y, this.reach(EDGE_HIT_RADIUS))
-        : null;
+    this.hoverEdge = this.edgeToPick(position);
     this.updateCursor(position);
     this.requestRender();
   };
@@ -4082,6 +4497,13 @@ export class PatternEditor2D {
     if (event.key === 'Escape') {
       this.cancel();
       event.preventDefault();
+      return;
+    }
+
+    if (this.curve && ['Backspace', 'Delete', 'Enter'].includes(event.key)) {
+      event.preventDefault();
+      if (event.key === 'Enter') this.finishCurve();
+      else this.deleteGuide();
       return;
     }
 

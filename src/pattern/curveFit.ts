@@ -65,7 +65,17 @@ function tangentAt(points: Vec2[], i: number): Vec2 {
   return { x: b.x - a.x, y: b.y - a.y };
 }
 
-function fitOne(points: Vec2[], startTangent?: Vec2, endTangent?: Vec2) {
+/**
+ * One curve along `points`, and how far it misses them. `weights` say how much each point matters: a point
+ * with weight 0.1 may be missed by ten times as much as one with weight 1.
+ */
+export function fitOne(
+  points: Vec2[],
+  startTangent?: Vec2,
+  endTangent?: Vec2,
+  weights?: number[],
+  rounds = MAX_ROUNDS,
+) {
   const first = points[0]!;
   const last = points[points.length - 1]!;
   if (points.length <= 2) {
@@ -85,15 +95,15 @@ function fitOne(points: Vec2[], startTangent?: Vec2, endTangent?: Vec2) {
   const length = params[params.length - 1]! || 1;
   for (let i = 0; i < params.length; i += 1) params[i]! /= length;
 
-  let best = { curve: solveHandles(points, params, length, startTangent, endTangent), error: Infinity };
-  for (let round = 0; round < MAX_ROUNDS; round += 1) {
-    const curve = round === 0 ? best.curve : solveHandles(points, params, length, startTangent, endTangent);
+  let best = { curve: solveHandles(points, params, length, startTangent, endTangent, weights), error: Infinity };
+  for (let round = 0; round < rounds; round += 1) {
+    const curve = round === 0 ? best.curve : solveHandles(points, params, length, startTangent, endTangent, weights);
     let error = 0;
     for (let i = 1; i < points.length - 1; i += 1) {
       const p = points[i]!;
       params[i] = nearestParam(curve, p, params[i]!);
       const q = cubicAt(curve, params[i]!);
-      error = Math.max(error, Math.hypot(q.x - p.x, q.y - p.y));
+      error = Math.max(error, Math.hypot(q.x - p.x, q.y - p.y) * (weights?.[i] ?? 1));
     }
     if (error < best.error) best = { curve, error };
   }
@@ -101,7 +111,14 @@ function fitOne(points: Vec2[], startTangent?: Vec2, endTangent?: Vec2) {
 }
 
 /** Least-squares handles for fixed positions along the curve. A given tangent leaves only the handle's length open. */
-function solveHandles(points: Vec2[], params: number[], length: number, startTangent?: Vec2, endTangent?: Vec2): Cubic {
+function solveHandles(
+  points: Vec2[],
+  params: number[],
+  length: number,
+  startTangent?: Vec2,
+  endTangent?: Vec2,
+  weights?: number[],
+): Cubic {
   const a = points[0]!;
   const d = points[points.length - 1]!;
   const unit = (v: Vec2, sign: number): Vec2 => {
@@ -122,13 +139,14 @@ function solveHandles(points: Vec2[], params: number[], length: number, startTan
     const far = t * t * t + w2;
     const restX = p.x - near * a.x - far * d.x;
     const restY = p.y - near * a.y - far * d.y;
-    const weight = (i: number) => (i < startDirs.length ? w1 : w2);
+    const importance = weights?.[k] ?? 1;
+    const weight = (i: number) => (i < startDirs.length ? w1 : w2) * importance;
     for (let i = 0; i < n; i += 1) {
       const di = dirs[i]!;
       for (let j = 0; j < n; j += 1) {
         rows[i]![j]! += weight(i) * weight(j) * (di.x * dirs[j]!.x + di.y * dirs[j]!.y);
       }
-      rows[i]![n]! += weight(i) * (di.x * restX + di.y * restY);
+      rows[i]![n]! += weight(i) * importance * (di.x * restX + di.y * restY);
     }
   });
   const sizes = solveLinear(rows);
@@ -152,7 +170,7 @@ function solveHandles(points: Vec2[], params: number[], length: number, startTan
 }
 
 /** Gaussian elimination on rows of [coefficients..., result]. Returns null when there is no single answer. */
-function solveLinear(rows: number[][]): number[] | null {
+export function solveLinear(rows: number[][]): number[] | null {
   const n = rows.length;
   for (let col = 0; col < n; col += 1) {
     let pivot = col;

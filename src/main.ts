@@ -576,7 +576,7 @@ async function main(): Promise<void> {
   const editor2d = new PatternEditor2D(editorHost, {
     onContext(context) {
       actionBar.render(context);
-      undoBtn.disabled = getActiveTab().undoStack.length === 0 && context.draftPoints === 0;
+      undoBtn.disabled = getActiveTab().undoStack.length === 0 && context.draftPoints === 0 && context.curve.lines === 0;
       redoBtn.disabled = getActiveTab().redoStack.length === 0;
     },
     onIgnoredTap: showFingerTip,
@@ -593,7 +593,7 @@ async function main(): Promise<void> {
     },
     onNoOutlines: () =>
       showNotice('This page has no closed outlines to make pieces from. It may be a scan. Draw over it instead.'),
-    onOutlinesUsed: () => setTool('select'),
+    onToolDone: () => setTool('select'),
     onSelectPanel(panelId) {
       getProject().selectedPanelId = panelId;
       syncUI();
@@ -616,6 +616,10 @@ async function main(): Promise<void> {
       const project = getProject();
       const sel = project.panels.find((p) => p.id === project.selectedPanelId);
       if (sel) insertPanelCopy(sel);
+    },
+    onFitCurve(edgeIndex) {
+      setTool('curve');
+      editor2d.startCurveAt(edgeIndex);
     },
     onSheetPage: (page) => void showSheetPage(page),
     onSheetHidden: (hidden) => changeSheet({ ...getProject().reference!, hidden }),
@@ -1152,6 +1156,7 @@ async function main(): Promise<void> {
     else if (e.key === 'v' || e.key === 'V') setTool('select');
     else if (e.key === 'p' || e.key === 'P') setTool('draw');
     else if (e.key === 's' || e.key === 'S') setTool('seam');
+    else if (e.key === 'c' || e.key === 'C') setTool('curve');
     else if ((e.key === 'r' || e.key === 'R') && getProject().reference) setTool('sheet');
     else if (e.key === 'm' || e.key === 'M') toggleSymmetry();
     else if (e.key === 'l' || e.key === 'L') toggleMirrorPair();

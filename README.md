@@ -24,7 +24,7 @@ The next time your preparing to reluctantly shill out an arm and a leg for your 
 
 ## Features (v0.1)
 
-- **2D Sewing Pattern Drafting**: Interactive cm-scale drafting table with cubic Bézier curves, point types (corner, free, smooth, symmetric), live edge lengths, pan/zoom, Draw (`P`) & Seam (`S`) tools, Mirror, linked mirrored pieces (`L`), optional snapping (`N`), rotating and scaling one or several pieces, and 1:1 cm **SVG Import / Export** (with dashed seam allowances).
+- **2D Sewing Pattern Drafting**: Interactive cm-scale drafting table with cubic Bézier curves, point types (corner, free, smooth, symmetric), live edge lengths, pan/zoom, Draw (`P`) & Seam (`S`) tools, Mirror, linked mirrored pieces (`L`), optional snapping (`N`), rotating and scaling one or several pieces, a curve tool (`C`), and 1:1 cm **SVG Import / Export** (with dashed seam allowances).
 - **Starter Garments**: Built-in **Bodice + A-Line Dress** and **Classic Top** patterns ready to sew and drape live.
 - **Fabric Library**: 8 physically calibrated fashion fabrics (Silk Charmeuse, Cotton Poplin, Belgian Linen, Raw Indigo Denim, Cotton Jersey, Silk Organza, Wool Crepe, Scuba Neoprene) plus your own fabrics with name, colour, photo, weight, stretch, stiffness and shine, kept on the device and saved with the projects that use them.
 - **Real-Time WebGPU NeDO Cloth Solver**: 8× register-blocked WGSL compute port of `LearnedOptimizer(width=96, depth=1)` (~113k params, 452 KB) with zero-atomic elasticity/stitch gradients and smooth studio normals.
@@ -47,6 +47,8 @@ All colours, fonts and sizes are in `src/theme.css`.
 **File > Import Reference** shows a PDF page, an SVG or an image behind the pieces. With the **Reference** tool (`R`), draw a line over a known length and enter that length to size the reference. The pieces keep their size. The file stays on the device and is included in saved project files.
 
 **Make pieces**, in the same tool, turns closed outlines in a PDF into pieces: tap the outlines, then **Make pieces**. They lie on top of the reference and follow its lines to within 0.5 mm. It needs a PDF that stores lines, not a scan; set the size first. For SVG files, use **Import SVG as pieces**.
+
+**Curve** (`C`) fits a curve between two lines of a piece: choose both lines, then tap where the curve should pass. It stays within 1 mm of those points with as few curve points as the shape allows. Lines that share a corner are cut where you tapped them, which rounds the corner. For one edge, select it and choose **Fit curve**.
 
 ## Local Development
 

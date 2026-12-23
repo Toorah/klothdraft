@@ -7,6 +7,8 @@ import type { EditorContext, PatternEditor2D } from './PatternEditor2D';
 export interface ActionBarCallbacks {
   onPlace(zone: PlacementZone): void;
   onDuplicate(): void;
+  /** Replace the picked edge with the Curve tool. */
+  onFitCurve(edgeIndex: number): void;
   onSheetPage(page: number): void;
   onSheetHidden(hidden: boolean): void;
   onSheetRemove(): void;
@@ -55,6 +57,7 @@ export class ActionBar {
 
     if (context.tool === 'draw') this.renderDraw(context);
     else if (context.tool === 'seam') this.renderSeam(context);
+    else if (context.tool === 'curve') this.renderCurve(context);
     else if (context.tool === 'sheet') this.renderSheet(context);
     else this.renderSelection(context);
   }
@@ -100,6 +103,33 @@ export class ActionBar {
       title: 'Choose more than one edge per piece (Shift)',
     });
     if (seam.picked > 0) this.button('Cancel', () => editor.cancel(), { title: 'Choose nothing (Esc)' });
+  }
+
+  private renderCurve({ curve }: EditorContext): void {
+    const { editor } = this;
+    if (curve.lines < 2) {
+      this.text(curve.lines === 0 ? 'Choose the two lines to join with a curve.' : 'Now choose the other line.', true);
+      if (curve.lines === 1) this.button('Cancel', () => editor.cancel(), { title: 'Choose nothing (Esc)' });
+      return;
+    }
+    if (curve.losesSeam) this.text('Finishing removes the seam on this part. Sew it again afterwards.', true);
+    else if (curve.guides === 0) this.text('Tap where the curve should pass.', true);
+    this.text(`Curve, ${curve.length} cm`);
+    this.button('Finish curve', () => editor.finishCurve(), { primary: true, title: 'Enter' });
+    this.button('Delete point', () => editor.deleteGuide(), {
+      disabled: !curve.guidePicked,
+      title: 'Remove the chosen point (Backspace)',
+    });
+    ([0, 1] as const).forEach((end) => {
+      this.button(`Smooth at ${end + 1}`, () => editor.toggleCurveSmooth(end), {
+        pressed: curve.smooth[end],
+        title: 'Run on from the line without a corner',
+      });
+    });
+    this.button('Other side', () => editor.takeOtherSide(), {
+      title: 'Replace the other part of the outline between these lines',
+    });
+    this.button('Cancel', () => editor.cancel(), { title: 'Discard this curve (Esc)' });
   }
 
   private renderSheet({ sheet }: EditorContext): void {
@@ -213,6 +243,9 @@ export class ActionBar {
       });
       this.button(edge.curved ? 'Straighten' : 'Make curve', () => editor.toggleSelectedCurve(), {
         title: 'Right-click the edge',
+      });
+      this.button('Fit curve', () => this.callbacks.onFitCurve(editor.selectedEdgeIndex!), {
+        title: 'Replace this edge with a curve through points you choose',
       });
     } else {
       this.text(piece.name);
