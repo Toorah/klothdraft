@@ -1,9 +1,12 @@
 // Buttons for whatever is picked in the 2D editor, so every step works by pen or finger
-// without double-clicks, right-clicks or keys.
+// without double-clicks, right-clicks or keys. In the desktop layout the actions for a selection are in a menu instead,
+// which shows their shortcuts.
 import type { PlacementZone } from '../types';
 import type { PointType } from '../pattern/pointType';
 import type { MarkKind } from '../pattern/marks';
 import type { EditorContext, PatternEditor2D } from './PatternEditor2D';
+import { attachKeys } from './shortcuts';
+import { isDesktopLayout } from './theme';
 
 export interface ActionBarCallbacks {
   onPlace(zone: PlacementZone): void;
@@ -38,14 +41,18 @@ interface ButtonOptions {
   disabled?: boolean;
   primary?: boolean;
   pressed?: boolean;
+  /** False where the key of this action does something else. */
+  showKey?: boolean;
 }
 
 export class ActionBar {
   private shown = '';
+  private context: EditorContext | null = null;
   private unit: Unit = 'cm';
 
   constructor(
     private readonly host: HTMLElement,
+    private readonly menu: HTMLElement,
     private readonly editor: PatternEditor2D,
     private readonly callbacks: ActionBarCallbacks,
   ) {}
@@ -54,7 +61,15 @@ export class ActionBar {
     const key = JSON.stringify(context);
     if (key === this.shown) return;
     this.shown = key;
+    this.context = context;
+    this.redraw();
+  }
+
+  redraw(): void {
+    const { context } = this;
+    if (!context) return;
     this.host.replaceChildren();
+    this.menu.replaceChildren();
 
     if (context.tool === 'draw') this.renderDraw(context);
     else if (context.tool === 'line') this.renderLine(context);
@@ -62,6 +77,7 @@ export class ActionBar {
     else if (context.tool === 'curve') this.renderCurve(context);
     else if (context.tool === 'sheet') this.renderSheet(context);
     else this.renderSelection(context);
+    this.menu.parentElement!.hidden = this.menu.childElementCount === 0;
   }
 
   private renderDraw({ draftPoints, canFinish }: EditorContext): void {
@@ -74,10 +90,10 @@ export class ActionBar {
     this.button('Finish piece', () => editor.finishDraft(), {
       primary: true,
       disabled: !canFinish,
-      title: 'Join the last point to the first (Enter)',
+      title: 'Join the last point to the first',
     });
-    this.button('Undo point', () => editor.undoDraftPoint(), { title: 'Remove the last point (Backspace)' });
-    this.button('Cancel', () => editor.cancel(), { title: 'Discard this outline (Esc)' });
+    this.button('Undo point', () => editor.undoDraftPoint(), { title: 'Remove the last point' });
+    this.button('Cancel', () => editor.cancel(), { title: 'Discard this outline' });
   }
 
   private renderLine({ draftPoints, canFinish }: EditorContext): void {
@@ -91,10 +107,10 @@ export class ActionBar {
     this.button('Finish line', () => editor.finishDraft(), {
       primary: true,
       disabled: !canFinish,
-      title: 'End the line at the last point (Enter)',
+      title: 'End the line at the last point',
     });
-    this.button('Undo point', () => editor.undoDraftPoint(), { title: 'Remove the last point (Backspace)' });
-    this.button('Cancel', () => editor.cancel(), { title: 'Discard this line (Esc)' });
+    this.button('Undo point', () => editor.undoDraftPoint(), { title: 'Remove the last point' });
+    this.button('Cancel', () => editor.cancel(), { title: 'Discard this line' });
   }
 
   private renderSeam({ seam }: EditorContext): void {
@@ -108,7 +124,7 @@ export class ActionBar {
       this.button('Sew edges', () => editor.sewPickedEdges(), {
         primary: true,
         disabled: seam.picked !== seam.other,
-        title: seam.picked === seam.other ? 'Sew (Enter)' : 'Choose the same number of edges on both pieces',
+        title: seam.picked === seam.other ? undefined : 'Choose the same number of edges on both pieces',
       });
     }
     if (seam.sewn) {
@@ -119,9 +135,9 @@ export class ActionBar {
     }
     this.button('Several edges', () => editor.setMultiEdge(!seam.multi), {
       pressed: seam.multi,
-      title: 'Choose more than one edge per piece (Shift)',
+      title: 'Choose more than one edge per piece',
     });
-    if (seam.picked > 0) this.button('Cancel', () => editor.cancel(), { title: 'Choose nothing (Esc)' });
+    if (seam.picked > 0) this.button('Cancel', () => editor.cancel(), { title: 'Choose nothing' });
   }
 
   private renderCurve({ curve }: EditorContext): void {
@@ -140,11 +156,10 @@ export class ActionBar {
     this.button('Finish curve', () => editor.finishCurve(), {
       primary: true,
       disabled: curve.samples === 0,
-      title: 'Enter',
     });
     this.button('Delete point', () => editor.deleteSample(), {
       disabled: !curve.samplePicked,
-      title: 'Remove the chosen point (Backspace)',
+      title: 'Remove the chosen point',
     });
     if (curve.split || curve.parts > 1) {
       this.button(curve.parts > 1 ? `Split into ${curve.parts}` : 'Split', () => editor.setCurveSplit(!curve.split), {
@@ -152,7 +167,7 @@ export class ActionBar {
         title: 'Follow the points more closely by dividing the edge',
       });
     }
-    this.button('Cancel', () => editor.cancel(), { title: 'Discard this curve (Esc)' });
+    this.button('Cancel', () => editor.cancel(), { title: 'Discard this curve' });
   }
 
   private renderSheet({ sheet }: EditorContext): void {
@@ -164,7 +179,7 @@ export class ActionBar {
     }
     if (sheet.started) {
       this.text('Now choose the other end.', true);
-      this.button('Cancel', () => editor.cancel(), { title: 'Discard this line (Esc)' });
+      this.button('Cancel', () => editor.cancel(), { title: 'Discard this line' });
       return;
     }
     if (sheet.picked !== null) {
@@ -174,7 +189,7 @@ export class ActionBar {
         primary: true,
         disabled: sheet.picked === 0,
       });
-      this.button('Cancel', () => editor.cancel(), { title: 'Stop choosing outlines (Esc)' });
+      this.button('Cancel', () => editor.cancel(), { title: 'Stop choosing outlines' });
       return;
     }
     if (!sheet.hidden) this.text(`Reference is ${sheet.size}. To correct that, draw a line over a known length.`, true);
@@ -227,8 +242,8 @@ export class ActionBar {
     });
     suggest();
     this.host.append(input, unit);
-    this.button('Set size', apply, { primary: true, title: 'Resize the reference to match (Enter)' });
-    this.button('Cancel', () => this.editor.cancel(), { title: 'Discard this line (Esc)' });
+    this.button('Set size', apply, { primary: true, title: 'Resize the reference to match' });
+    this.button('Cancel', () => this.editor.cancel(), { title: 'Discard this line' });
     input.focus();
     input.select();
   }
@@ -255,9 +270,9 @@ export class ActionBar {
       }
       this.button('Delete point', () => editor.deleteSelectedPoint(), {
         disabled: !point.canDelete,
-        title: point.canDelete ? 'Backspace' : `A ${point.inner ? 'line this short' : 'piece with three points'} can only be deleted as a whole`,
+        title: point.canDelete ? undefined : `A ${point.inner ? 'line this short' : 'piece with three points'} can only be deleted as a whole`,
       });
-      if (point.inner) this.deleteLineButton();
+      if (point.inner) this.deleteLineButton(false); // here Backspace deletes the point
     } else if (mark) {
       const place = `${mark.distance} cm from the end`;
       if (mark.kind === 'notch') this.text(`Notch, ${place}`, true);
@@ -270,9 +285,7 @@ export class ActionBar {
       this.button('Set position', () => editor.editMarkPosition(), {
         title: 'Enter the distance from the highlighted end of the edge',
       });
-      this.button(mark.kind === 'notch' ? 'Delete notch' : 'Delete dart', () => editor.deleteSelectedMark(), {
-        title: 'Backspace',
-      });
+      this.button(mark.kind === 'notch' ? 'Delete notch' : 'Delete dart', () => editor.deleteSelectedMark());
     } else if (edge?.inner) {
       if (shape?.cut === 'dart') this.text(`Dart, ${shape.width} cm wide, ${shape.length} cm long. Drag it to move it.`, true);
       else this.text(`${shape?.cut ? 'Hole, edge' : 'Line,'} ${edge.length} cm. Drag it to move it.`, true);
@@ -373,8 +386,11 @@ export class ActionBar {
     });
   }
 
-  private deleteLineButton(): void {
-    this.button('Delete line', () => this.editor.deleteInnerLine(), { title: 'Delete the whole line and its seams' });
+  private deleteLineButton(showKey = true): void {
+    this.button('Delete line', () => this.editor.deleteInnerLine(), {
+      title: 'Delete the whole line and its seams',
+      showKey,
+    });
   }
 
   private allowanceButton(target: string): void {
@@ -391,7 +407,7 @@ export class ActionBar {
   private severalButton(pressed: boolean): void {
     this.button('Several pieces', () => this.editor.setMultiPiece(!pressed), {
       pressed,
-      title: 'Choose more than one piece (Shift)',
+      title: 'Choose more than one piece',
     });
   }
 
@@ -405,10 +421,12 @@ export class ActionBar {
 
   private button(label: string, run: () => void, options: ButtonOptions = {}): void {
     const el = document.createElement('button');
+    const inMenu = isDesktopLayout() && this.context!.tool === 'select';
     el.type = 'button';
-    el.className = `btn${options.primary ? ' primary' : ''}${options.pressed ? ' active' : ''}`;
+    el.className = `${inMenu ? 'menu-item' : 'btn'}${options.primary ? ' primary' : ''}${options.pressed ? ' active' : ''}`;
     el.textContent = label;
     el.title = options.title ?? '';
+    if (options.showKey !== false) attachKeys(el);
     el.disabled = options.disabled ?? false;
     if (options.pressed !== undefined) el.setAttribute('aria-pressed', String(options.pressed));
     el.addEventListener('click', () => {
@@ -416,7 +434,7 @@ export class ActionBar {
       this.editor.focus();
       run();
     });
-    this.host.append(el);
+    (inMenu ? this.menu : this.host).append(el);
   }
 
   private placementSelect(zone: PlacementZone): void {
