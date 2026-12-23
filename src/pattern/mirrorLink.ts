@@ -1,6 +1,7 @@
 // Linked mirrored pieces: two panels whose outlines are kept as left/right reflections of each other.
 // The link is mutual (each panel names the other in `mirrorId`), so a copy or a leftover id never counts as linked.
-// Only the shape is linked: seams, fabric, placement and how far it is turned belong to each piece.
+// Only the shape is linked, with its darts, notches, seam allowance and grain direction: seams, fabric, placement and how far it is turned belong to each piece.
+import { grainOf, mirrorMarks, setGrain } from './marks';
 import type { PanelPlacement, PatternPanel, PatternPoint } from '../types';
 import { bodyOutline, turnPoints } from './turn';
 
@@ -12,10 +13,13 @@ export function findTwin(panels: PatternPanel[], panel: PatternPanel | undefined
 /** Reflect an outline across x = axisX. The point order is reversed to keep it counter-clockwise. */
 export function mirrorPoints(points: PatternPoint[], axisX = 0): PatternPoint[] {
   return points
-    .map((source) => {
+    .map((source, i) => {
       const point: PatternPoint = { x: 2 * axisX - source.x, y: source.y };
       if (source.inHandle) point.outHandle = { x: -source.inHandle.x, y: source.inHandle.y };
       if (source.outHandle) point.inHandle = { x: -source.outHandle.x, y: source.outHandle.y };
+      // The edge that ended at this point starts here once the order is reversed.
+      const edge = points[(i + points.length - 1) % points.length]!.edge;
+      if (edge) point.edge = mirrorMarks(edge);
       return point;
     })
     .reverse();
@@ -61,6 +65,7 @@ export function placeTwin(panel: PatternPanel, twin: PatternPanel): void {
 export function syncTwin(panel: PatternPanel, twin: PatternPanel): void {
   twin.points = mirrorPoints(panel.points);
   if (panel.mirrorTurn) twin.points = turnPoints(twin.points, panel.mirrorTurn);
+  setGrain(twin, Math.PI - grainOf(panel) + (panel.mirrorTurn ?? 0));
   if (panel.pinnedEdges) {
     twin.pinnedEdges = panel.pinnedEdges.map((edge) => mirrorEdge(edge, panel.points.length));
   } else {

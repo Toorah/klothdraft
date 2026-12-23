@@ -1,13 +1,36 @@
 // Changed from upstream Atelier 3D: two-finger pan/pinch; touch taps act on release; seam colours moved to seamColors.ts;
 // reverse button for sewn edges; optional snapping; linked mirrored pieces; colours and font come from theme.css;
 // hints moved out of the canvas; finger and pen rules; selectable edges; public actions for ActionBar.ts;
-// reference sheet behind the pieces, sized with a reference line; rotating, scaling and choosing several pieces.
-import type { FabricPreset, PatternPanel, PatternPoint, PlacementZone, Seam, SheetReference, Vec2 } from '../types';
+// reference sheet behind the pieces, sized with a reference line; rotating, scaling and choosing several pieces;
+// seam allowance, darts, notches and grainlines.
+import type { EdgeMarks, FabricPreset, PatternPanel, PatternPoint, PlacementZone, Seam, SheetReference, Vec2 } from '../types';
 import { placementRotation, rotate } from '../pattern/placement';
 import { findTwin, mirrorEdge, mirrorPoints, placeTwin, syncTwin } from '../pattern/mirrorLink';
 import { bodyOutline, levelTurn, recenterPanel, turnPoints } from '../pattern/turn';
+import { polygonCentroid } from '../pattern/curve';
+import {
+  allowanceOf,
+  balanceMarks,
+  dartShape,
+  edgePath,
+  fractionAt,
+  fromSewn,
+  grainLine,
+  grainOf,
+  joinMarks,
+  mirrorMarks,
+  nearestFraction,
+  pointOn,
+  setGrain,
+  sewnDarts,
+  sewnLength,
+  splitMarks,
+  toSewn,
+  type MarkKind,
+} from '../pattern/marks';
 import { scaleSheetToLine, sheetSize, CM_PER_POINT } from '../pattern/reference';
 import { seamColor } from '../pattern/seamColors';
+import { drawMarkHandles, drawMarks, markHandles, type MarkHandle, type MarkRef } from './markHandles';
 import { SheetLayer } from './SheetLayer';
 import { themeValue } from './theme';
 import { TouchPinch, type ClientPoint } from './touchPinch';
@@ -35,7 +58,11 @@ export interface EditorContext {
   canFinish: boolean;
   piece: { name: string; linked: boolean; zone: PlacementZone } | null;
   point: { curved: boolean; canDelete: boolean } | null;
-  edge: { curved: boolean; length: string; level: boolean } | null;
+  /** `sewn` is the length once the darts are closed; `canMatch` if it has notches and is sewn to another edge. */
+  edge: { curved: boolean; length: string; level: boolean; sewn: string | null; canMatch: boolean } | null;
+  /** The picked notch or dart. `distance` is measured from the nearer end of its edge; `legs` are the sides of a dart. */
+  mark: { kind: MarkRef['kind']; distance: string; width: string; legs: [string, string] } | null;
+  shownMarks: MarkKind[];
   seam: { picked: number; other: number; sewn: boolean; multi: boolean };
   /** `line` is the length of the finished reference line in cm, `started` is true once it has a first point. */
   sheet: { size: string; page: number; pageCount: number; hidden: boolean; started: boolean; line: number | null } | null;
@@ -112,7 +139,7 @@ interface HandleDrag {
 /** The chosen pieces before they are rotated or scaled together around `pivot`, each centred on its middle. */
 interface TransformStart {
   pivot: Vec2;
-  pieces: { panelId: string; points: PatternPoint[]; offset: Vec2; bodyTurn: number; mirrorTurn: number }[];
+  pieces: { panelId: string; points: PatternPoint[]; offset: Vec2; bodyTurn: number; mirrorTurn: number; grain: number }[];
 }
 
 interface TransformDrag extends TransformStart {
@@ -122,6 +149,14 @@ interface TransformDrag extends TransformStart {
   /** Angle in radians, counter-clockwise. */
   angle: number;
   scale: number;
+  moved: boolean;
+}
+
+interface MarkDrag {
+  kind: 'mark';
+  handle: MarkHandle;
+  /** From the pointer to the handle (cm). */
+  grab: Vec2;
   moved: boolean;
 }
 
@@ -163,7 +198,7 @@ interface LineDrag {
   kind: 'line';
 }
 
-type DragState = NoDrag | TapDrag | LineDrag | PanDrag | VertexDrag | HandleDrag | PanelDrag | TransformDrag;
+type DragState = NoDrag | TapDrag | LineDrag | PanDrag | VertexDrag | HandleDrag | PanelDrag | TransformDrag | MarkDrag;
 
 const RULER_TOP = 24;
 const RULER_LEFT = 40;
@@ -187,6 +222,10 @@ const ROTATE_STEP = 15;
 const SCALE_STEP = 0.05;
 const SCALE_MIN = 0.1;
 const SCALE_MAX = 10;
+/** Size of a new dart, and the snapping step of marks (cm). */
+const NEW_DART = { width: 2, length: 8 };
+const MARK_STEP = 0.5;
+const MAX_ALLOWANCE = 10;
 /** Gap between the two pieces of a new mirrored pair (cm). */
 const PAIR_GAP = 4;
 
@@ -277,35 +316,6 @@ function pointInPolygon(point: Vec2, polygon: Vec2[]): boolean {
   return inside;
 }
 
-function polygonCentroid(polygon: Vec2[]): Vec2 {
-  if (polygon.length === 0) return { x: 0, y: 0 };
-  let twiceArea = 0;
-  let cx = 0;
-  let cy = 0;
-  for (let i = 0; i < polygon.length; i += 1) {
-    const a = polygon[i];
-    const b = polygon[(i + 1) % polygon.length];
-    if (!a || !b) continue;
-    const cross = a.x * b.y - b.x * a.y;
-    twiceArea += cross;
-    cx += (a.x + b.x) * cross;
-    cy += (a.y + b.y) * cross;
-  }
-  if (Math.abs(twiceArea) < 1e-8) {
-    let sx = 0;
-    let sy = 0;
-    for (const p of polygon) {
-      sx += p.x;
-      sy += p.y;
-    }
-    return { x: sx / polygon.length, y: sy / polygon.length };
-  }
-  return {
-    x: cx / (3 * twiceArea),
-    y: cy / (3 * twiceArea),
-  };
-}
-
 function polygonArea(polygon: Vec2[]): number {
   let area = 0;
   for (let i = 0; i < polygon.length; i += 1) {
@@ -382,6 +392,7 @@ function clonePoint(point: PatternPoint): PatternPoint {
   if (point.inHandle) {
     out.inHandle = { x: point.inHandle.x, y: point.inHandle.y };
   }
+  if (point.edge) out.edge = point.edge; // never changed in place
   return out;
 }
 
@@ -397,6 +408,7 @@ function clonePanel(panel: PatternPanel): PatternPanel {
   if (panel.pinnedEdges) out.pinnedEdges = panel.pinnedEdges.slice();
   if (panel.mirrorId) out.mirrorId = panel.mirrorId;
   if (panel.mirrorTurn) out.mirrorTurn = panel.mirrorTurn;
+  if (panel.grain !== undefined) out.grain = panel.grain;
   return out;
 }
 
@@ -476,6 +488,8 @@ export class PatternEditor2D {
   private selectedPointIndex: number | null = null;
   /** Edge picked with the Select tool; `count` goes stale when points are added or removed. */
   private selectedEdge: (EdgeHit & { count: number }) | null = null;
+  private selectedMark: MarkRef | null = null;
+  private shownMarks: ReadonlySet<MarkKind> = new Set();
   private pointerType = 'mouse';
   private pressedAt: ScreenPoint | null = null;
   private multiEdge = false;
@@ -659,6 +673,8 @@ export class PatternEditor2D {
     const count = panel.points.length;
 
     panel.points = mirrorPoints(panel.points);
+    setGrain(panel, Math.PI - grainOf(panel));
+    this.selectedMark = null;
     const twin = findTwin(this.panels, panel);
     for (const piece of twin ? [panel, twin] : [panel]) {
       if (piece.mirrorTurn) piece.mirrorTurn = -piece.mirrorTurn;
@@ -730,6 +746,7 @@ export class PatternEditor2D {
     this.alsoChosen = [];
     this.selectedPointIndex = null;
     this.selectedEdge = null;
+    this.selectedMark = null;
     this.requestRender();
   }
 
@@ -784,6 +801,7 @@ export class PatternEditor2D {
         offset: panel.canvasOffset,
         bodyTurn: panel.placement.turn ?? 0,
         mirrorTurn: panel.mirrorTurn ?? 0,
+        grain: grainOf(panel),
       })),
     };
   }
@@ -795,6 +813,7 @@ export class PatternEditor2D {
       const [offset] = turnPoints([{ x: start.offset.x - pivot.x, y: start.offset.y - pivot.y }], angle, scale);
       panel.points = turnPoints(start.points, angle, scale);
       panel.canvasOffset = { x: pivot.x + offset!.x, y: pivot.y + offset!.y };
+      setGrain(panel, start.grain + angle);
       if (panel.placement.moved) panel.placement.turn = start.bodyTurn + angle;
 
       const twin = findTwin(this.panels, panel);
@@ -817,6 +836,311 @@ export class PatternEditor2D {
   private finishTransform(scale: number): void {
     this.emitChange(scale !== 1 || this.chosenPanels().some((panel) => !panel.placement.moved));
     this.requestRender();
+  }
+
+  /* Sewing marks */
+
+  /** Marks to show; hidden ones stay on the piece but cannot be edited. */
+  public showMarks(kinds: ReadonlySet<MarkKind>): void {
+    this.shownMarks = kinds;
+    this.requestRender();
+  }
+
+  /** The picked mark if it still exists and is shown, with its fraction along the edge. */
+  private pickedMark(): { panel: PatternPanel; mark: MarkRef; at: number } | null {
+    const mark = this.selectedMark;
+    const panel = this.tool === 'select' && !this.multiPiece ? this.getSelectedPanel() : undefined;
+    if (!mark || !panel || !this.shownMarks.has(mark.kind === 'notch' ? 'notches' : 'darts')) return null;
+    const marks = panel.points[mark.edge]?.edge;
+    const at = mark.kind === 'notch' ? marks?.notches?.[mark.index] : marks?.darts?.[mark.index]?.at;
+    return at === undefined ? null : { panel, mark, at };
+  }
+
+  /** Replace the marks of an edge. With symmetry on, the half that holds `at` is copied to the other side. */
+  private setMarks(panel: PatternPanel, edge: number, marks: EdgeMarks, at: number): void {
+    const point = panel.points[edge]!;
+    point.edge = marks;
+    if (this.symmetryMode) {
+      const other = this.findMirrorEdgeIndex(panel, edge);
+      if (other !== null) panel.points[other]!.edge = mirrorMarks(marks);
+      else if (this.isOwnMirror(panel, edge)) point.edge = balanceMarks(marks, at);
+    }
+    this.syncSelectedTwin();
+  }
+
+  /** An edge that crosses the symmetry line at its middle, such as a hem. */
+  private isOwnMirror(panel: PatternPanel, edge: number): boolean {
+    const a = panel.points[edge]!;
+    const b = panel.points[modIndex(edge + 1, panel.points.length)]!;
+    return Math.abs((a.x + b.x) / 2 - this.panelSymmetryAxisX(panel)) < 0.15 && Math.abs(a.y - b.y) < 0.35;
+  }
+
+  /** Change the picked mark. */
+  private moveMark(change: { at?: number; width?: number; tip?: Vec2 }): void {
+    const picked = this.pickedMark();
+    if (!picked) return;
+    const { panel, mark } = picked;
+    let at = change.at ?? picked.at;
+    if (this.symmetryMode && this.isOwnMirror(panel, mark.edge) && Math.abs(picked.at - 0.5) > 1e-3) {
+      // Its mirror image is on the other half, so it stays on its own.
+      at = picked.at < 0.5 ? Math.min(at, 0.499) : Math.max(at, 0.501);
+    }
+    const marks = { ...panel.points[mark.edge]!.edge };
+    if (mark.kind === 'notch') marks.notches = marks.notches!.map((n, i) => (i === mark.index ? at : n));
+    else marks.darts = marks.darts!.map((d, i) => (i === mark.index ? { ...d, ...change, at } : d));
+    this.setMarks(panel, mark.edge, marks, at);
+    this.pickMarkAt(panel, mark, at);
+  }
+
+  private pickMarkAt(panel: PatternPanel, { kind, edge }: Omit<MarkRef, 'index'>, at: number): void {
+    const marks = panel.points[edge]!.edge;
+    const positions = (kind === 'notch' ? marks?.notches : marks?.darts?.map((dart) => dart.at)) ?? [];
+    this.selectedMark = { kind, edge, index: positions.indexOf(at) };
+    this.selectedPointIndex = null;
+    this.selectedEdge = null;
+  }
+
+  /** Add a notch or dart where the selected edge was tapped. */
+  public addMark(kind: MarkRef['kind']): void {
+    const panel = this.getSelectedPanel();
+    const picked = this.pickedEdge();
+    if (!panel || !picked) return;
+    const edge = picked.edgeIndex;
+    const path = edgePath(panel.points, edge);
+    const at = fractionAt(path, picked.t);
+    const marks = { ...panel.points[edge]!.edge };
+    if (kind === 'notch') marks.notches = [...(marks.notches ?? []), at];
+    else {
+      const { inward } = pointOn(path, at);
+      const tip = { x: inward.x * NEW_DART.length, y: inward.y * NEW_DART.length };
+      marks.darts = [...(marks.darts ?? []), { at, width: Math.min(NEW_DART.width, path.length / 4), tip }];
+    }
+    this.setMarks(panel, edge, marks, at);
+    this.pickMarkAt(panel, { kind, edge }, at);
+    this.emitChange(kind === 'dart');
+    this.requestRender();
+  }
+
+  public deleteSelectedMark(): boolean {
+    const picked = this.pickedMark();
+    if (!picked) return false;
+    const { panel, mark, at } = picked;
+    const marks = { ...panel.points[mark.edge]!.edge };
+    if (mark.kind === 'notch') marks.notches = marks.notches!.filter((_, i) => i !== mark.index);
+    else marks.darts = marks.darts!.filter((_, i) => i !== mark.index);
+    this.setMarks(panel, mark.edge, marks, at);
+    this.selectedMark = null;
+    this.emitChange(mark.kind === 'dart');
+    this.requestRender();
+    return true;
+  }
+
+  /** Distance of the picked mark from the nearer end of its edge. */
+  public editMarkPosition(): void {
+    const picked = this.pickedMark();
+    if (!picked) return;
+    const { panel, mark, at } = picked;
+    const path = edgePath(panel.points, mark.edge);
+    const distance = Math.min(at, 1 - at) * path.length;
+    this.openNumberInput(
+      this.screenOfPoint(panel, pointOn(path, at).point),
+      distance.toFixed(1),
+      'Distance in cm along the edge, from the highlighted end',
+      (value) => {
+        if (value < 0 || value > path.length) return;
+        this.moveMark({ at: at <= 0.5 ? value / path.length : 1 - value / path.length });
+        this.emitChange(mark.kind === 'dart');
+        this.requestRender();
+      },
+    );
+  }
+
+  public editDartWidth(): void {
+    this.editDart('Fabric taken in, in cm along the edge', ({ width }) => width, (width) => ({ width }));
+  }
+
+  public editDartLength(): void {
+    this.editDart(
+      'Length of the dart in cm, from the edge to the tip',
+      ({ tip }) => Math.hypot(tip.x, tip.y),
+      (length, { tip }) => {
+        const scale = length / Math.hypot(tip.x, tip.y);
+        return { tip: { x: tip.x * scale, y: tip.y * scale } };
+      },
+    );
+  }
+
+  private editDart(
+    label: string,
+    read: (dart: { width: number; tip: Vec2 }) => number,
+    change: (value: number, dart: { width: number; tip: Vec2 }) => { width?: number; tip?: Vec2 },
+  ): void {
+    const picked = this.pickedMark();
+    const dart = picked && picked.panel.points[picked.mark.edge]!.edge?.darts?.[picked.mark.index];
+    if (!picked || !dart) return;
+    const middle = pointOn(edgePath(picked.panel.points, picked.mark.edge), picked.at).point;
+    this.openNumberInput(this.screenOfPoint(picked.panel, middle), read(dart).toFixed(1), label, (value) => {
+      if (value < 0.1 || value > 200) return;
+      this.moveMark(change(value, dart));
+      this.emitChange(true);
+      this.requestRender();
+    });
+  }
+
+  /** Seam allowance of the selected edge, or of every edge of the chosen pieces. */
+  public editAllowance(): void {
+    const panel = this.getSelectedPanel();
+    if (!panel) return;
+    const edge = this.pickedEdge()?.edgeIndex;
+    const center =
+      edge === undefined ? this.chosenMiddle() : cubicPoint(this.segment(panel, edge), 0.5);
+    this.openNumberInput(
+      this.screenOf(center),
+      allowanceOf(panel.points[edge ?? 0]!).toFixed(1),
+      `Seam allowance in cm for ${edge === undefined ? 'every edge' : 'this edge'}, 0 for none`,
+      (allowance) => {
+        if (allowance < 0 || allowance > MAX_ALLOWANCE) return;
+        if (edge !== undefined) this.setMarks(panel, edge, { ...panel.points[edge]!.edge, allowance }, 0.5);
+        else {
+          for (const chosen of this.chosenPanels()) {
+            for (const point of chosen.points) point.edge = { ...point.edge, allowance };
+            const twin = findTwin(this.panels, chosen);
+            if (twin) syncTwin(chosen, twin);
+          }
+        }
+        this.emitChange(false);
+        this.requestRender();
+      },
+    );
+  }
+
+  /** The edge sewn to `edge`, and whether the two run in opposite directions. */
+  private sewnTo(panel: PatternPanel, edge: number): { panel: PatternPanel; edge: number; reversed: boolean } | null {
+    for (const { panelA, edgeA, panelB, edgeB, reversed } of this.seams) {
+      const isA = panelA === panel.id && edgeA === edge;
+      if (!isA && !(panelB === panel.id && edgeB === edge)) continue;
+      const other = this.findPanel(isA ? panelB : panelA);
+      if (other) return { panel: other, edge: isA ? edgeB : edgeA, reversed };
+    }
+    return null;
+  }
+
+  /** Give the edge sewn to the selected one the same notches, so that they meet when the seam is sewn. */
+  public matchNotches(): void {
+    const panel = this.getSelectedPanel();
+    const edge = this.pickedEdge()?.edgeIndex;
+    const other = panel && edge !== undefined && this.sewnTo(panel, edge);
+    if (!other) return;
+    const dartsOf = (p: PatternPanel, e: number) => sewnDarts(edgePath(p.points, e), p.points[e]!.edge);
+    const here = dartsOf(panel, edge);
+    const there = dartsOf(other.panel, other.edge);
+    const notches = (panel.points[edge]!.edge?.notches ?? []).map((at) => {
+      const sewn = toSewn(here, at);
+      return fromSewn(there, other.reversed ? 1 - sewn : sewn);
+    });
+    const point = other.panel.points[other.edge]!;
+    point.edge = { ...point.edge, notches };
+    const twin = findTwin(this.panels, other.panel);
+    if (twin) syncTwin(other.panel, twin);
+    this.emitChange(false);
+    this.requestRender();
+  }
+
+  public editGrain(): void {
+    const panel = this.getSelectedPanel();
+    if (!panel) return;
+    const degrees = 90 - (grainOf(panel) * 180) / Math.PI;
+    this.openNumberInput(
+      this.screenOf(this.chosenMiddle()),
+      (degrees > 180 ? degrees - 360 : degrees).toFixed(1),
+      'Direction of the grainline in degrees clockwise from upright',
+      (value) => this.changeGrain(panel, ((90 - value) * Math.PI) / 180),
+    );
+  }
+
+  /** Lay the grainline along the selected edge, turning it as little as possible. */
+  public grainAlongEdge(): void {
+    const panel = this.getSelectedPanel();
+    const edge = this.pickedEdge();
+    if (!panel || !edge) return;
+    const { p0, p3 } = this.segment(panel, edge.edgeIndex);
+    const angle = Math.atan2(p3.y - p0.y, p3.x - p0.x);
+    this.changeGrain(panel, Math.cos(angle - grainOf(panel)) < 0 ? angle + Math.PI : angle);
+  }
+
+  private changeGrain(panel: PatternPanel, angle: number): void {
+    setGrain(panel, angle);
+    this.emitChange(true); // the print follows the grain
+    this.requestRender();
+  }
+
+  private hitMark(position: ScreenPoint): { handle: MarkHandle; at: Vec2 } | null {
+    const panel = this.multiPiece ? undefined : this.getSelectedPanel();
+    if (!panel) return null;
+    let best: { handle: MarkHandle; at: Vec2 } | null = null;
+    let bestDistance = this.reach(VERTEX_HIT_RADIUS);
+    for (const hit of markHandles(panel, this.shownMarks)) {
+      const screen = this.screenOfPoint(panel, hit.at);
+      const d = Math.hypot(position.x - screen.x, position.y - screen.y);
+      if (d > bestDistance) continue;
+      bestDistance = d;
+      best = hit;
+    }
+    return best;
+  }
+
+  private dragMark({ handle, grab }: MarkDrag, position: ScreenPoint, stepped: boolean): void {
+    const panel = this.getSelectedPanel();
+    if (!panel) return;
+    const world = this.screenToWorld(position.x, position.y);
+    const target = { x: world.x - panel.canvasOffset.x + grab.x, y: world.y - panel.canvasOffset.y + grab.y };
+    if (handle.part === 'grain') {
+      const [bottom, top] = grainLine(panel);
+      const side = handle.index === 0 ? -1 : 1;
+      const angle = Math.atan2(side * (target.y - (bottom.y + top.y) / 2), side * (target.x - (bottom.x + top.x) / 2));
+      const step = (ROTATE_STEP * Math.PI) / 180;
+      setGrain(panel, stepped ? Math.round(angle / step) * step : angle);
+      this.syncSelectedTwin();
+      return;
+    }
+    const path = edgePath(panel.points, handle.edge);
+    const round = (cm: number) => Math.round(cm / MARK_STEP) * MARK_STEP;
+    if (handle.part === 'mark') {
+      const at = nearestFraction(path, target);
+      const distance = Math.min(at, 1 - at) * path.length;
+      const snapped = Math.min(round(distance) / path.length, 0.5);
+      this.moveMark({ at: !stepped ? at : at <= 0.5 ? snapped : 1 - snapped });
+      return;
+    }
+    const picked = this.pickedMark();
+    const dart = picked && panel.points[picked.mark.edge]!.edge?.darts?.[picked.mark.index];
+    if (!picked || !dart) return;
+    const { middle } = dartShape(path, dart, picked.mark.index);
+    let tip = { x: target.x - middle.x, y: target.y - middle.y };
+    if (stepped) {
+      // Square to the edge, so both sides of the dart are equally long.
+      const { inward } = pointOn(path, picked.at);
+      const length = Math.max(round(tip.x * inward.x + tip.y * inward.y), MARK_STEP);
+      tip = { x: inward.x * length, y: inward.y * length };
+    }
+    if (Math.hypot(tip.x, tip.y) >= 0.1) this.moveMark({ tip });
+  }
+
+  private markContext(): EditorContext['mark'] {
+    const picked = this.pickedMark();
+    if (!picked) return null;
+    const { panel, mark, at } = picked;
+    const path = edgePath(panel.points, mark.edge);
+    const dart = panel.points[mark.edge]!.edge?.darts?.[mark.index];
+    const shape = mark.kind === 'dart' && dart ? dartShape(path, dart, mark.index) : null;
+    return {
+      kind: mark.kind,
+      distance: (Math.min(at, 1 - at) * path.length).toFixed(1),
+      width: shape ? ((shape.to - shape.from) * path.length).toFixed(1) : '',
+      legs: shape
+        ? [distance(shape.start, shape.tip).toFixed(1), distance(shape.end, shape.tip).toFixed(1)]
+        : ['', ''],
+    };
   }
 
   public setSymmetry(enabled: boolean): void {
@@ -1034,8 +1358,15 @@ export class PatternEditor2D {
               curved: this.segment(panel, edge.edgeIndex).curved,
               length: this.edgeLength(panel, edge.edgeIndex).toFixed(1),
               level: this.isLevel(panel, edge.edgeIndex),
+              sewn: panel.points[edge.edgeIndex]!.edge?.darts?.length
+                ? sewnLength(panel.points, edge.edgeIndex).toFixed(1)
+                : null,
+              canMatch:
+                !!panel.points[edge.edgeIndex]!.edge?.notches?.length && !!this.sewnTo(panel, edge.edgeIndex),
             }
           : null,
+      mark: this.markContext(),
+      shownMarks: [...this.shownMarks],
       seam: {
         picked: this.pendingSeam?.edges.length ?? 0,
         other: this.pendingSeamB?.edges.length ?? 0,
@@ -1215,6 +1546,11 @@ export class PatternEditor2D {
     }
 
     this.drawSeams(ctx);
+    if (this.shownMarks.size > 0) {
+      for (const panel of this.panels) {
+        drawMarks(ctx, panel, this.shownMarks, (p) => this.screenOfPoint(panel, p), this.isChosen(panel));
+      }
+    }
     this.drawPanelLabels(ctx);
     this.drawSelectedPanelOverlay(ctx);
     this.drawPendingAndHover(ctx);
@@ -1492,6 +1828,13 @@ export class PatternEditor2D {
       ctx.fillStyle = selected
         ? themeValue('draft-outline-active')
         : themeValue('draft-outline');
+      if (this.shownMarks.has('grain')) {
+        // The grainline runs behind the name.
+        ctx.strokeStyle = themeValue('draft-bg');
+        ctx.lineWidth = 6;
+        ctx.lineJoin = 'round';
+        ctx.strokeText(panel.name, center.x, center.y);
+      }
       ctx.fillText(panel.name, center.x, center.y);
       if (findTwin(this.panels, panel)) {
         ctx.font = this.uiFont(12, 500);
@@ -1534,6 +1877,9 @@ export class PatternEditor2D {
       ctx.restore();
     }
     this.drawEdgeLengths(ctx, panel);
+    if (this.tool === 'select') {
+      drawMarkHandles(ctx, panel, this.shownMarks, (p) => this.screenOfPoint(panel, p), this.pickedMark());
+    }
     this.drawVerticesAndHandles(ctx, panel);
     if (this.tool === 'select') this.drawTransformHandles(ctx);
   }
@@ -1865,11 +2211,11 @@ export class PatternEditor2D {
     ctx.lineWidth = 2.3;
     ctx.stroke();
 
-    // Notch ticks along the seam edge.
+    // Ticks along the seam edge, unless they could be taken for notches.
     ctx.globalAlpha = 0.92;
     ctx.lineWidth = 1.35;
     ctx.beginPath();
-    for (const t of [0.22, 0.47, 0.72]) {
+    for (const t of this.shownMarks.has('notches') ? [] : [0.22, 0.47, 0.72]) {
       const point = cubicPoint(segment, t);
       const tangent = cubicTangent(segment, t);
       const tangentScreen = {
@@ -2754,7 +3100,7 @@ export class PatternEditor2D {
     this.pointerScreen = null;
     this.hoverEdge = null;
     if (touchStart) {
-      if (drag.kind === 'vertex' || drag.kind === 'handle' || drag.kind === 'panel' || drag.kind === 'rotate' || drag.kind === 'scale') {
+      if (drag.kind === 'vertex' || drag.kind === 'handle' || drag.kind === 'panel' || drag.kind === 'rotate' || drag.kind === 'scale' || drag.kind === 'mark') {
         this.panels = touchStart.panels;
       }
       this.alsoChosen = touchStart.alsoChosen;
@@ -2993,6 +3339,7 @@ export class PatternEditor2D {
         if (point) {
           this.selectedPointIndex = vertexIndex;
           this.selectedEdge = null;
+          this.selectedMark = null;
           const world = this.screenToWorld(position.x, position.y);
           const pointWorld = this.worldOfPoint(selected, point);
           this.capturePointer(event);
@@ -3013,6 +3360,21 @@ export class PatternEditor2D {
           return;
         }
       }
+    }
+
+    const mark = selected && this.hitMark(position);
+    if (selected && mark) {
+      const { handle, at } = mark;
+      this.selectedPointIndex = null;
+      this.selectedEdge = null;
+      this.selectedMark = handle.part === 'grain' ? null : { kind: handle.kind, edge: handle.edge, index: handle.index };
+      const world = this.screenToWorld(position.x, position.y);
+      const atWorld = this.worldOfPoint(selected, at);
+      this.capturePointer(event);
+      this.drag = { kind: 'mark', handle, grab: { x: atWorld.x - world.x, y: atWorld.y - world.y }, moved: false };
+      this.canvas.style.cursor = 'grabbing';
+      this.requestRender();
+      return;
     }
 
     const handle = this.hitTransformHandle(position);
@@ -3047,6 +3409,7 @@ export class PatternEditor2D {
 
     this.selectedPointIndex = null;
     this.selectedEdge = null;
+    this.selectedMark = null;
     const panel = this.hitPanelAt(position.x, position.y);
     if (panel) {
       const tapRemoves = this.multiPiece && this.isChosen(panel);
@@ -3401,7 +3764,7 @@ export class PatternEditor2D {
     if (drag.kind === 'pan' && event.pointerType === 'touch') this.pointerScreen = null;
     else this.pointerScreen = position;
 
-    if ((drag.kind === 'vertex' || drag.kind === 'handle' || drag.kind === 'panel' || drag.kind === 'rotate' || drag.kind === 'scale') && !drag.moved) {
+    if ((drag.kind === 'vertex' || drag.kind === 'handle' || drag.kind === 'panel' || drag.kind === 'rotate' || drag.kind === 'scale' || drag.kind === 'mark') && !drag.moved) {
       // A press that barely moves only selects, so tapping a point never nudges it.
       const travel = pressedAt ? Math.hypot(position.x - pressedAt.x, position.y - pressedAt.y) : Infinity;
       if (travel < (DRAG_START[event.pointerType] ?? 0)) return;
@@ -3498,6 +3861,13 @@ export class PatternEditor2D {
       return;
     }
 
+    if (this.drag.kind === 'mark') {
+      this.dragMark(this.drag, position, this.snapping || event.shiftKey);
+      this.drag.moved = true;
+      this.requestRender();
+      return;
+    }
+
     if (this.drag.kind === 'rotate' || this.drag.kind === 'scale') {
       const change = this.drag;
       const { pivot, from } = change;
@@ -3556,6 +3926,10 @@ export class PatternEditor2D {
       }
       if (this.hitVertex(selected, position.x, position.y) !== null) {
         this.canvas.style.cursor = 'pointer';
+        return;
+      }
+      if (this.hitMark(position)) {
+        this.canvas.style.cursor = 'grab';
         return;
       }
     }
@@ -3641,6 +4015,8 @@ export class PatternEditor2D {
       if (drag.moved) this.finishTransform(drag.scale);
     } else if (drag.kind === 'vertex' || drag.kind === 'handle') {
       if (drag.moved) this.emitChange(true);
+    } else if (drag.kind === 'mark') {
+      if (drag.moved) this.emitChange(drag.handle.part === 'grain' || drag.handle.kind === 'dart');
     } else if (drag.kind === 'panel') {
       if (drag.moved) this.emitChange(false);
     }
@@ -3871,6 +4247,10 @@ export class PatternEditor2D {
   private deletePoint(panel: PatternPanel, pointIndex: number): boolean {
     if (panel.points.length <= 3) return false;
     if (pointIndex < 0 || pointIndex >= panel.points.length) return false;
+    const before = modIndex(pointIndex - 1, panel.points.length);
+    const [first, second] = [before, pointIndex].map((edge) => edgePath(panel.points, edge).length);
+    const [a, b] = [panel.points[before]!, panel.points[pointIndex]!];
+    if (a.edge || b.edge) a.edge = joinMarks(a.edge, first!, b.edge, second!);
     panel.points.splice(pointIndex, 1);
 
     // Drop seams on the removed edge, shift higher edge indices down
@@ -3901,6 +4281,10 @@ export class PatternEditor2D {
       x: split.x - panel.canvasOffset.x,
       y: split.y - panel.canvasOffset.y,
     };
+
+    if (a.edge) {
+      [a.edge, newPoint.edge] = splitMarks(a.edge, fractionAt(edgePath(panel.points, edgeIndex), clampedT));
+    }
 
     if (segment.curved) {
       const q0 = lerpVec(segment.p0, segment.p1, clampedT);
@@ -3955,7 +4339,7 @@ export class PatternEditor2D {
         this.undoDraftPoint();
         return;
       }
-      if (this.tool === 'select' && this.deleteSelectedPoint()) {
+      if (this.tool === 'select' && (this.deleteSelectedPoint() || this.deleteSelectedMark())) {
         event.preventDefault();
         return;
       }
@@ -4004,6 +4388,7 @@ export class PatternEditor2D {
     this.selectedPanelId = panelId;
     this.selectedPointIndex = null;
     this.selectedEdge = null;
+    this.selectedMark = null;
     this.callbacks.onSelectPanel(panelId);
     this.requestRender();
   }

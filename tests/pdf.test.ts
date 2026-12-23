@@ -1,13 +1,16 @@
 import { describe, expect, it } from 'vitest';
 import { createBodiceALineDress, createSimpleTop } from '../src/pattern/presets';
+import { MARK_KINDS } from '../src/pattern/marks';
 import { exportPanelsToPdf, planPdfTiles } from '../src/pattern/pdfExport';
+
+const marks = new Set(MARK_KINDS);
 
 describe('1:1 Pattern PDF Export', () => {
   it('plans multi-page tiles for US Letter / A4 and fewer sheets for A0', () => {
     const { panels } = createBodiceALineDress();
-    const letter = planPdfTiles(panels, 'letter', 1.0);
-    const a4 = planPdfTiles(panels, 'a4', 1.0);
-    const a0 = planPdfTiles(panels, 'a0', 1.0);
+    const letter = planPdfTiles(panels, 'letter', marks);
+    const a4 = planPdfTiles(panels, 'a4', marks);
+    const a0 = planPdfTiles(panels, 'a0', marks);
 
     expect(letter.totalPages).toBeGreaterThan(1);
     expect(a4.totalPages).toBeGreaterThan(1);
@@ -20,7 +23,7 @@ describe('1:1 Pattern PDF Export', () => {
     const bytes = exportPanelsToPdf(panels, {
       projectName: 'Classic Top',
       paper: 'letter',
-      seamAllowanceCm: 1.0,
+      marks,
     });
     const text = new TextDecoder('latin1').decode(bytes);
 
