@@ -678,7 +678,7 @@ export class PatternEditor2D {
     return this.snapping;
   }
 
-  /** Add a mirrored piece that stays linked to the selected one, sewn the mirrored way. */
+  /** Add an unsewn mirrored piece whose shape stays linked to the selected one. */
   public addLinkedMirror(): void {
     const panel = this.getSelectedPanel();
     if (!panel || panel.points.length < 3 || findTwin(this.panels, panel)) return;
@@ -708,9 +708,6 @@ export class PatternEditor2D {
     const axisX = this.pairAxisX(this.boundsOf(this.flattenPanel(panel)));
     twin.canvasOffset.x = roundCm(2 * axisX - panel.canvasOffset.x);
     this.panels.push(twin);
-    for (const seam of this.seams.filter((s) => s.panelA === panel.id || s.panelB === panel.id)) {
-      this.addMirroredSeam(seam);
-    }
   }
 
   private boundsOf(points: Vec2[]): Bounds {
@@ -785,14 +782,9 @@ export class PatternEditor2D {
   }
 
   public removePickedSeams(): void {
-    const removed = new Set<Seam>();
-    for (const seam of this.pickedSeams()) {
-      removed.add(seam);
-      const mirrored = this.findMirroredSeam(seam);
-      if (mirrored) removed.add(mirrored);
-    }
-    if (removed.size === 0) return;
-    this.seams = this.seams.filter((seam) => !removed.has(seam));
+    const removed = this.pickedSeams();
+    if (removed.length === 0) return;
+    this.seams = this.seams.filter((seam) => !removed.includes(seam));
     this.pendingSeam = null;
     this.emitChange(true);
     this.requestRender();
@@ -2929,19 +2921,16 @@ export class PatternEditor2D {
     });
     for (const { edgeA, edgeB, existing } of pairs) {
       if (existing) {
-        const mirrored = this.findMirroredSeam(existing);
-        this.seams = this.seams.filter((seam) => seam !== existing && seam !== mirrored);
+        this.seams = this.seams.filter((seam) => seam !== existing);
       } else if (!this.findSeamForEdgePair(panelAId, edgeA, panelBId, edgeB)) {
-        const seam: Seam = {
+        this.seams.push({
           id: makeId('seam'),
           panelA: panelAId,
           edgeA,
           panelB: panelBId,
           edgeB,
           reversed: this.autoSeamReversed(panelA, edgeA, panelB, edgeB),
-        };
-        this.seams.push(seam);
-        this.addMirroredSeam(seam);
+        });
       }
     }
 
@@ -2950,41 +2939,6 @@ export class PatternEditor2D {
     this.pendingSeamB = null;
     this.emitChange(true);
     this.requestRender();
-  }
-
-  /**
-   * The same seam on the other side of a mirrored pair. A piece without a twin takes part through
-   * its own symmetry (e.g. two linked sleeves on one bodice). Null when there is no counterpart.
-   */
-  private mirroredSeamOf(seam: Seam): Omit<Seam, 'id'> | null {
-    const panelA = this.findPanel(seam.panelA);
-    const panelB = this.findPanel(seam.panelB);
-    if (!panelA || !panelB) return null;
-    const twinA = findTwin(this.panels, panelA);
-    const twinB = findTwin(this.panels, panelB);
-    if (!twinA && !twinB) return null;
-    const edgeA = twinA ? mirrorEdge(seam.edgeA, panelA.points.length) : this.findMirrorEdgeIndex(panelA, seam.edgeA);
-    const edgeB = twinB ? mirrorEdge(seam.edgeB, panelB.points.length) : this.findMirrorEdgeIndex(panelB, seam.edgeB);
-    if (edgeA === null || edgeB === null) return null;
-    // Both edges flip direction, so `reversed` stays the same.
-    return { panelA: (twinA ?? panelA).id, edgeA, panelB: (twinB ?? panelB).id, edgeB, reversed: seam.reversed };
-  }
-
-  private findMirroredSeam(seam: Seam): Seam | undefined {
-    const m = this.mirroredSeamOf(seam);
-    return m ? this.findSeamForEdgePair(m.panelA, m.edgeA, m.panelB, m.edgeB) : undefined;
-  }
-
-  /** Sew the mirrored counterpart too, unless one of its edges is already sewn. */
-  private addMirroredSeam(seam: Seam): void {
-    const mirrored = this.mirroredSeamOf(seam);
-    if (!mirrored) return;
-    const sewn = (panelId: string, edge: number): boolean =>
-      this.seams.some(
-        (s) => (s.panelA === panelId && s.edgeA === edge) || (s.panelB === panelId && s.edgeB === edge),
-      );
-    if (sewn(mirrored.panelA, mirrored.edgeA) || sewn(mirrored.panelB, mirrored.edgeB)) return;
-    this.seams.push({ id: makeId('seam'), ...mirrored });
   }
 
   /** Seams already sewn to the edge(s) picked with the Seam tool. */
@@ -3000,12 +2954,7 @@ export class PatternEditor2D {
 
   public reversePickedSeams(): void {
     const picked = this.pendingSeam;
-    const seams = new Set(this.pickedSeams());
-    for (const seam of [...seams]) {
-      const mirrored = this.findMirroredSeam(seam);
-      if (mirrored) seams.add(mirrored);
-    }
-    for (const seam of seams) seam.reversed = !seam.reversed;
+    for (const seam of this.pickedSeams()) seam.reversed = !seam.reversed;
     this.emitChange(true);
     this.pendingSeam = picked; // emitting clears it; keep the edge picked so it can be flipped back
     this.requestRender();

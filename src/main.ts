@@ -9,7 +9,6 @@ import { createBodiceALineDress, createSimpleTop } from './pattern/presets';
 import { exportPanelsToSvg, importSvgToPanels } from './pattern/svgIO';
 import { exportPanelsToPdf, planPdfTiles, type PaperFormat } from './pattern/pdfExport';
 import { CM_PER_POINT } from './pattern/reference';
-import { findTwin, placeTwin } from './pattern/mirrorLink';
 import { buildGarmentMesh } from './pattern/triangulate';
 import { isBuiltInFabric } from './fabric/presets';
 import {
@@ -963,8 +962,6 @@ async function main(): Promise<void> {
     } else {
       sel.placement = { zone: 'front', position: { x: 0, y, z: 0.22 }, rotationY: 0, curvature: 0.18 };
     }
-    const twin = findTwin(project.panels, sel);
-    if (twin) placeTwin(sel, twin);
     syncUI();
     scheduleAutosave();
     rebuildSimulation();
