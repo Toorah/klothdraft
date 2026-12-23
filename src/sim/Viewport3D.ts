@@ -826,7 +826,7 @@ export class Viewport3D {
     });
   }
 
-  requestSnapshot(filename = 'atelier-3d-lookbook.png'): void {
+  requestSnapshot(filename: string): void {
     this.pendingSnapshot = filename;
   }
 

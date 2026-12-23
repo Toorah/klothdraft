@@ -1117,7 +1117,7 @@ export function exportPanelsToSvg(panels: PatternPanel[]): string {
     )} ${formatNumber(vbH)}"`,
   );
   lines.push('     preserveAspectRatio="xMinYMin meet">');
-  lines.push('  <title>Atelier 3D pattern</title>');
+  lines.push(`  <title>${import.meta.env.VITE_APP_NAME} pattern</title>`);
   lines.push('  <desc>1:1 centimetre scale pattern with sewing marks.</desc>');
 
   for (const { panel } of panelBounds) {
