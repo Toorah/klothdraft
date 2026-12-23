@@ -1,5 +1,6 @@
 // Atelier 3D — 3D WebGPU Studio Viewport (Orbit + 3D Grab/Pin, Skinned MakeHuman Avatars, Fit Heatmap, PNG Snapshot)
-// Changed from upstream Atelier 3D: single-pointer drag tracking, two-finger pan/pinch, seam colours, body-only view.
+// Changed from upstream Atelier 3D: single-pointer drag tracking, two-finger pan/pinch, seam colours, body-only view,
+// pen moves cloth while fingers move the view, sideways panning, front/side/back buttons.
 import type { AvatarMeasurements } from '../types';
 import { type AvatarGender } from './avatar';
 import { deformSkinnedVertices, SKINNED_VERTEX_STRIDE, type LoadedAvatarMesh } from './avatarLoader';
@@ -123,6 +124,11 @@ export class Viewport3D {
   arrangeMode = false;
   /** Mannequin mode: the garment is hidden, so it cannot be moved either. */
   bodyOnly = false;
+  /** Off: fingers only turn the view; the pen or mouse moves pieces and cloth. */
+  fingerEdits = false;
+  /** Point the camera circles around; two fingers or the middle mouse button move it. */
+  private targetX = 0;
+  private targetZ = 0;
   tool: Viewport3DTool = 'orbit';
   onPanelSelect?: (panelIndex: number) => void;
   onPanelArrangeCommit?: (panelIndex: number, dx: number, dy: number, dz: number) => void;
@@ -437,11 +443,11 @@ export class Viewport3D {
     up: [number, number, number];
   } {
     const eye: [number, number, number] = [
-      this.dist * Math.cos(this.pitch) * Math.sin(this.yaw),
+      this.dist * Math.cos(this.pitch) * Math.sin(this.yaw) + this.targetX,
       this.dist * Math.sin(this.pitch) + this.targetY,
-      this.dist * Math.cos(this.pitch) * Math.cos(this.yaw),
+      this.dist * Math.cos(this.pitch) * Math.cos(this.yaw) + this.targetZ,
     ];
-    let fx = -eye[0], fy = this.targetY - eye[1], fz = -eye[2];
+    let fx = this.targetX - eye[0], fy = this.targetY - eye[1], fz = this.targetZ - eye[2];
     const fl = Math.hypot(fx, fy, fz) || 1;
     fx /= fl; fy /= fl; fz /= fl;
     let rx = -fz, ry = 0, rz = fx;
@@ -468,6 +474,26 @@ export class Viewport3D {
     let dz = fwd[2] + right[2] * ndcX * aspect * tanHalf + up[2] * ndcY * tanHalf;
     const dl = Math.hypot(dx, dy, dz) || 1;
     return { origin: eye, dir: [dx / dl, dy / dl, dz / dl] };
+  }
+
+  lookFrom(side: 'front' | 'side' | 'back'): void {
+    this.yaw = side === 'front' ? 0 : side === 'side' ? Math.PI / 2 : Math.PI;
+    this.pitch = 0.05;
+    this.targetX = 0;
+    this.targetZ = 0;
+    this.targetY = -0.14;
+    this.dist = 2.4;
+  }
+
+  /** Move the view with a drag of (dx, dy) screen pixels. */
+  private _pan(dx: number, dy: number): void {
+    const metresPerPx =
+      (2 * this.dist * Math.tan(Math.PI / 8)) / Math.max(this.canvas.clientHeight, 1);
+    const { right } = this._cameraBasis();
+    const limit = (v: number) => Math.max(-0.8, Math.min(0.8, v));
+    this.targetX = limit(this.targetX - right[0] * dx * metresPerPx);
+    this.targetZ = limit(this.targetZ - right[2] * dx * metresPerPx);
+    this.targetY = Math.max(-0.8, Math.min(0.5, this.targetY + dy * metresPerPx));
   }
 
   private _attachControls(): void {
@@ -526,10 +552,12 @@ export class Viewport3D {
       activeId = e.pointerId;
       this.canvas.setPointerCapture(e.pointerId);
 
+      const viewOnly = this.bodyOnly || (e.pointerType === 'touch' && !this.fingerEdits);
+
       // In Arrange mode (simulation paused), left-dragging a floating panel moves it on its hanging plane
       if (
         this.arrangeMode &&
-        !this.bodyOnly &&
+        !viewOnly &&
         this.tool !== 'grab' &&
         e.button === 0 &&
         !e.altKey &&
@@ -580,7 +608,11 @@ export class Viewport3D {
         }
       }
 
-      const wantGrab = !this.bodyOnly && (this.tool === 'grab' || e.altKey || e.shiftKey) && e.button === 0 && this.boundSolver;
+      const wantGrab =
+        !viewOnly &&
+        (this.tool === 'grab' || e.pointerType === 'pen' || e.altKey || e.shiftKey) &&
+        e.button === 0 &&
+        this.boundSolver;
       if (wantGrab && this.boundSolver) {
         const solver = this.boundSolver;
         const ray = this._screenRay(e.clientX, e.clientY);
@@ -634,10 +666,7 @@ export class Viewport3D {
       const step = pinch.move(e);
       if (step) {
         this.dist = Math.max(0.6, Math.min(3.8, this.dist / step.scale));
-        const metresPerPx =
-          (2 * this.dist * Math.tan(Math.PI / 8)) / Math.max(this.canvas.clientHeight, 1);
-        const dy = step.to.clientY - step.from.clientY;
-        this.targetY = Math.max(-0.8, Math.min(0.5, this.targetY + dy * metresPerPx));
+        this._pan(step.to.clientX - step.from.clientX, step.to.clientY - step.from.clientY);
         return;
       }
       if (e.pointerId !== activeId) return;
@@ -671,7 +700,7 @@ export class Viewport3D {
       lastX = e.clientX;
       lastY = e.clientY;
       if (panMode) {
-        this.targetY = Math.max(-0.8, Math.min(0.5, this.targetY + dy * 0.0025));
+        this._pan(dx, dy);
       } else {
         this.yaw -= dx * 0.008;
         this.pitch = Math.max(-1.1, Math.min(1.1, this.pitch + dy * 0.008));
@@ -757,7 +786,7 @@ export class Viewport3D {
 
     const { eye } = this._cameraBasis();
     const proj = mat4Perspective(Math.PI / 4, this.canvas.width / this.canvas.height, 0.02, 20.0);
-    const view = mat4LookAt(eye, [0, this.targetY, 0], [0, 1, 0]);
+    const view = mat4LookAt(eye, [this.targetX, this.targetY, this.targetZ], [0, 1, 0]);
     const vp = mat4Mul(proj, view);
 
     const figureColor = getFigureColor(this.figureFinish);

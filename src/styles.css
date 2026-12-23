@@ -167,6 +167,8 @@ input[type="number"] { width: 84px; padding: 0 8px; text-align: right; font-vari
 [data-mode="mannequin"] > .pane-2d,
 [data-mode="mannequin"] > .panel-fabrics,
 [data-mode="mannequin"] #sim-toolbar,
+[data-mode="fabrics"] .tool-rail,
+[data-mode="fabrics"] .action-bar,
 [data-mode="fabrics"] > .panel-mannequin { display: none; }
 
 @media (max-width: 1100px) {
@@ -193,11 +195,20 @@ input[type="number"] { width: 84px; padding: 0 8px; text-align: right; font-vari
   display: flex;
   align-items: center;
   gap: 6px;
-  min-height: calc(var(--control) + 12px);
+  height: calc(var(--control) + 13px); /* fixed, so the canvas never resizes with the selection */
+  overflow-x: auto;
   padding: 6px 12px;
   background: var(--surface);
   border-top: 1px solid var(--border);
   color: var(--muted);
+}
+
+.action-bar > * { flex: none; }
+.action-label { max-width: 14em; margin-right: 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.action-label:only-child { max-width: none; }
+.view-controls { position: absolute; right: 12px; bottom: 12px; z-index: 5; display: flex; gap: 4px; }
+@media not all and (any-pointer: coarse) {
+  .touch-only { display: none; }
 }
 
 .pane-toolbar {

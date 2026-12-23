@@ -2,7 +2,8 @@
 // Atelier 3D — Multi-tab studio wiring 2D Pattern Editor, Avatar Measurements, Fabric Inspector,
 // Dropdown Menus, Project Storage, and 3D WebGPU NeDO Solver
 // Changed from upstream Atelier 3D: Seam Colours toggle; snapping and linked mirrored pieces; separate workspace modes;
-// messages shown in any mode; fabric library shared by all open projects.
+// messages shown in any mode; pen and finger controls; piece actions in ActionBar.ts; fabric library shared by all
+// open projects.
 import type { AvatarMeasurements, FabricPreset, GarmentProject, PatternPanel, PlacementZone } from './types';
 import { createBodiceALineDress, createSimpleTop } from './pattern/presets';
 import { exportPanelsToSvg, importSvgToPanels } from './pattern/svgIO';
@@ -18,6 +19,7 @@ import {
   saveLibrary,
 } from './fabric/library';
 import { FabricPanel } from './ui/FabricPanel';
+import { ActionBar } from './ui/ActionBar';
 import { AvatarPanel } from './ui/AvatarPanel';
 import { PatternEditor2D, type EditorTool } from './ui/PatternEditor2D';
 import { getDefaultMeasurements, measurementScales, type AvatarGender } from './sim/avatar';
@@ -111,7 +113,6 @@ async function main(): Promise<void> {
   const avatarHost = document.getElementById('avatar-panel-host')!;
   const fabricHost = document.getElementById('fabric-panel-host')!;
   const tabsListEl = document.getElementById('tabs-list')!;
-  const hint2d = document.getElementById('hint-2d')!;
 
   const noticeEl = document.getElementById('notice')!;
   const noticeAction = document.getElementById('notice-action') as HTMLButtonElement;
@@ -289,6 +290,7 @@ async function main(): Promise<void> {
             z: Math.round((panel.placement.position.z + dz) * 1000) / 1000,
           },
         };
+        syncUI();
         scheduleAutosave();
       };
     } catch (err) {
@@ -403,10 +405,6 @@ async function main(): Promise<void> {
   }
 
   const avatarSelect = document.getElementById('avatar-select') as HTMLSelectElement;
-  const placementSelect = document.getElementById('placement-select') as HTMLSelectElement;
-  const linkMirrorBtn = document.getElementById('mi-link-mirror') as HTMLButtonElement;
-  const breakLinkBtn = document.getElementById('mi-break-link') as HTMLButtonElement;
-
   function renderTabs(): void {
     tabsListEl.innerHTML = '';
     for (const tab of tabs) {
@@ -442,14 +440,6 @@ async function main(): Promise<void> {
     editor2d.setData(project.panels, project.seams, project.fabrics, project.selectedPanelId);
     avatarPanel.render(avatarGender, measurements);
     fabricPanel.render(library, new Set(fabricTargets().map((p) => p.fabricId)), sel?.name ?? null, project.panels.length);
-    placementSelect.disabled = !sel;
-    const linked = Boolean(sel && findTwin(project.panels, sel));
-    linkMirrorBtn.disabled = !sel || linked;
-    breakLinkBtn.disabled = !linked;
-    if (sel) {
-      const z = sel.placement.zone;
-      placementSelect.value = z === 'back' || z === 'left' || z === 'right' ? z : 'front';
-    }
     renderTabs();
   }
 
@@ -530,8 +520,41 @@ async function main(): Promise<void> {
     }
   }
 
+  // Fingers move the view unless this is on; a pen or mouse always edits.
+  const FINGER_KEY = 'atelier-3d-finger-editing';
+  const fingerBtn = document.getElementById('btn-finger')!;
+  let penSeen = false;
+  window.addEventListener('pointerdown', (e) => {
+    if (e.pointerType === 'pen') penSeen = true;
+  }, true);
+  const setFingerEdits = (on: boolean) => {
+    editor2d.fingerEdits = on;
+    if (viewport) viewport.fingerEdits = on;
+    setToggle(fingerBtn, on);
+    localStorage.setItem(FINGER_KEY, on ? '1' : '0');
+  };
+  const showFingerTip = () => {
+    if (penSeen || editor2d.fingerEdits) return;
+    showNotice('Fingers move the view. To edit without a pen, turn on finger editing.', {
+      label: 'Turn on',
+      run: () => setFingerEdits(true),
+    });
+  };
+  fingerBtn.addEventListener('click', () => {
+    setFingerEdits(!editor2d.fingerEdits);
+    if (editor2d.fingerEdits) hideNotice();
+  });
+
   // 2D Pattern Editor
+  const undoBtn = document.getElementById('mi-undo') as HTMLButtonElement;
+  const redoBtn = document.getElementById('mi-redo') as HTMLButtonElement;
   const editor2d = new PatternEditor2D(editorHost, {
+    onContext(context) {
+      actionBar.render(context);
+      undoBtn.disabled = getActiveTab().undoStack.length === 0 && context.draftPoints === 0;
+      redoBtn.disabled = getActiveTab().redoStack.length === 0;
+    },
+    onIgnoredTap: showFingerTip,
     onSelectPanel(panelId) {
       getProject().selectedPanelId = panelId;
       syncUI();
@@ -547,6 +570,16 @@ async function main(): Promise<void> {
       if (needsRemesh) scheduleRemesh(140);
     },
   });
+
+  const actionBar = new ActionBar(document.getElementById('action-bar')!, editor2d, {
+    onPlace: placeSelectedPanel,
+    onDuplicate() {
+      const project = getProject();
+      const sel = project.panels.find((p) => p.id === project.selectedPanelId);
+      if (sel) insertPanelCopy(sel);
+    },
+  });
+  setFingerEdits(localStorage.getItem(FINGER_KEY) === '1');
 
   // Avatar Measurements Panel
   const avatarPanel = new AvatarPanel(avatarHost, {
@@ -791,12 +824,11 @@ async function main(): Promise<void> {
   });
 
   // Pattern Menu actions
-  placementSelect.addEventListener('change', () => {
+  function placeSelectedPanel(zone: PlacementZone): void {
     const project = getProject();
     const sel = project.panels.find((p) => p.id === project.selectedPanelId);
     if (!sel) return;
     pushUndoState();
-    const zone = placementSelect.value as PlacementZone;
     const y = sel.placement.position.y;
     if (zone === 'back') {
       sel.placement = { zone: 'back', position: { x: 0, y, z: -0.22 }, rotationY: Math.PI, curvature: 0.18 };
@@ -812,7 +844,7 @@ async function main(): Promise<void> {
     syncUI();
     scheduleAutosave();
     rebuildSimulation();
-  });
+  }
 
   const symBtn = document.getElementById('btn-symmetry')!;
   const pairBtn = document.getElementById('btn-mirror-pair')!;
@@ -821,7 +853,6 @@ async function main(): Promise<void> {
     setToggle(symBtn, editor2d.isSymmetryEnabled());
     setToggle(pairBtn, editor2d.isMirrorPairEnabled());
     setToggle(snapBtn, editor2d.isSnappingEnabled());
-    updateHint();
   };
   const toggleSymmetry = () => {
     editor2d.setSymmetry(!editor2d.isSymmetryEnabled());
@@ -839,55 +870,16 @@ async function main(): Promise<void> {
   pairBtn.addEventListener('click', toggleMirrorPair);
   snapBtn.addEventListener('click', toggleSnapping);
 
-  document.getElementById('mi-undo')!.addEventListener('click', () => {
-    closeMenus();
-    undo();
-  });
-  document.getElementById('mi-redo')!.addEventListener('click', () => {
-    closeMenus();
-    redo();
-  });
-  document.getElementById('mi-mirror')!.addEventListener('click', () => {
-    closeMenus();
-    editor2d.mirrorSelectedPanel();
-  });
-  linkMirrorBtn.addEventListener('click', () => {
-    closeMenus();
-    editor2d.addLinkedMirror();
-  });
-  breakLinkBtn.addEventListener('click', () => {
-    closeMenus();
-    editor2d.breakMirrorLink();
-  });
-  document.getElementById('mi-duplicate')!.addEventListener('click', () => {
-    closeMenus();
-    const project = getProject();
-    const sel = project.panels.find((p) => p.id === project.selectedPanelId);
-    if (sel) insertPanelCopy(sel);
-  });
-  document.getElementById('mi-delete-panel')!.addEventListener('click', () => {
-    closeMenus();
-    editor2d.deleteSelectedPanel();
-  });
+  undoBtn.addEventListener('click', undo);
+  redoBtn.addEventListener('click', redo);
   document.getElementById('mi-fit2d')!.addEventListener('click', () => editor2d.fitToView());
   document.getElementById('btn-zoom-in')!.addEventListener('click', () => editor2d.zoomBy(1.25));
   document.getElementById('btn-zoom-out')!.addEventListener('click', () => editor2d.zoomBy(0.8));
 
   // 2D Tool segmented buttons
-  let activeTool: EditorTool = 'select';
-  const toolHints: Record<EditorTool, string> = {
-    select: 'Drag a point to move it. Double-click a point to curve it, or an edge to add a point. Right-click a point to delete it.',
-    draw: 'Click to place points. Click the first point or press Enter to finish.',
-    seam: 'Click an edge, then the edge it is sewn to. Hold Shift to pick several edges.',
-  };
-  const updateHint = () => {
-    hint2d.textContent = toolHints[activeTool];
-  };
   const toolGroup = document.getElementById('tool-group')!;
   const setTool = (tool: EditorTool) => {
-    activeTool = tool;
     editor2d.setTool(tool);
-    updateHint();
     toolGroup.querySelectorAll<HTMLButtonElement>('button[data-tool]').forEach((b) => {
       setToggle(b, b.dataset.tool === tool);
     });
@@ -907,6 +899,7 @@ async function main(): Promise<void> {
     workspace.dataset.mode = next;
     localStorage.setItem(MODE_KEY, next);
     for (const b of modeButtons) setToggle(b, b.dataset.mode === next);
+    if (next === 'fabrics') setTool('select'); // the 2D view is only there to choose a piece
     if (viewport) {
       viewport.bodyOnly = next === 'mannequin';
       syncStatus();
@@ -1018,7 +1011,7 @@ async function main(): Promise<void> {
     else if (e.key === 'm' || e.key === 'M') toggleSymmetry();
     else if (e.key === 'l' || e.key === 'L') toggleMirrorPair();
     else if (e.key === 'n' || e.key === 'N') toggleSnapping();
-    else if (e.key === ' ') {
+    else if (e.key === ' ' && garmentVisible() && !(e.target instanceof HTMLButtonElement)) {
       e.preventDefault();
       setSimPaused(!simPaused);
     }
@@ -1093,8 +1086,9 @@ async function main(): Promise<void> {
   });
 
   const grabBtn = document.getElementById('btn-grab3d')!;
-  grabBtn.addEventListener('click', () => {
+  grabBtn.addEventListener('click', (e) => {
     if (!viewport) return;
+    if ((e as PointerEvent).pointerType === 'touch' && viewport.tool !== 'grab') showFingerTip();
     viewport.tool = viewport.tool === 'grab' ? 'orbit' : 'grab';
     setToggle(grabBtn, viewport.tool === 'grab');
     canvas3d.style.cursor = viewport.tool === 'grab' ? 'crosshair' : 'grab';
@@ -1134,6 +1128,10 @@ async function main(): Promise<void> {
 
   document.getElementById('btn-sim-arrange')!.addEventListener('click', () => rebuildSimulation({ forcePause: true }));
   document.getElementById('btn-sim-reset')!.addEventListener('click', () => rebuildSimulation({ startSim: true }));
+
+  for (const btn of document.querySelectorAll<HTMLButtonElement>('[data-view]')) {
+    btn.addEventListener('click', () => viewport?.lookFrom(btn.dataset.view as 'front' | 'side' | 'back'));
+  }
 
   // Main render & physics loop
   const simStatsEl = document.getElementById('sim-stats')!;

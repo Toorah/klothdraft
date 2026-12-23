@@ -48,27 +48,6 @@
         </div>
       </div>
 
-      <div class="dropdown">
-        <button class="btn quiet menu-trigger" aria-expanded="false">Piece</button>
-        <div class="dropdown-menu">
-              <div class="menu-field">
-                <label for="placement-select">Place on body</label>
-                <select id="placement-select">
-                  <option value="front">Front</option>
-                  <option value="back">Back</option>
-                  <option value="left">Left side</option>
-                  <option value="right">Right side</option>
-                </select>
-              </div>
-              <div class="menu-sep"></div>
-              <button class="menu-item" id="mi-duplicate">Duplicate</button>
-              <button class="menu-item" id="mi-mirror">Flip left to right</button>
-              <button class="menu-item" id="mi-link-mirror">Add linked mirror piece</button>
-              <button class="menu-item" id="mi-break-link">Break mirror link</button>
-              <button class="menu-item" id="mi-delete-panel">Delete</button>
-        </div>
-      </div>
-
       <nav class="segmented" id="mode-switch" aria-label="Workspace">
         <button class="btn" data-mode="pattern" title="Draft pattern pieces (1)">Pattern</button>
         <button class="btn" data-mode="fit" title="Sew the pieces and see them on the body (2)">Fit</button>
@@ -77,6 +56,7 @@
       </nav>
 
       <div class="topbar-end">
+        <button class="btn touch-only" id="btn-finger" aria-pressed="false" title="Let a finger draw and edit like the pen. Two fingers always move and zoom.">Finger editing</button>
         <button class="btn quiet icon" id="mi-undo" aria-label="Undo" title="Undo (Ctrl+Z)"><svg><use href="#i-undo" /></svg></button>
         <button class="btn quiet icon" id="mi-redo" aria-label="Redo" title="Redo (Ctrl+Shift+Z)"><svg><use href="#i-redo" /></svg></button>
       </div>
@@ -110,7 +90,7 @@
               <button class="btn icon" id="mi-fit2d" aria-label="Show all pieces" title="Show all pieces"><svg><use href="#i-fit" /></svg></button>
             </div>
           </div>
-          <div class="action-bar"><span id="hint-2d"></span></div>
+          <div class="action-bar" id="action-bar" role="toolbar" aria-label="Actions for the current selection"></div>
         </div>
       </section>
 
@@ -156,6 +136,11 @@
         </div>
         <div class="pane-body">
           <canvas id="viewport-3d" aria-label="3D view of the garment on the body"></canvas>
+          <div class="view-controls" role="group" aria-label="Look from">
+            <button class="btn" data-view="front">Front</button>
+            <button class="btn" data-view="side">Side</button>
+            <button class="btn" data-view="back">Back</button>
+          </div>
           <p class="pane-status" id="stats-3d">Loading the 3D view…</p>
         </div>
       </section>

@@ -1,7 +1,7 @@
 // Changed from upstream Atelier 3D: two-finger pan/pinch; touch taps act on release; seam colours moved to seamColors.ts;
 // reverse button for sewn edges; optional snapping; linked mirrored pieces; colours and font come from theme.css;
-// hints moved out of the canvas.
-import type { FabricPreset, PatternPanel, PatternPoint, Seam, Vec2 } from '../types';
+// hints moved out of the canvas; finger and pen rules; selectable edges; public actions for ActionBar.ts.
+import type { FabricPreset, PatternPanel, PatternPoint, PlacementZone, Seam, Vec2 } from '../types';
 import { findTwin, mirrorEdge, mirrorPoints, placeTwin, syncTwin } from '../pattern/mirrorLink';
 import { seamColor } from '../pattern/seamColors';
 import { themeValue } from './theme';
@@ -12,6 +12,21 @@ export type EditorTool = 'select' | 'draw' | 'seam';
 export interface PatternEditorCallbacks {
   onSelectPanel(panelId: string | null): void;
   onChange(panels: PatternPanel[], seams: Seam[], needsRemesh: boolean): void;
+  /** Called after every redraw with what is picked now. */
+  onContext(context: EditorContext): void;
+  /** A finger tapped the canvas while fingers only move the view. */
+  onIgnoredTap(): void;
+}
+
+/** What is picked in the editor, for the action bar. */
+export interface EditorContext {
+  tool: EditorTool;
+  draftPoints: number;
+  canFinish: boolean;
+  piece: { name: string; linked: boolean; zone: PlacementZone } | null;
+  point: { curved: boolean; canDelete: boolean } | null;
+  edge: { curved: boolean; length: string } | null;
+  seam: { picked: number; other: number; sewn: boolean; multi: boolean };
 }
 
 /* -------------------------------------------------------------------------- */
@@ -118,7 +133,11 @@ const RULER_TOP = 24;
 const RULER_LEFT = 40;
 const HANDLE_HIT_RADIUS = 8;
 const VERTEX_HIT_RADIUS = 8;
-const EDGE_HIT_RADIUS = 10;
+const EDGE_HIT_RADIUS = 12;
+/** Pens and fingers hide or miss small targets, so hit areas grow with the pointer. */
+const HIT_SCALE: Record<string, number> = { pen: 1.6, touch: 2.5 };
+/** How far a press must travel before it moves something (CSS pixels). */
+const DRAG_START: Record<string, number> = { mouse: 2, pen: 5, touch: 8 };
 /** Snap distances in screen pixels, so zooming in gives finer control. */
 const SNAP_POINT_RADIUS = 10;
 const SNAP_LINE_RADIUS = 7;
@@ -416,13 +435,19 @@ export class PatternEditor2D {
   private rafId: number | null = null;
   private destroyed = false;
   private selectedPointIndex: number | null = null;
+  /** Edge picked with the Select tool; `count` goes stale when points are added or removed. */
+  private selectedEdge: (EdgeHit & { count: number }) | null = null;
+  private pointerType = 'mouse';
+  private pressedAt: ScreenPoint | null = null;
+  private multiEdge = false;
+  /** Off: fingers only move the view, and drawing is left to the pen or mouse. */
+  fingerEdits = false;
   private symmetryMode = false;
   /** Draw tool creates two linked mirrored pieces instead of one. */
   private mirrorPairMode = false;
   private snapping = false;
   private snap: Snap | null = null;
   private edgeLabelHits: EdgeLabelHit[] = [];
-  private reverseButton: { x: number; y: number; width: number; height: number } | null = null;
   private activeLengthInput: HTMLInputElement | null = null;
 
   constructor(container: HTMLElement, callbacks: PatternEditorCallbacks) {
@@ -525,6 +550,7 @@ export class PatternEditor2D {
   public setTool(tool: EditorTool): void {
     if (this.destroyed || this.tool === tool) return;
     this.tool = tool;
+    this.multiEdge = false;
     this.draftPoints = [];
     this.pendingSeam = null;
     this.hoverEdge = null;
@@ -682,6 +708,141 @@ export class PatternEditor2D {
     return this.symmetryMode;
   }
 
+  public focus(): void {
+    this.canvas.focus({ preventScroll: true });
+  }
+
+  public finishDraft(): void {
+    if (this.canFinishDraft()) this.closeDraftAsPanel();
+  }
+
+  /** Drop the outline or edges being picked, or the selection if there are none. */
+  public cancel(): void {
+    if (this.draftPoints.length > 0) {
+      this.draftPoints = [];
+    } else if (this.pendingSeam || this.pendingSeamB) {
+      this.pendingSeam = null;
+      this.pendingSeamB = null;
+    } else if (this.selectedPanelId !== null) {
+      this.selectPanel(null);
+    }
+    this.hoverEdge = null;
+    this.requestRender();
+  }
+
+  public setMultiEdge(enabled: boolean): void {
+    this.multiEdge = enabled;
+    this.requestRender();
+  }
+
+  public sewPickedEdges(): void {
+    if (!this.pendingSeam || !this.pendingSeamB) return;
+    this.commitPendingSeams(
+      this.pendingSeam.panelId,
+      this.pendingSeam.edges,
+      this.pendingSeamB.panelId,
+      this.pendingSeamB.edges,
+    );
+  }
+
+  public removePickedSeams(): void {
+    const removed = new Set<Seam>();
+    for (const seam of this.pickedSeams()) {
+      removed.add(seam);
+      const mirrored = this.findMirroredSeam(seam);
+      if (mirrored) removed.add(mirrored);
+    }
+    if (removed.size === 0) return;
+    this.seams = this.seams.filter((seam) => !removed.has(seam));
+    this.pendingSeam = null;
+    this.emitChange(true);
+    this.requestRender();
+  }
+
+  public deleteSelectedPoint(): boolean {
+    const panel = this.getSelectedPanel();
+    if (!panel || this.selectedPointIndex === null) return false;
+    if (!this.deletePointWithSymmetry(panel, this.selectedPointIndex)) return false;
+    this.selectedPointIndex = null;
+    this.emitChange(true);
+    this.requestRender();
+    return true;
+  }
+
+  /** Curve or straighten the selected point or edge. */
+  public toggleSelectedCurve(): void {
+    const panel = this.getSelectedPanel();
+    const edge = this.pickedEdge();
+    if (!panel) return;
+    if (this.selectedPointIndex !== null) this.curvePoint(panel, this.selectedPointIndex);
+    else if (edge) this.curveEdge(panel, edge.edgeIndex);
+  }
+
+  public addPointToSelectedEdge(): void {
+    const edge = this.pickedEdge();
+    if (edge) this.addPointAt(edge);
+  }
+
+  public editSelectedEdgeLength(): void {
+    const panel = this.getSelectedPanel();
+    const edge = this.pickedEdge();
+    if (!panel || !edge) return;
+    const label = this.edgeLabelHits.find((hit) => hit.edgeIndex === edge.edgeIndex);
+    const mid = this.screenOf(cubicPoint(this.segment(panel, edge.edgeIndex), 0.5));
+    this.openEdgeLengthEditor(
+      label ?? {
+        panelId: panel.id,
+        edgeIndex: edge.edgeIndex,
+        x: mid.x,
+        y: mid.y,
+        w: 0,
+        h: 0,
+        length: this.edgeLength(panel, edge.edgeIndex),
+      },
+    );
+  }
+
+  private canFinishDraft(): boolean {
+    return this.draftPoints.length >= (this.symmetryMode ? 2 : 3);
+  }
+
+  private pickedEdge(): EdgeHit | null {
+    const edge = this.selectedEdge;
+    const panel = this.tool === 'select' ? this.getSelectedPanel() : undefined;
+    return edge && panel?.id === edge.panelId && panel.points.length === edge.count ? edge : null;
+  }
+
+  private context(): EditorContext {
+    const panel = this.getSelectedPanel();
+    const point = this.selectedPointIndex === null ? undefined : panel?.points[this.selectedPointIndex];
+    const edge = this.pickedEdge();
+    return {
+      tool: this.tool,
+      draftPoints: this.draftPoints.length,
+      canFinish: this.canFinishDraft(),
+      piece: panel
+        ? { name: panel.name, linked: !!findTwin(this.panels, panel), zone: panel.placement.zone }
+        : null,
+      point:
+        panel && point
+          ? { curved: !!(point.inHandle || point.outHandle), canDelete: panel.points.length > 3 }
+          : null,
+      edge:
+        panel && edge
+          ? {
+              curved: this.segment(panel, edge.edgeIndex).curved,
+              length: this.edgeLength(panel, edge.edgeIndex).toFixed(1),
+            }
+          : null,
+      seam: {
+        picked: this.pendingSeam?.edges.length ?? 0,
+        other: this.pendingSeamB?.edges.length ?? 0,
+        sewn: this.pickedSeams().length > 0,
+        multi: this.multiEdge,
+      },
+    };
+  }
+
   public undoDraftPoint(): boolean {
     if (this.draftPoints.length === 0) return false;
     this.draftPoints.pop();
@@ -831,6 +992,7 @@ export class PatternEditor2D {
     this.drawSnap(ctx);
     this.drawRulers(ctx, width, height);
     this.drawHud(ctx, width, height);
+    this.callbacks.onContext(this.context());
   }
 
   private gridSteps(): { major: number; minor: number } {
@@ -1020,35 +1182,12 @@ export class PatternEditor2D {
     ctx.restore();
   }
 
-  /** Shown above the hint while a sewn edge is picked with the Seam tool. */
-  private drawReverseButton(ctx: CanvasRenderingContext2D, height: number): void {
-    this.reverseButton = null;
-    if (this.pickedSeams().length === 0) return;
-    const label = '⇄  Reverse sewing direction';
-    ctx.font = this.uiFont(13, 600);
-    const box = {
-      x: RULER_LEFT + 14,
-      y: height - 58,
-      width: ctx.measureText(label).width + 32,
-      height: 44,
-    };
-    this.reverseButton = box;
-    roundedRectPath(ctx, box.x, box.y, box.width, box.height, 10);
-    ctx.fillStyle = themeValue('draft-pick');
-    ctx.fill();
-    ctx.fillStyle = themeValue('draft-point-fill');
-    ctx.textAlign = 'left';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(label, box.x + 16, box.y + box.height / 2);
-  }
-
   private drawHud(
     ctx: CanvasRenderingContext2D,
     width: number,
     height: number,
   ): void {
     ctx.save();
-    this.drawReverseButton(ctx, height);
     if (width > RULER_LEFT + 240 && height > 80) {
       ctx.textAlign = 'right';
       ctx.textBaseline = 'alphabetic';
@@ -1147,6 +1286,16 @@ export class PatternEditor2D {
       ctx.setLineDash([]);
       ctx.restore();
     }
+    const edge = this.pickedEdge();
+    if (edge) {
+      ctx.save();
+      ctx.strokeStyle = themeValue('draft-point-active');
+      ctx.lineWidth = 4;
+      ctx.lineCap = 'round';
+      tracePolyline(ctx, this.sampleEdgeScreen(panel, edge.edgeIndex, 36), false);
+      ctx.stroke();
+      ctx.restore();
+    }
     this.drawEdgeLengths(ctx, panel);
     this.drawVerticesAndHandles(ctx, panel);
   }
@@ -1160,7 +1309,7 @@ export class PatternEditor2D {
     for (let edgeIndex = 0; edgeIndex < count; edgeIndex += 1) {
       const segment = this.segment(panel, edgeIndex);
       const length = this.edgeLength(panel, edgeIndex);
-      if (length * this.scale < 34) continue;
+      if (length * this.scale < 60) continue; // no room for the label
 
       const mid = this.screenOf(cubicPoint(segment, 0.5));
       const tangent = cubicTangent(segment, 0.5);
@@ -1261,7 +1410,7 @@ export class PatternEditor2D {
 
         const near =
           pointer !== null &&
-          Math.hypot(pointer.x - handleScreen.x, pointer.y - handleScreen.y) <= 8;
+          Math.hypot(pointer.x - handleScreen.x, pointer.y - handleScreen.y) <= this.reach(HANDLE_HIT_RADIUS);
         ctx.beginPath();
         ctx.arc(handleScreen.x, handleScreen.y, near ? 4.4 : 3.3, 0, Math.PI * 2);
         ctx.fillStyle = themeValue('draft-point-fill');
@@ -1280,7 +1429,7 @@ export class PatternEditor2D {
 
       const nearVertex =
         pointer !== null &&
-        Math.hypot(pointer.x - vertex.x, pointer.y - vertex.y) <= 8;
+        Math.hypot(pointer.x - vertex.x, pointer.y - vertex.y) <= this.reach(VERTEX_HIT_RADIUS);
       const isSelectedPt = this.selectedPointIndex === i;
       ctx.beginPath();
       ctx.arc(vertex.x, vertex.y, nearVertex || isSelectedPt ? 5.2 : 3.7, 0, Math.PI * 2);
@@ -1563,13 +1712,13 @@ export class PatternEditor2D {
       this.symmetryMode &&
       pointer !== null &&
       this.draftPoints.length >= 2 &&
-      Math.abs(pointer.x - axisScreenX) <= 10;
+      Math.abs(pointer.x - axisScreenX) <= this.reach(10);
     const nearFirst =
       !this.symmetryMode &&
       pointer !== null &&
       first !== undefined &&
       this.draftPoints.length >= 3 &&
-      Math.hypot(pointer.x - first.x, pointer.y - first.y) <= 10;
+      Math.hypot(pointer.x - first.x, pointer.y - first.y) <= this.reach(10);
 
     ctx.save();
 
@@ -1684,13 +1833,13 @@ export class PatternEditor2D {
       ctx.textAlign = 'left';
       ctx.textBaseline = 'middle';
       ctx.fillStyle = themeValue('draft-symmetry');
-      ctx.fillText('click axis to close', axisScreenX + 10, pointer.y - 10);
+      ctx.fillText('Finish on the fold', axisScreenX + 10, pointer.y - 10);
     } else if (nearFirst && first) {
       ctx.font = this.uiFont(12, 600);
       ctx.textAlign = 'left';
       ctx.textBaseline = 'middle';
       ctx.fillStyle = themeValue('draft-new-active');
-      ctx.fillText('click to close', first.x + 11, first.y - 12);
+      ctx.fillText('Finish piece', first.x + 11, first.y - 12);
     }
     ctx.restore();
   }
@@ -1977,9 +2126,13 @@ export class PatternEditor2D {
     return this.findPanel(this.selectedPanelId);
   }
 
+  private reach(radius: number): number {
+    return radius * (HIT_SCALE[this.pointerType] ?? 1);
+  }
+
   private hitVertex(panel: PatternPanel, sx: number, sy: number): number | null {
     let bestIndex: number | null = null;
-    let bestDistance = VERTEX_HIT_RADIUS;
+    let bestDistance = this.reach(VERTEX_HIT_RADIUS);
     for (let i = 0; i < panel.points.length; i += 1) {
       const point = panel.points[i];
       if (!point) continue;
@@ -1997,9 +2150,9 @@ export class PatternEditor2D {
     panel: PatternPanel,
     sx: number,
     sy: number,
-  ): { pointIndex: number; which: 'in' | 'out' } | null {
-    let best: { pointIndex: number; which: 'in' | 'out' } | null = null;
-    let bestDistance = HANDLE_HIT_RADIUS;
+  ): { pointIndex: number; which: 'in' | 'out'; distance: number } | null {
+    let best: { pointIndex: number; which: 'in' | 'out'; distance: number } | null = null;
+    let bestDistance = this.reach(HANDLE_HIT_RADIUS);
     const handles: Array<'in' | 'out'> = ['in', 'out'];
 
     for (let i = 0; i < panel.points.length; i += 1) {
@@ -2015,7 +2168,7 @@ export class PatternEditor2D {
         const d = Math.hypot(sx - screen.x, sy - screen.y);
         if (d <= bestDistance) {
           bestDistance = d;
-          best = { pointIndex: i, which };
+          best = { pointIndex: i, which, distance: d };
         }
       }
     }
@@ -2088,13 +2241,16 @@ export class PatternEditor2D {
   }
 
   private hitPanelAt(sx: number, sy: number): PatternPanel | undefined {
+    // On an edge shared with a neighbour, stay on the piece being edited.
+    const selected = this.getSelectedPanel();
+    if (selected && this.nearestEdgeInPanel(selected, sx, sy, this.reach(6))) return selected;
     const world = this.screenToWorld(sx, sy);
     for (let i = this.panels.length - 1; i >= 0; i -= 1) {
       const panel = this.panels[i];
       if (!panel || panel.points.length < 2) continue;
       const flat = this.flattenPanel(panel);
       if (pointInPolygon(world, flat)) return panel;
-      if (this.nearestEdgeInPanel(panel, sx, sy, 6)) return panel;
+      if (this.nearestEdgeInPanel(panel, sx, sy, this.reach(6))) return panel;
     }
     return undefined;
   }
@@ -2128,7 +2284,17 @@ export class PatternEditor2D {
     if (action === 'ignore') return;
     if (this.activePointerId !== null) this.cancelTouchDrag();
     if (action === 'pinch') return;
+    this.pointerType = event.pointerType;
     const touch = event.pointerType === 'touch';
+    const position = this.eventScreenPosition(event);
+    this.pressedAt = position;
+    if (touch && !this.fingerEdits) {
+      this.touchStart = null;
+      this.pointerScreen = null;
+      this.hoverEdge = null;
+      this.beginPan(event, position);
+      return;
+    }
     this.touchStart = touch
       ? {
           panels: this.panels.map(clonePanel),
@@ -2136,8 +2302,7 @@ export class PatternEditor2D {
           selectedPointIndex: this.selectedPointIndex,
         }
       : null;
-    this.canvas.focus({ preventScroll: true });
-    const position = this.eventScreenPosition(event);
+    this.focus();
     this.pointerScreen = position;
 
     if (event.button === 1 || (event.button === 0 && event.altKey)) {
@@ -2198,14 +2363,15 @@ export class PatternEditor2D {
   }
 
   private hitEdgeLabel(screenX: number, screenY: number): EdgeLabelHit | null {
+    const pad = this.reach(4) - 4;
     for (let i = this.edgeLabelHits.length - 1; i >= 0; i -= 1) {
       const box = this.edgeLabelHits[i];
       if (
         box &&
-        screenX >= box.x &&
-        screenX <= box.x + box.w &&
-        screenY >= box.y &&
-        screenY <= box.y + box.h
+        screenX >= box.x - pad &&
+        screenX <= box.x + box.w + pad &&
+        screenY >= box.y - pad &&
+        screenY <= box.y + box.h + pad
       ) {
         return box;
       }
@@ -2224,10 +2390,11 @@ export class PatternEditor2D {
     this.closeEdgeLengthEditor();
     const input = document.createElement('input');
     input.type = 'text';
+    input.inputMode = 'decimal';
     input.value = hit.length.toFixed(1);
     input.setAttribute('aria-label', 'Edge length in cm');
-    const w = Math.max(58, Math.round(hit.w + 14));
-    const h = 22;
+    const w = 88;
+    const h = this.pointerType === 'mouse' ? 28 : 44;
     const cx = hit.x + hit.w / 2;
     const cy = hit.y + hit.h / 2;
     Object.assign(input.style, {
@@ -2241,7 +2408,7 @@ export class PatternEditor2D {
       border: '1.5px solid var(--accent)',
       background: 'var(--surface)',
       color: 'var(--text)',
-      font: this.uiFont(11, 600),
+      font: this.uiFont(15, 600),
       textAlign: 'center',
       outline: 'none',
       zIndex: '20',
@@ -2254,7 +2421,7 @@ export class PatternEditor2D {
       if (finished) return;
       finished = true;
       const raw = input.value.replace(/cm/gi, '').trim();
-      const parsed = Number.parseFloat(raw);
+      const parsed = Number.parseFloat(raw.replace(',', '.'));
       this.closeEdgeLengthEditor();
       if (Number.isFinite(parsed) && parsed >= 0.5 && parsed <= 500) {
         const panel = this.findPanel(hit.panelId);
@@ -2355,8 +2522,15 @@ export class PatternEditor2D {
     const selected = this.getSelectedPanel();
 
     if (selected) {
+      const vertexIndex = this.hitVertex(selected, position.x, position.y);
+      const vertex = vertexIndex === null ? undefined : selected.points[vertexIndex];
+      const vertexScreen = vertex && this.screenOfPoint(selected, vertex);
       const handle = this.hitHandle(selected, position.x, position.y);
-      if (handle) {
+      if (
+        handle &&
+        (!vertexScreen ||
+          handle.distance < Math.hypot(position.x - vertexScreen.x, position.y - vertexScreen.y))
+      ) {
         const point = selected.points[handle.pointIndex];
         const source = handle.which === 'in' ? point?.inHandle : point?.outHandle;
         if (point && source) {
@@ -2384,11 +2558,11 @@ export class PatternEditor2D {
         }
       }
 
-      const vertexIndex = this.hitVertex(selected, position.x, position.y);
       if (vertexIndex !== null) {
         const point = selected.points[vertexIndex];
         if (point) {
           this.selectedPointIndex = vertexIndex;
+          this.selectedEdge = null;
           const world = this.screenToWorld(position.x, position.y);
           const pointWorld = this.worldOfPoint(selected, point);
           this.capturePointer(event);
@@ -2424,6 +2598,7 @@ export class PatternEditor2D {
     }
 
     this.selectedPointIndex = null;
+    this.selectedEdge = null;
     const panel = this.hitPanelAt(position.x, position.y);
     if (panel) {
       if (panel.id !== this.selectedPanelId) {
@@ -2456,7 +2631,7 @@ export class PatternEditor2D {
 
     if (this.symmetryMode && first) {
       const axisScreenX = this.worldToScreenX(first.x);
-      if (this.draftPoints.length >= 2 && Math.abs(position.x - axisScreenX) <= 10) {
+      if (this.draftPoints.length >= 2 && Math.abs(position.x - axisScreenX) <= this.reach(10)) {
         const endPt: Vec2 = { x: first.x, y: rounded.y };
         const last = this.draftPoints[this.draftPoints.length - 1];
         if (!last || distance(last, endPt) >= 0.05) {
@@ -2471,7 +2646,7 @@ export class PatternEditor2D {
       !this.symmetryMode &&
       firstScreen &&
       this.draftPoints.length >= 3 &&
-      Math.hypot(position.x - firstScreen.x, position.y - firstScreen.y) <= 10
+      Math.hypot(position.x - firstScreen.x, position.y - firstScreen.y) <= this.reach(10)
     ) {
       this.closeDraftAsPanel();
       return;
@@ -2656,6 +2831,7 @@ export class PatternEditor2D {
       }
     }
 
+    this.multiEdge = false;
     this.pendingSeam = null;
     this.pendingSeamB = null;
     this.emitChange(true);
@@ -2708,7 +2884,7 @@ export class PatternEditor2D {
     );
   }
 
-  private reversePickedSeams(): void {
+  public reversePickedSeams(): void {
     const picked = this.pendingSeam;
     const seams = new Set(this.pickedSeams());
     for (const seam of [...seams]) {
@@ -2722,19 +2898,8 @@ export class PatternEditor2D {
   }
 
   private handleSeamClick(position: ScreenPoint, shiftKey: boolean): void {
-    const button = this.reverseButton;
-    if (
-      button &&
-      position.x >= button.x &&
-      position.x <= button.x + button.width &&
-      position.y >= button.y &&
-      position.y <= button.y + button.height
-    ) {
-      this.reversePickedSeams();
-      return;
-    }
-
-    const hit = this.nearestEdgeAt(position.x, position.y, 12);
+    const multi = shiftKey || this.multiEdge;
+    const hit = this.nearestEdgeAt(position.x, position.y, this.reach(EDGE_HIT_RADIUS));
 
     if (!hit) {
       if (this.pendingSeam || this.pendingSeamB) {
@@ -2754,7 +2919,7 @@ export class PatternEditor2D {
 
     // Clicking on Panel A
     if (this.pendingSeam.panelId === hit.panelId) {
-      if (shiftKey) {
+      if (multi) {
         const idx = this.pendingSeam.edges.indexOf(hit.edgeIndex);
         if (idx >= 0) {
           this.pendingSeam.edges.splice(idx, 1);
@@ -2780,7 +2945,7 @@ export class PatternEditor2D {
     }
 
     // Clicking on Panel B
-    if (shiftKey) {
+    if (multi) {
       if (!this.pendingSeamB || this.pendingSeamB.panelId !== hit.panelId) {
         this.pendingSeamB = { panelId: hit.panelId, edges: [hit.edgeIndex] };
       } else {
@@ -2827,7 +2992,16 @@ export class PatternEditor2D {
     if (this.pinch.active) return;
     if (this.activePointerId !== null && event.pointerId !== this.activePointerId) return;
     const position = this.eventScreenPosition(event);
-    this.pointerScreen = position;
+    this.pointerType = event.pointerType;
+    const { drag, pressedAt } = this;
+    if (drag.kind === 'pan' && event.pointerType === 'touch') this.pointerScreen = null;
+    else this.pointerScreen = position;
+
+    if ((drag.kind === 'vertex' || drag.kind === 'handle' || drag.kind === 'panel') && !drag.moved) {
+      // A press that barely moves only selects, so tapping a point never nudges it.
+      const travel = pressedAt ? Math.hypot(position.x - pressedAt.x, position.y - pressedAt.y) : Infinity;
+      if (travel < (DRAG_START[event.pointerType] ?? 0)) return;
+    }
 
     if (this.drag.kind === 'pan') {
       const dx = position.x - this.drag.startX;
@@ -2925,7 +3099,7 @@ export class PatternEditor2D {
 
     this.hoverEdge =
       this.tool === 'seam'
-        ? this.nearestEdgeAt(position.x, position.y, EDGE_HIT_RADIUS + 1)
+        ? this.nearestEdgeAt(position.x, position.y, this.reach(EDGE_HIT_RADIUS))
         : null;
     this.updateCursor(position);
     this.requestRender();
@@ -2968,6 +3142,20 @@ export class PatternEditor2D {
     this.pointerScreen = position;
     const drag = this.drag;
     this.finishDrag();
+    if (event.pointerType === 'touch' && !this.fingerEdits) {
+      this.pointerScreen = null;
+      const { pressedAt } = this;
+      const travel = pressedAt ? Math.hypot(position.x - pressedAt.x, position.y - pressedAt.y) : Infinity;
+      if (drag.kind === 'pan' && travel < DRAG_START.touch!) this.callbacks.onIgnoredTap();
+      this.requestRender();
+      return;
+    }
+    if (drag.kind === 'panel' && !drag.moved) {
+      const panel = this.findPanel(drag.panelId);
+      const hit =
+        panel && this.nearestEdgeInPanel(panel, position.x, position.y, this.reach(EDGE_HIT_RADIUS));
+      this.selectedEdge = hit ? { ...hit, count: panel.points.length } : null;
+    }
     if (drag.kind === 'tap') {
       if (drag.label) this.openEdgeLengthEditor(drag.label);
       else if (this.tool === 'draw') this.handleDrawClick(position);
@@ -2975,7 +3163,7 @@ export class PatternEditor2D {
     }
     this.hoverEdge =
       this.tool === 'seam'
-        ? this.nearestEdgeAt(position.x, position.y, EDGE_HIT_RADIUS + 1)
+        ? this.nearestEdgeAt(position.x, position.y, this.reach(EDGE_HIT_RADIUS))
         : null;
     this.updateCursor(position);
     this.requestRender();
@@ -3047,6 +3235,7 @@ export class PatternEditor2D {
   private handleDoubleClick = (event: MouseEvent): void => {
     if (this.destroyed || this.tool !== 'select') return;
     event.preventDefault();
+    if (this.pointerType === 'touch' && !this.fingerEdits) return;
     const position = this.eventScreenPosition(event);
 
     // Double-clicking a vertex toggles smooth Bezier curve handles <-> sharp corner
@@ -3054,22 +3243,17 @@ export class PatternEditor2D {
     if (selected) {
       const vertexIndex = this.hitVertex(selected, position.x, position.y);
       if (vertexIndex !== null) {
-        const mirrorIdx = this.symmetryMode
-          ? this.findMirrorPointIndex(selected, vertexIndex)
-          : null;
-        this.togglePointCurve(selected, vertexIndex);
-        if (mirrorIdx !== null) {
-          this.togglePointCurve(selected, mirrorIdx);
-        }
         this.selectedPointIndex = vertexIndex;
-        this.emitChange(true);
-        this.requestRender();
+        this.curvePoint(selected, vertexIndex);
         return;
       }
     }
 
-    const hit = this.nearestEdgeAt(position.x, position.y, 12);
-    if (!hit) return;
+    const hit = this.nearestEdgeAt(position.x, position.y, this.reach(EDGE_HIT_RADIUS));
+    if (hit) this.addPointAt(hit);
+  };
+
+  private addPointAt(hit: EdgeHit): void {
     const panel = this.findPanel(hit.panelId);
     if (!panel) return;
 
@@ -3095,7 +3279,23 @@ export class PatternEditor2D {
       this.callbacks.onSelectPanel(panel.id);
     }
     this.requestRender();
-  };
+  }
+
+  private curvePoint(panel: PatternPanel, pointIndex: number): void {
+    const mirrorIdx = this.symmetryMode ? this.findMirrorPointIndex(panel, pointIndex) : null;
+    this.togglePointCurve(panel, pointIndex);
+    if (mirrorIdx !== null) this.togglePointCurve(panel, mirrorIdx);
+    this.emitChange(true);
+    this.requestRender();
+  }
+
+  private curveEdge(panel: PatternPanel, edgeIndex: number): void {
+    const mirrorIdx = this.symmetryMode ? this.findMirrorEdgeIndex(panel, edgeIndex) : null;
+    this.toggleEdgeCurve(panel, edgeIndex);
+    if (mirrorIdx !== null && mirrorIdx !== edgeIndex) this.toggleEdgeCurve(panel, mirrorIdx);
+    this.emitChange(true);
+    this.requestRender();
+  }
 
   private deletePointWithSymmetry(panel: PatternPanel, pointIndex: number): boolean {
     const mirrorIdx = this.symmetryMode
@@ -3114,7 +3314,8 @@ export class PatternEditor2D {
   private handleContextMenu = (event: MouseEvent): void => {
     if (this.destroyed || this.tool !== 'select') return;
     event.preventDefault();
-    if (this.pinch.active) return;
+    // Holding a finger or pen still also lands here, and must not delete anything.
+    if (this.pointerType !== 'mouse') return;
     const position = this.eventScreenPosition(event);
 
     // Right-click a vertex on the selected panel to delete it (if > 3 points)
@@ -3122,32 +3323,21 @@ export class PatternEditor2D {
     if (selected) {
       const vertexIndex = this.hitVertex(selected, position.x, position.y);
       if (vertexIndex !== null) {
-        if (this.deletePointWithSymmetry(selected, vertexIndex)) {
-          this.selectedPointIndex = null;
-          this.emitChange(true);
-          this.requestRender();
-        }
+        this.selectedPointIndex = vertexIndex;
+        this.deleteSelectedPoint();
         return;
       }
     }
 
     // Right-click an edge to curve / straighten that edge
-    const hit = this.nearestEdgeAt(position.x, position.y, 12);
+    const hit = this.nearestEdgeAt(position.x, position.y, this.reach(EDGE_HIT_RADIUS));
     if (!hit) return;
     const panel = this.findPanel(hit.panelId);
     if (!panel) return;
-    const mirrorEdge = this.symmetryMode
-      ? this.findMirrorEdgeIndex(panel, hit.edgeIndex)
-      : null;
-    this.toggleEdgeCurve(panel, hit.edgeIndex);
-    if (mirrorEdge !== null && mirrorEdge !== hit.edgeIndex) {
-      this.toggleEdgeCurve(panel, mirrorEdge);
-    }
-    const needsSelect = panel.id !== this.selectedPanelId;
-    if (needsSelect) this.selectedPanelId = panel.id;
-    this.emitChange(true);
-    if (needsSelect) this.callbacks.onSelectPanel(panel.id);
-    this.requestRender();
+    if (panel.id !== this.selectedPanelId) this.selectPanel(panel.id);
+    this.selectedPointIndex = null;
+    this.selectedEdge = { ...hit, count: panel.points.length };
+    this.curveEdge(this.findPanel(hit.panelId) ?? panel, hit.edgeIndex);
   };
 
   private togglePointCurve(panel: PatternPanel, pointIndex: number): void {
@@ -3307,17 +3497,8 @@ export class PatternEditor2D {
     if (this.destroyed || document.activeElement !== this.canvas) return;
 
     if (event.key === 'Escape') {
-      if (this.draftPoints.length > 0) {
-        this.draftPoints = [];
-      } else if (this.pendingSeam || this.pendingSeamB) {
-        this.pendingSeam = null;
-        this.pendingSeamB = null;
-      } else if (this.selectedPanelId !== null) {
-        this.selectPanel(null);
-      }
-      this.hoverEdge = null;
+      this.cancel();
       event.preventDefault();
-      this.requestRender();
       return;
     }
 
@@ -3327,32 +3508,21 @@ export class PatternEditor2D {
         this.undoDraftPoint();
         return;
       }
-      if (this.tool === 'select' && this.selectedPointIndex !== null) {
-        const panel = this.getSelectedPanel();
-        if (panel && this.deletePointWithSymmetry(panel, this.selectedPointIndex)) {
-          event.preventDefault();
-          this.selectedPointIndex = null;
-          this.emitChange(true);
-          this.requestRender();
-          return;
-        }
+      if (this.tool === 'select' && this.deleteSelectedPoint()) {
+        event.preventDefault();
+        return;
       }
     }
 
     if (event.key === 'Enter' && this.tool === 'seam' && this.pendingSeam && this.pendingSeamB) {
       event.preventDefault();
-      this.commitPendingSeams(
-        this.pendingSeam.panelId,
-        this.pendingSeam.edges,
-        this.pendingSeamB.panelId,
-        this.pendingSeamB.edges,
-      );
+      this.sewPickedEdges();
       return;
     }
 
     if (event.key === 'Enter' && this.tool === 'draw') {
       event.preventDefault();
-      if (this.draftPoints.length >= (this.symmetryMode ? 2 : 3)) this.closeDraftAsPanel();
+      this.finishDraft();
       return;
     }
   };
@@ -3386,6 +3556,7 @@ export class PatternEditor2D {
     if (this.selectedPanelId === panelId) return;
     this.selectedPanelId = panelId;
     this.selectedPointIndex = null;
+    this.selectedEdge = null;
     this.callbacks.onSelectPanel(panelId);
     this.requestRender();
   }
