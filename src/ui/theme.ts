@@ -3,6 +3,7 @@
 
 const systemLight = matchMedia('(prefers-color-scheme: light)');
 const root = document.documentElement;
+const LAYOUT_KEY = 'atelier-3d-layout';
 const probe = document.createElement('span');
 probe.hidden = true;
 document.body.append(probe);
@@ -25,6 +26,22 @@ export function setThemeOption(option: 'design' | 'appearance', value: string): 
   root.dataset[option] = value;
   localStorage.setItem(`atelier-3d-${option}`, value);
   changed();
+}
+
+declare function applyLayout(): void; // in index.html
+
+export function isDesktopLayout(): boolean {
+  return root.dataset.layout === 'desktop';
+}
+
+/** 'tablet', 'desktop', or 'auto' to follow the device. */
+export function setLayout(value: string): void {
+  localStorage.setItem(LAYOUT_KEY, value);
+  applyLayout();
+}
+
+export function savedLayout(): string {
+  return localStorage.getItem(LAYOUT_KEY) ?? 'auto';
 }
 
 export function isLightTheme(): boolean {

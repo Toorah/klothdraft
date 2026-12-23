@@ -5,7 +5,8 @@
 // messages shown in any mode; pen and finger controls; piece actions in ActionBar.ts; fabric library shared by all
 // open projects; reference file behind the pieces, and pieces made from it; move and turn handles in 3D;
 // switches for the sewing marks, also when printing; all open tabs return after a reload;
-// choice of design and light or dark; buttons and zippers that open and close.
+// choice of design and light or dark; shortcuts run from the table in ui/shortcuts.ts;
+// buttons and zippers that open and close.
 import type { AvatarMeasurements, FabricPreset, GarmentProject, PatternPanel, PlacementZone, SheetReference } from './types';
 import { createBodiceALineDress, createSimpleTop } from './pattern/presets';
 import { closedButtons, closureState, renewButtons, setAllOpen } from './pattern/closures';
@@ -29,7 +30,8 @@ import { ActionBar } from './ui/ActionBar';
 import { AvatarPanel } from './ui/AvatarPanel';
 import { openReference } from './ui/referenceSource';
 import { PatternEditor2D, type EditorTool } from './ui/PatternEditor2D';
-import { isLightTheme, onThemeChange, setThemeOption } from './ui/theme';
+import { attachStaticKeys, fillShortcutList, pressShortcut } from './ui/shortcuts';
+import { isLightTheme, onThemeChange, savedLayout, setLayout, setThemeOption } from './ui/theme';
 import { getDefaultMeasurements, measurementScales, type AvatarGender } from './sim/avatar';
 import { loadAvatar, type LoadedAvatar } from './sim/avatarLoader';
 import { computeSkinMatrices, evaluateSkeletalClip } from './sim/skeleton';
@@ -174,7 +176,9 @@ async function main(): Promise<void> {
   }
   window.addEventListener('click', closeMenus);
   window.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape') closeMenus();
+    if (e.key !== 'Escape') return;
+    closeMenus();
+    for (const modal of document.querySelectorAll<HTMLElement>('.modal-backdrop')) modal.hidden = true;
   });
 
   // Initialize tabs (restore autosave if present)
@@ -673,7 +677,9 @@ async function main(): Promise<void> {
   onThemeChange(applyTheme);
   applyTheme();
 
-  const actionBar = new ActionBar(document.getElementById('action-bar')!, editor2d, {
+  const actionMenu = document.getElementById('action-menu')!;
+  actionMenu.addEventListener('click', closeMenus);
+  const actionBar = new ActionBar(document.getElementById('action-bar')!, actionMenu, editor2d, {
     onPlace: placeSelectedPanel,
     onDuplicate() {
       const project = getProject();
@@ -688,6 +694,12 @@ async function main(): Promise<void> {
     onSheetHidden: (hidden) => changeSheet({ ...getProject().reference!, hidden }),
     onSheetRemove: () => changeSheet(undefined),
     onSheetSizeRejected: () => showNotice('Enter the length of the line as a number above zero.'),
+  });
+  const layoutSelect = document.getElementById('layout-select') as HTMLSelectElement;
+  layoutSelect.value = savedLayout();
+  layoutSelect.addEventListener('change', () => {
+    setLayout(layoutSelect.value);
+    actionBar.redraw();
   });
   if (viewport) viewport.onIgnoredTouch = showFingerTip;
   setFingerEdits(localStorage.getItem(FINGER_KEY) === '1');
@@ -955,6 +967,7 @@ async function main(): Promise<void> {
     closeMenus();
     updatePrintSummary();
     printModal.hidden = false;
+    printPaperSelect.focus(); // keys must not reach the pieces behind the dialog
   });
   printPaperSelect.addEventListener('change', updatePrintSummary);
   printMarksEl.addEventListener('change', updatePrintSummary);
@@ -1203,6 +1216,7 @@ async function main(): Promise<void> {
 
   window.addEventListener('keydown', (e) => {
     if (e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement) return;
+    if (document.querySelector('.modal-backdrop:not([hidden])')) return;
     const mod = e.metaKey || e.ctrlKey;
     if (mod && !e.altKey) {
       const k = e.key.toLowerCase();
@@ -1230,24 +1244,22 @@ async function main(): Promise<void> {
         redo();
         return;
       }
-      return;
     }
-    if (e.altKey) return;
-    if (e.key >= '1' && e.key <= '4') setMode(modeButtons[Number(e.key) - 1]!.dataset.mode as WorkspaceMode);
-    else if (e.key === 'v' || e.key === 'V') setTool('select');
-    else if (e.key === 'p' || e.key === 'P') setTool('draw');
-    else if (e.key === 'b' || e.key === 'B') setTool('line');
-    else if (e.key === 's' || e.key === 'S') setTool('seam');
-    else if (e.key === 'y' || e.key === 'Y') setTool('button');
-    else if (e.key === 'c' || e.key === 'C') setTool('curve');
-    else if ((e.key === 'r' || e.key === 'R') && getProject().reference) setTool('sheet');
-    else if (e.key === 'm' || e.key === 'M') toggleSymmetry();
-    else if (e.key === 'l' || e.key === 'L') toggleMirrorPair();
-    else if (e.key === 'n' || e.key === 'N') toggleSnapping();
-    else if (e.key === ' ' && garmentVisible() && !(e.target instanceof HTMLButtonElement)) {
-      e.preventDefault();
-      setSimPaused(!simPaused);
-    }
+    if (!e.altKey) pressShortcut(e);
+  });
+
+  attachStaticKeys();
+  fillShortcutList(document.getElementById('shortcut-list')!);
+  const shortcutsModal = document.getElementById('shortcuts-modal')!;
+  document.getElementById('btn-shortcuts')!.addEventListener('click', () => {
+    shortcutsModal.hidden = false;
+    document.getElementById('shortcut-list')!.focus(); // so that arrow keys scroll it
+  });
+  shortcutsModal.addEventListener('click', (e) => {
+    if (e.target === shortcutsModal) shortcutsModal.hidden = true;
+  });
+  document.getElementById('btn-shortcuts-close')!.addEventListener('click', () => {
+    shortcutsModal.hidden = true;
   });
 
   // Studio Menu controls
