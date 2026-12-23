@@ -1,9 +1,11 @@
 // Changed from upstream Atelier 3D: reads the mirrorId and mirrorTurn of linked mirrored pieces; saves only the added fabrics a project uses;
-// reads the reference sheet and tilted placements.
+// reads the reference sheet and tilted placements; the autosave holds every open tab.
 // Local autosave persistence for Atelier 3D garment projects.
 //
 // The on-disk format is a plain GarmentProject with a top-level `version`
-// marker. Parsing is intentionally defensive: autosave data can be corrupted
+// marker. The autosave is the project of the active tab, plus `tabs` for the
+// other open ones, so an autosave from before `tabs` is still valid.
+// Parsing is intentionally defensive: autosave data can be corrupted
 // by quota errors, older builds or manual edits, and a malformed document must
 // never crash the editor.
 import type {
@@ -398,25 +400,57 @@ export function getLocalStorage(): Storage | null {
   }
 }
 
-/** Persist an autosave snapshot. Never throws (quota, private mode, SSR). */
-export function saveAutosave(project: GarmentProject): void {
+/** The projects of all open tabs, in tab order. */
+export interface OpenTabs {
+  projects: GarmentProject[];
+  activeIndex: number;
+}
+
+/** `tabs` holds null in the place of the active project. Fabrics are stored once, because their photos are big. */
+export function serializeTabs({ projects, activeIndex }: OpenTabs): string {
+  const active = projects[activeIndex]!;
+  const used = new Set(projects.flatMap((project) => project.panels.map((panel) => panel.fabricId)));
+  const fabrics = active.fabrics.filter((fabric) => isBuiltInFabric(fabric.id) || used.has(fabric.id));
+  const tabs = projects.map((project) => (project === active ? null : { ...project, fabrics: undefined }));
+  return JSON.stringify({ ...active, fabrics, version: PROJECT_VERSION, tabs });
+}
+
+/** Tabs that cannot be read are left out. Returns `null` when none can. */
+export function parseTabsJson(jsonText: string): OpenTabs | null {
+  const doc: unknown = JSON.parse(jsonText);
+  if (!isRecord(doc)) return null;
+  const projects: GarmentProject[] = [];
+  let activeIndex = 0;
+  for (const tab of Array.isArray(doc.tabs) ? doc.tabs : [null]) {
+    const project = parseProject(isRecord(tab) ? { ...tab, fabrics: doc.fabrics } : doc);
+    if (!project) continue;
+    if (tab === null) activeIndex = projects.length;
+    projects.push(project);
+  }
+  return projects.length > 0 ? { projects, activeIndex } : null;
+}
+
+/** Persist an autosave snapshot. Never throws; returns false when it was not stored (quota, private mode). */
+export function saveAutosave(open: OpenTabs): boolean {
   try {
     const storage = getLocalStorage();
-    if (!storage) return;
-    storage.setItem(STORAGE_KEY, serializeProject(project));
+    if (!storage) return false;
+    storage.setItem(STORAGE_KEY, serializeTabs(open));
+    return true;
   } catch {
     // Autosave is best-effort; the editor continues with in-memory state.
+    return false;
   }
 }
 
 /** Load the latest autosave snapshot, or `null` when absent/corrupt. */
-export function loadAutosave(): GarmentProject | null {
+export function loadAutosave(): OpenTabs | null {
   try {
     const storage = getLocalStorage();
     if (!storage) return null;
     const raw = storage.getItem(STORAGE_KEY);
     if (!raw) return null;
-    return parseProjectJson(raw);
+    return parseTabsJson(raw);
   } catch {
     return null;
   }

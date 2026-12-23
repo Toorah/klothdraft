@@ -3,7 +3,7 @@
 // Dropdown Menus, Project Storage, and 3D WebGPU NeDO Solver
 // Changed from upstream Atelier 3D: Seam Colours toggle; snapping and linked mirrored pieces; separate workspace modes;
 // messages shown in any mode; pen and finger controls; piece actions in ActionBar.ts; fabric library shared by all
-// open projects; reference file behind the pieces; move and turn handles in 3D.
+// open projects; reference file behind the pieces; move and turn handles in 3D; all open tabs return after a reload.
 import type { AvatarMeasurements, FabricPreset, GarmentProject, PatternPanel, PlacementZone, SheetReference } from './types';
 import { createBodiceALineDress, createSimpleTop } from './pattern/presets';
 import { exportPanelsToSvg, importSvgToPanels } from './pattern/svgIO';
@@ -171,7 +171,7 @@ async function main(): Promise<void> {
     if (e.key === 'Escape') closeMenus();
   });
 
-  // Initialize first tab (restore autosave if present)
+  // Initialize tabs (restore autosave if present)
   let nextTabNum = 1;
   const makeTabId = () => `tab-${nextTabNum++}`;
   const library = loadLibrary();
@@ -183,22 +183,18 @@ async function main(): Promise<void> {
   };
   const saved = loadAutosave();
   // Files of projects that were closed or replaced before this visit.
-  pruneReferenceFiles(saved?.reference?.fileId).catch((err) => console.error('Reference storage:', err));
-  let initialProject: GarmentProject;
+  pruneReferenceFiles(new Set(saved?.projects.map((p) => p.reference?.fileId))).catch((err) => console.error('Reference storage:', err));
   if (saved) {
     const known = library.length;
-    adoptProjectFabrics(saved, library);
+    for (const project of saved.projects) {
+      adoptProjectFabrics(project, library);
+      normalizePanelFabrics(project.panels, project.fabrics);
+    }
     if (library.length > known) persistLibrary();
-    normalizePanelFabrics(saved.panels, saved.fabrics);
-    initialProject = saved;
-  } else {
-    initialProject = createPresetProject('dress', library);
   }
-
-  const tabs: GarmentTab[] = [
-    { id: makeTabId(), project: initialProject, undoStack: [], redoStack: [] },
-  ];
-  let activeTabId = tabs[0]!.id;
+  const initialProjects = saved?.projects ?? [createPresetProject('dress', library)];
+  const tabs: GarmentTab[] = initialProjects.map((project) => ({ id: makeTabId(), project, undoStack: [], redoStack: [] }));
+  let activeTabId = tabs[saved?.activeIndex ?? 0]!.id;
 
   const getActiveTab = (): GarmentTab => {
     return tabs.find((t) => t.id === activeTabId) ?? tabs[0]!;
@@ -215,6 +211,7 @@ async function main(): Promise<void> {
     tab.redoStack.length = 0;
   }
 
+  const initialProject = getProject();
   let avatarGender: AvatarGender = initialProject.avatarGender ?? 'female';
   const measurementsByGender: Record<AvatarGender, AvatarMeasurements> = {
     female: getDefaultMeasurements('female'),
@@ -301,6 +298,7 @@ async function main(): Promise<void> {
 
   let remeshTimer: number | null = null;
   let autosaveTimer: number | null = null;
+  let autosaveFailed = false;
 
   function scheduleAutosave(): void {
     if (autosaveTimer !== null) window.clearTimeout(autosaveTimer);
@@ -309,7 +307,11 @@ async function main(): Promise<void> {
       const proj = getProject();
       proj.avatarGender = avatarGender;
       proj.measurements = measurements;
-      saveAutosave(proj);
+      const stored = saveAutosave({ projects: tabs.map((t) => t.project), activeIndex: tabs.indexOf(getActiveTab()) });
+      if (!stored && !autosaveFailed) {
+        showNotice('This device could not store your open patterns, so a reload would lose recent changes. Use Save project in the File menu.');
+      }
+      autosaveFailed = !stored;
     }, 350);
   }
 
