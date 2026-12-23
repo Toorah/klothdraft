@@ -1,11 +1,14 @@
 // Draws the reference behind the pattern pieces: the visible part at screen resolution, and the
 // whole page at a fixed resolution to fill in while the view moves.
 import type { SheetReference } from '../types';
+import { findOutlines, type Outline } from '../pattern/outlines';
 import { getReferenceFile } from '../project/referenceStore';
 import { openReference, type ReferencePage, type ReferenceSource } from './referenceSource';
 
 const OVERVIEW_PIXELS = 2000;
 const DETAIL_DELAY_MS = 150;
+/** Points. Line ends closer than this belong together. */
+const LINE_GAP = 1;
 
 /** Part of the page as an image; the rectangle is in points from the top-left corner of the page. */
 interface Tile {
@@ -26,7 +29,7 @@ interface View {
   dpr: number;
 }
 
-/** Turn black lines on white paper into light lines on nothing, keeping the hue of coloured lines. */
+/** Turn black lines on white paper into light lines on black, keeping the hue of coloured lines. Twice gives the original. */
 export function paperToOverlay(data: Uint8ClampedArray): void {
   for (let i = 0; i < data.length; i += 4) {
     const r = data[i]!;
@@ -40,6 +43,7 @@ export function paperToOverlay(data: Uint8ClampedArray): void {
 }
 
 export class SheetLayer {
+  private light = false;
   private wanted = '';
   private source: ReferenceSource | null = null;
   private sourceFileId = '';
@@ -54,6 +58,14 @@ export class SheetLayer {
     private readonly redraw: () => void,
     private readonly onError: (error: unknown) => void,
   ) {}
+
+  /** On a light background the paper is kept as it is; on a dark one it is inverted. */
+  setLight(light: boolean): void {
+    if (light === this.light) return;
+    this.light = light;
+    if (this.overview) invert(this.overview);
+    if (this.detail) invert(this.detail);
+  }
 
   /** Load the page `ref` points at, unless it is already loaded or loading. */
   show(ref: SheetReference | null): void {
@@ -72,7 +84,7 @@ export class SheetLayer {
   draw(ctx: CanvasRenderingContext2D, view: View): void {
     this.requestDetail(view);
     ctx.save();
-    ctx.globalCompositeOperation = 'screen';
+    ctx.globalCompositeOperation = this.light ? 'multiply' : 'screen';
     ctx.imageSmoothingQuality = 'high';
     const paint = (tile: Tile) =>
       ctx.drawImage(
@@ -102,6 +114,16 @@ export class SheetLayer {
     ctx.restore();
   }
 
+  /** Whether the page is loaded and stores its lines as lines rather than as a picture. */
+  get hasLines(): boolean {
+    return this.page?.readLines !== undefined;
+  }
+
+  /** Closed outlines on the page, in points from its top-left corner. */
+  async readOutlines(): Promise<Outline[]> {
+    return findOutlines((await this.page?.readLines?.()) ?? [], LINE_GAP);
+  }
+
   destroy(): void {
     this.show(null);
     this.source?.close();
@@ -127,7 +149,8 @@ export class SheetLayer {
     await task.promise;
     if (this.wanted !== wanted) return;
     this.page = page;
-    this.overview = finish(tile);
+    if (!this.light) invert(tile);
+    this.overview = tile;
     this.redraw();
   }
 
@@ -155,7 +178,8 @@ export class SheetLayer {
       task.promise.then(
         () => {
           if (this.detailKey !== key) return;
-          this.detail = finish(tile);
+          if (!this.light) invert(tile);
+          this.detail = tile;
           this.redraw();
         },
         () => {
@@ -183,10 +207,9 @@ export class SheetLayer {
   }
 }
 
-function finish(tile: Tile): Tile {
+function invert(tile: Tile): void {
   const ctx = tile.image.getContext('2d')!;
   const pixels = ctx.getImageData(0, 0, tile.image.width, tile.image.height);
   paperToOverlay(pixels.data);
   ctx.putImageData(pixels, 0, 0);
-  return tile;
 }

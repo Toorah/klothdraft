@@ -24,7 +24,7 @@ The next time your preparing to reluctantly shill out an arm and a leg for your 
 
 ## Features (v0.1)
 
-- **2D Sewing Pattern Drafting**: Interactive cm-scale drafting table with cubic Bézier curves, live edge lengths, pan/zoom, Draw (`P`) & Seam (`S`) tools, Mirror, linked mirrored pieces (`L`), optional snapping (`N`), rotating and scaling one or several pieces, and 1:1 cm **SVG Import / Export** (with dashed seam allowances).
+- **2D Sewing Pattern Drafting**: Interactive cm-scale drafting table with cubic Bézier curves, point types (corner, free, smooth, symmetric), live edge lengths, pan/zoom, Draw (`P`) & Seam (`S`) tools, Mirror, linked mirrored pieces (`L`), optional snapping (`N`), rotating and scaling one or several pieces, a curve tool (`C`), seam allowance, darts, notches and grainlines (each switched on in the **Marks** menu), and 1:1 cm **SVG Import / Export**.
 - **Starter Garments**: Built-in **Bodice + A-Line Dress** and **Classic Top** patterns ready to sew and drape live.
 - **Fabric Library**: 8 physically calibrated fashion fabrics (Silk Charmeuse, Cotton Poplin, Belgian Linen, Raw Indigo Denim, Cotton Jersey, Silk Organza, Wool Crepe, Scuba Neoprene) plus your own fabrics with name, colour, photo, weight, stretch, stiffness and shine, kept on the device and saved with the projects that use them.
 - **Real-Time WebGPU NeDO Cloth Solver**: 8× register-blocked WGSL compute port of `LearnedOptimizer(width=96, depth=1)` (~113k params, 452 KB) with zero-atomic elasticity/stitch gradients and smooth studio normals.
@@ -42,9 +42,13 @@ Four modes (keys `1` to `4`): **Pattern** (fullscreen 2D), **Fit** (2D next to 3
 
 **Finger editing** in the top bar lets one finger edit like the pen. The bar under the 2D view shows the actions for the selected piece, point, edge or seam, so nothing needs a double-click, right-click or key.
 
-All colours, fonts and sizes are in `src/theme.css`.
+**Appearance** in the top bar chooses one of three designs, in light, dark or matching the device. All colours, fonts and sizes are in `src/theme.css`, except the seam colours in `src/pattern/seamColors.ts`.
 
 **File > Import Reference** shows a PDF page, an SVG or an image behind the pieces. With the **Reference** tool (`R`), draw a line over a known length and enter that length to size the reference. The pieces keep their size. The file stays on the device and is included in saved project files.
+
+**Make pieces**, in the same tool, turns closed outlines in a PDF into pieces: tap the outlines, then **Make pieces**. They lie on top of the reference and follow its lines to within 0.5 mm. It needs a PDF that stores lines, not a scan; set the size first. For SVG files, use **Import SVG as pieces**.
+
+**Curve** (`C`) makes an edge follow a curve, such as one in the reference: choose the edge, then tap points along the curve. The edge becomes the single curve closest to those points; its ends, seam and marks stay. If it is more than 2 mm away from a point, the bar warns and offers to split the edge. **Fit curve** on a selected edge does the same.
 
 ## Local Development
 

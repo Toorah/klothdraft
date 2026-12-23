@@ -31,10 +31,10 @@ export function getReferenceFile(id: string): Promise<Blob | undefined> {
   return run<Blob | undefined>('readonly', (store) => store.get(id));
 }
 
-/** Delete every stored file except `keepId`. */
-export async function pruneReferenceFiles(keepId: string | undefined): Promise<void> {
+/** Delete every stored file except those in `keepIds`. */
+export async function pruneReferenceFiles(keepIds: ReadonlySet<unknown>): Promise<void> {
   const ids = await run('readonly', (store) => store.getAllKeys());
-  for (const id of ids) if (id !== keepId) await run('readwrite', (store) => store.delete(id));
+  for (const id of ids) if (!keepIds.has(id)) await run('readwrite', (store) => store.delete(id));
 }
 
 export function blobToDataUrl(blob: Blob): Promise<string> {
