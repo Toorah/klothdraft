@@ -16,6 +16,7 @@ export function mirrorPoints(points: PatternPoint[], axisX = 0): PatternPoint[] 
       const point: PatternPoint = { x: 2 * axisX - source.x, y: source.y };
       if (source.inHandle) point.outHandle = { x: -source.inHandle.x, y: source.inHandle.y };
       if (source.outHandle) point.inHandle = { x: -source.outHandle.x, y: source.outHandle.y };
+      if (source.handleType) point.handleType = source.handleType;
       return point;
     })
     .reverse();

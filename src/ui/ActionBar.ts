@@ -1,6 +1,7 @@
 // Buttons for whatever is picked in the 2D editor, so every step works by pen or finger
 // without double-clicks, right-clicks or keys.
 import type { PlacementZone } from '../types';
+import type { PointType } from '../pattern/pointType';
 import type { EditorContext, PatternEditor2D } from './PatternEditor2D';
 
 export interface ActionBarCallbacks {
@@ -17,6 +18,13 @@ const ZONES: ReadonlyArray<[PlacementZone, string]> = [
   ['back', 'Body back'],
   ['left', 'Body left'],
   ['right', 'Body right'],
+];
+
+const POINT_TYPES: ReadonlyArray<[PointType, string, string]> = [
+  ['corner', 'Corner', 'No handles (double-click the point)'],
+  ['free', 'Free', 'Each handle moves on its own'],
+  ['smooth', 'Smooth', 'Handles stay in one line, each with its own length'],
+  ['symmetric', 'Symmetric', 'Handles stay in one line and equally long'],
 ];
 
 const UNITS = { mm: 0.1, cm: 1, in: 2.54 } as const;
@@ -186,9 +194,9 @@ export class ActionBar {
       this.severalButton(false);
     } else if (point) {
       this.text('Point');
-      this.button(point.curved ? 'Make corner' : 'Make curve', () => editor.toggleSelectedCurve(), {
-        title: 'Double-click the point',
-      });
+      for (const [type, label, title] of POINT_TYPES) {
+        this.button(label, () => editor.setSelectedPointType(type), { title, pressed: point.type === type });
+      }
       this.button('Delete point', () => editor.deleteSelectedPoint(), {
         disabled: !point.canDelete,
         title: point.canDelete ? 'Backspace' : 'A piece needs at least three points',

@@ -2,10 +2,11 @@
 // reverse button for sewn edges; optional snapping; linked mirrored pieces; colours and font come from theme.css;
 // hints moved out of the canvas; finger and pen rules; selectable edges; public actions for ActionBar.ts;
 // reference sheet behind the pieces, sized with a reference line; rotating, scaling and choosing several pieces;
-// pieces made from outlines in the reference.
+// pieces made from outlines in the reference; point types that link the two curve handles.
 import type { FabricPreset, PatternPanel, PatternPoint, PlacementZone, Seam, SheetReference, Vec2 } from '../types';
 import { placementRotation, rotate } from '../pattern/placement';
 import { findTwin, mirrorEdge, mirrorPoints, placeTwin, syncTwin } from '../pattern/mirrorLink';
+import { moveHandle, pointType, releaseSymmetric, setPointType, type PointType } from '../pattern/pointType';
 import { bodyOutline, levelTurn, recenterPanel, turnPoints } from '../pattern/turn';
 import { outlinePoints, type Outline } from '../pattern/outlines';
 import { scaleSheetToLine, sheetSize, CM_PER_POINT } from '../pattern/reference';
@@ -40,7 +41,7 @@ export interface EditorContext {
   draftPoints: number;
   canFinish: boolean;
   piece: { name: string; linked: boolean; zone: PlacementZone } | null;
-  point: { curved: boolean; canDelete: boolean } | null;
+  point: { type: PointType; canDelete: boolean } | null;
   edge: { curved: boolean; length: string; level: boolean } | null;
   seam: { picked: number; other: number; sewn: boolean; multi: boolean };
   sheet: {
@@ -401,6 +402,7 @@ function clonePoint(point: PatternPoint): PatternPoint {
   if (point.inHandle) {
     out.inHandle = { x: point.inHandle.x, y: point.inHandle.y };
   }
+  if (point.handleType) out.handleType = point.handleType;
   return out;
 }
 
@@ -1047,8 +1049,13 @@ export class PatternEditor2D {
     const panel = this.getSelectedPanel();
     const edge = this.pickedEdge();
     if (!panel) return;
-    if (this.selectedPointIndex !== null) this.curvePoint(panel, this.selectedPointIndex);
+    if (this.selectedPointIndex !== null) this.toggleCorner(panel, this.selectedPointIndex);
     else if (edge) this.curveEdge(panel, edge.edgeIndex);
+  }
+
+  public setSelectedPointType(type: PointType): void {
+    const panel = this.getSelectedPanel();
+    if (panel && this.selectedPointIndex !== null) this.changePointType(panel, this.selectedPointIndex, type);
   }
 
   public addPointToSelectedEdge(): void {
@@ -1099,7 +1106,7 @@ export class PatternEditor2D {
         : null,
       point:
         panel && point
-          ? { curved: !!(point.inHandle || point.outHandle), canDelete: panel.points.length > 3 }
+          ? { type: pointType(point), canDelete: panel.points.length > 3 }
           : null,
       edge:
         panel && edge
@@ -3059,10 +3066,12 @@ export class PatternEditor2D {
     }
 
     if (a.outHandle) {
-      a.outHandle = { x: roundCm(a.outHandle.x * ratio), y: roundCm(a.outHandle.y * ratio) };
+      a.outHandle = { x: a.outHandle.x * ratio, y: a.outHandle.y * ratio };
+      releaseSymmetric(a);
     }
     if (b.inHandle) {
-      b.inHandle = { x: roundCm(b.inHandle.x * ratio), y: roundCm(b.inHandle.y * ratio) };
+      b.inHandle = { x: b.inHandle.x * ratio, y: b.inHandle.y * ratio };
+      releaseSymmetric(b);
     }
 
     if (mirrorEdge !== null && mirrorEdge !== i0) {
@@ -3071,6 +3080,8 @@ export class PatternEditor2D {
       if (ma && mb) {
         if (b.inHandle) ma.outHandle = { x: -b.inHandle.x, y: b.inHandle.y };
         if (a.outHandle) mb.inHandle = { x: -a.outHandle.x, y: a.outHandle.y };
+        releaseSymmetric(ma);
+        releaseSymmetric(mb);
       }
     }
     return true;
@@ -3099,6 +3110,8 @@ export class PatternEditor2D {
             x: point.x + selected.canvasOffset.x + source.x,
             y: point.y + selected.canvasOffset.y + source.y,
           };
+          this.selectedPointIndex = handle.pointIndex;
+          this.selectedEdge = null;
           this.capturePointer(event);
           this.drag = {
             kind: 'handle',
@@ -3114,6 +3127,7 @@ export class PatternEditor2D {
             moved: false,
           };
           this.canvas.style.cursor = 'grabbing';
+          this.requestRender();
           return;
         }
       }
@@ -3608,20 +3622,25 @@ export class PatternEditor2D {
           x: handleWorld.x - pointWorld.x,
           y: handleWorld.y - pointWorld.y,
         };
-        if (this.drag.which === 'in') {
-          point.inHandle = handle;
-        } else {
-          point.outHandle = handle;
+        const onAxis = Math.abs(point.x - this.drag.symmetryAxisX) < 0.15;
+        // On the symmetry axis, handles in one line only stay symmetric when level.
+        if (this.symmetryMode && onAxis && point.handleType) {
+          handle.y = 0;
+          moveHandle(point, this.drag.which === 'in' ? 'out' : 'in', { x: -handle.x, y: 0 });
         }
+        moveHandle(point, this.drag.which, handle);
         if (this.drag.mirrorPointIndex !== null) {
           const mirror = panel.points[this.drag.mirrorPointIndex];
           if (mirror) {
-            const mirroredHandle = { x: -handle.x, y: handle.y };
-            if (this.drag.which === 'in') {
-              mirror.outHandle = mirroredHandle;
-            } else {
-              mirror.inHandle = mirroredHandle;
+            const linked = !!point.handleType;
+            if (point.inHandle && (linked || this.drag.which === 'in')) {
+              mirror.outHandle = { x: -point.inHandle.x, y: point.inHandle.y };
             }
+            if (point.outHandle && (linked || this.drag.which === 'out')) {
+              mirror.inHandle = { x: -point.outHandle.x, y: point.outHandle.y };
+            }
+            if (linked) mirror.handleType = point.handleType;
+            else delete mirror.handleType;
           }
         }
         this.syncSelectedTwin();
@@ -3825,7 +3844,7 @@ export class PatternEditor2D {
       const vertexIndex = this.hitVertex(selected, position.x, position.y);
       if (vertexIndex !== null) {
         this.selectedPointIndex = vertexIndex;
-        this.curvePoint(selected, vertexIndex);
+        this.toggleCorner(selected, vertexIndex);
         return;
       }
     }
@@ -3862,10 +3881,15 @@ export class PatternEditor2D {
     this.requestRender();
   }
 
-  private curvePoint(panel: PatternPanel, pointIndex: number): void {
+  private toggleCorner(panel: PatternPanel, pointIndex: number): void {
+    const point = panel.points[pointIndex];
+    if (point) this.changePointType(panel, pointIndex, pointType(point) === 'corner' ? 'smooth' : 'corner');
+  }
+
+  private changePointType(panel: PatternPanel, pointIndex: number, type: PointType): void {
     const mirrorIdx = this.symmetryMode ? this.findMirrorPointIndex(panel, pointIndex) : null;
-    this.togglePointCurve(panel, pointIndex);
-    if (mirrorIdx !== null) this.togglePointCurve(panel, mirrorIdx);
+    setPointType(panel.points, pointIndex, type);
+    if (mirrorIdx !== null) setPointType(panel.points, mirrorIdx, type);
     this.emitChange(true);
     this.requestRender();
   }
@@ -3921,33 +3945,6 @@ export class PatternEditor2D {
     this.curveEdge(this.findPanel(hit.panelId) ?? panel, hit.edgeIndex);
   };
 
-  private togglePointCurve(panel: PatternPanel, pointIndex: number): void {
-    const count = panel.points.length;
-    if (count < 3) return;
-    const curr = panel.points[pointIndex];
-    const prev = panel.points[modIndex(pointIndex - 1, count)];
-    const next = panel.points[modIndex(pointIndex + 1, count)];
-    if (!curr || !prev || !next) return;
-
-    if (curr.inHandle || curr.outHandle) {
-      delete curr.inHandle;
-      delete curr.outHandle;
-      return;
-    }
-
-    let tx = next.x - prev.x;
-    let ty = next.y - prev.y;
-    const tlen = Math.hypot(tx, ty);
-    if (tlen < 1e-4) return;
-    tx /= tlen;
-    ty /= tlen;
-
-    const dIn = Math.hypot(curr.x - prev.x, curr.y - prev.y) * 0.28;
-    const dOut = Math.hypot(next.x - curr.x, next.y - curr.y) * 0.28;
-    curr.inHandle = { x: roundCm(-tx * dIn), y: roundCm(-ty * dIn) };
-    curr.outHandle = { x: roundCm(tx * dOut), y: roundCm(ty * dOut) };
-  }
-
   private toggleEdgeCurve(panel: PatternPanel, edgeIndex: number): void {
     const count = panel.points.length;
     if (count < 3) return;
@@ -3958,6 +3955,8 @@ export class PatternEditor2D {
     if (a.outHandle || b.inHandle) {
       delete a.outHandle;
       delete b.inHandle;
+      delete a.handleType;
+      delete b.handleType;
       return;
     }
 
@@ -4062,6 +4061,9 @@ export class PatternEditor2D {
         x: r1.x - middle.x,
         y: r1.y - middle.y,
       };
+      newPoint.handleType = 'smooth';
+      releaseSymmetric(a);
+      releaseSymmetric(b);
     }
 
     const insertAt = edgeIndex + 1;

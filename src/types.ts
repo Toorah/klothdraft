@@ -1,4 +1,4 @@
-// Changed from upstream Atelier 3D: seamLines in GarmentMeshData; mirrorId and mirrorTurn in PatternPanel; rotationX, rotationZ, moved, turn and shift in PanelPlacement; SheetReference.
+// Changed from upstream Atelier 3D: handleType in PatternPoint; seamLines in GarmentMeshData; mirrorId and mirrorTurn in PatternPanel; rotationX, rotationZ, moved, turn and shift in PanelPlacement; SheetReference.
 // Shared domain contracts for Atelier 3D (OSS CLO 3D alternative powered by NeDO WebGPU)
 
 export interface Vec2 {
@@ -20,6 +20,8 @@ export interface PatternPoint {
   outHandle?: Vec2;
   /** Incoming handle offset from (x, y) from previous point (cm). Undefined = straight line. */
   inHandle?: Vec2;
+  /** Keeps both handles in one line, and equally long if symmetric. Undefined = they move separately. */
+  handleType?: 'smooth' | 'symmetric';
 }
 
 export type PlacementZone = 'front' | 'back' | 'left' | 'right' | 'flat';
