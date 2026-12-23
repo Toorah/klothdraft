@@ -11,7 +11,7 @@ Working name. A sewing pattern app based on [Atelier 3D](https://github.com/Atel
 
 A lightweight, free, open-source **3D garment design & cloth simulation studio** running 100% in the browser on **WebGPU** — powered by a minimal WebGPU port of the [Neural Deformable Optimizer (NeDO)](https://github.com/zhojyu/nedo).
 
-Live app (GitHub Pages): **https://toorah.github.io/sewing-pattern-app/** *(requires WebGPU: Chrome 113+, Edge, or Safari 18+)*
+Live app (GitHub Pages): **https://toorah.github.io/klothdraft/** *(requires WebGPU: Chrome 113+, Edge, or Safari 18+)*
 
 ## Ethos (Read this)
 
