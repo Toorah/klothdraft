@@ -1,5 +1,5 @@
 // Atelier 3D — 3D WebGPU Studio Viewport (Orbit + 3D Grab/Pin, Skinned MakeHuman Avatars, Fit Heatmap, PNG Snapshot)
-// Changed from upstream Atelier 3D: single-pointer drag tracking, two-finger pan/pinch, seam colours.
+// Changed from upstream Atelier 3D: single-pointer drag tracking, two-finger pan/pinch, seam colours, body-only view.
 import type { AvatarMeasurements } from '../types';
 import { type AvatarGender } from './avatar';
 import { deformSkinnedVertices, SKINNED_VERTEX_STRIDE, type LoadedAvatarMesh } from './avatarLoader';
@@ -121,6 +121,8 @@ export class Viewport3D {
   heatmapMode = false;
   showSeamColors = true;
   arrangeMode = false;
+  /** Mannequin mode: the garment is hidden, so it cannot be moved either. */
+  bodyOnly = false;
   tool: Viewport3DTool = 'orbit';
   onPanelSelect?: (panelIndex: number) => void;
   onPanelArrangeCommit?: (panelIndex: number, dx: number, dy: number, dz: number) => void;
@@ -527,6 +529,7 @@ export class Viewport3D {
       // In Arrange mode (simulation paused), left-dragging a floating panel moves it on its hanging plane
       if (
         this.arrangeMode &&
+        !this.bodyOnly &&
         this.tool !== 'grab' &&
         e.button === 0 &&
         !e.altKey &&
@@ -577,7 +580,7 @@ export class Viewport3D {
         }
       }
 
-      const wantGrab = (this.tool === 'grab' || e.altKey || e.shiftKey) && e.button === 0 && this.boundSolver;
+      const wantGrab = !this.bodyOnly && (this.tool === 'grab' || e.altKey || e.shiftKey) && e.button === 0 && this.boundSolver;
       if (wantGrab && this.boundSolver) {
         const solver = this.boundSolver;
         const ray = this._screenRay(e.clientX, e.clientY);
@@ -790,7 +793,7 @@ export class Viewport3D {
       },
     });
 
-    if (this.showDressForm && this.avatarVB && this.avatarIB) {
+    if ((this.showDressForm || this.bodyOnly) && this.avatarVB && this.avatarIB) {
       shadowPass.setPipeline(this.shadowStaticPipeline);
       shadowPass.setBindGroup(0, this.shadowStaticBG);
       shadowPass.setBindGroup(1, this.formBG1);
@@ -836,7 +839,7 @@ export class Viewport3D {
     rpass.setBindGroup(0, this.sceneBG);
     rpass.draw(6);
 
-    if (this.showDressForm && this.avatarVB && this.avatarIB) {
+    if ((this.showDressForm || this.bodyOnly) && this.avatarVB && this.avatarIB) {
       rpass.setPipeline(this.staticPipeline);
       rpass.setBindGroup(0, this.sceneBG);
       rpass.setBindGroup(1, this.formBG1);

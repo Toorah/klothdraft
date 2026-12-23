@@ -1,8 +1,10 @@
 // Changed from upstream Atelier 3D: two-finger pan/pinch; touch taps act on release; seam colours moved to seamColors.ts;
-// reverse button for sewn edges; optional snapping; linked mirrored pieces.
+// reverse button for sewn edges; optional snapping; linked mirrored pieces; colours and font come from theme.css;
+// hints moved out of the canvas.
 import type { FabricPreset, PatternPanel, PatternPoint, Seam, Vec2 } from '../types';
 import { findTwin, mirrorEdge, mirrorPoints, placeTwin, syncTwin } from '../pattern/mirrorLink';
 import { seamColor } from '../pattern/seamColors';
+import { themeValue } from './theme';
 import { TouchPinch, type ClientPoint } from './touchPinch';
 
 export type EditorTool = 'select' | 'draw' | 'seam';
@@ -122,9 +124,6 @@ const SNAP_POINT_RADIUS = 10;
 const SNAP_LINE_RADIUS = 7;
 /** Gap between the two pieces of a new mirrored pair (cm). */
 const PAIR_GAP = 4;
-
-const FONT_STACK =
-  'system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif';
 
 const DEFAULT_FABRIC_COLOR: [number, number, number] = [0.55, 0.67, 0.82];
 
@@ -560,6 +559,12 @@ export class PatternEditor2D {
     this.requestRender();
   }
 
+  /** Zoom around the middle of the view. */
+  public zoomBy(factor: number): void {
+    this.zoomAt(this.cssWidth / 2, this.cssHeight / 2, factor);
+    this.requestRender();
+  }
+
   public mirrorSelectedPanel(): void {
     const panel = this.getSelectedPanel();
     if (!panel || panel.points.length < 2) return;
@@ -765,6 +770,8 @@ export class PatternEditor2D {
     }
 
     const wasEmpty = this.cssWidth <= 0 || this.cssHeight <= 0;
+    const shiftX = (width - this.cssWidth) / 2;
+    const shiftY = (height - this.cssHeight) / 2;
     this.cssWidth = width;
     this.cssHeight = height;
     this.dpr = dpr;
@@ -779,6 +786,10 @@ export class PatternEditor2D {
     if (this.panels.length > 0 && (wasEmpty || !this.userAdjustedView)) {
       this.fitToView();
     } else {
+      if (!wasEmpty) {
+        this.panX += shiftX;
+        this.panY += shiftY;
+      }
       this.requestRender();
     }
   };
@@ -801,19 +812,7 @@ export class PatternEditor2D {
     ctx.lineJoin = 'miter';
     ctx.lineCap = 'butt';
 
-    // Dark drafting-table background with a soft vignette.
-    const background = ctx.createRadialGradient(
-      width * 0.48,
-      height * 0.36,
-      0,
-      width * 0.48,
-      height * 0.36,
-      Math.max(width, height) * 0.8,
-    );
-    background.addColorStop(0, '#151b25');
-    background.addColorStop(0.55, '#0e131b');
-    background.addColorStop(1, '#080b10');
-    ctx.fillStyle = background;
+    ctx.fillStyle = themeValue('draft-bg');
     ctx.fillRect(0, 0, width, height);
 
     this.drawGrid(ctx, width, height);
@@ -853,7 +852,7 @@ export class PatternEditor2D {
 
     if (minor * this.scale >= 7) {
       ctx.beginPath();
-      ctx.strokeStyle = 'rgba(155, 185, 225, 0.042)';
+      ctx.strokeStyle = themeValue('draft-grid');
       ctx.lineWidth = 1;
 
       const firstX = Math.floor(left / minor);
@@ -875,7 +874,7 @@ export class PatternEditor2D {
     }
 
     ctx.beginPath();
-    ctx.strokeStyle = 'rgba(165, 198, 240, 0.105)';
+    ctx.strokeStyle = themeValue('draft-grid-major');
     ctx.lineWidth = 1;
 
     const firstMajorX = Math.floor(left / major);
@@ -897,7 +896,7 @@ export class PatternEditor2D {
 
     // Origin axes.
     ctx.beginPath();
-    ctx.strokeStyle = 'rgba(112, 182, 255, 0.2)';
+    ctx.strokeStyle = themeValue('draft-origin');
     ctx.lineWidth = 1;
     if (left <= 0 && right >= 0) {
       const sx = this.snapLine(this.worldToScreenX(0));
@@ -924,13 +923,13 @@ export class PatternEditor2D {
     const bottom = this.screenToWorldY(height);
 
     ctx.save();
-    ctx.fillStyle = 'rgba(17, 22, 31, 0.97)';
+    ctx.fillStyle = themeValue('draft-ruler-bg');
     ctx.fillRect(0, 0, width, RULER_TOP);
     ctx.fillRect(0, 0, RULER_LEFT, height);
-    ctx.fillStyle = 'rgba(29, 37, 50, 0.98)';
+    ctx.fillStyle = themeValue('draft-ruler-bg');
     ctx.fillRect(0, 0, RULER_LEFT, RULER_TOP);
 
-    ctx.strokeStyle = 'rgba(140, 170, 215, 0.22)';
+    ctx.strokeStyle = themeValue('draft-ruler-line');
     ctx.lineWidth = 1;
     ctx.beginPath();
     ctx.moveTo(0, this.snapLine(RULER_TOP));
@@ -939,14 +938,14 @@ export class PatternEditor2D {
     ctx.lineTo(this.snapLine(RULER_LEFT), height);
     ctx.stroke();
 
-    ctx.font = this.uiFont(9, 500);
+    ctx.font = this.uiFont(11, 500);
     ctx.textBaseline = 'top';
     ctx.textAlign = 'center';
-    ctx.fillStyle = 'rgba(176, 198, 226, 0.68)';
+    ctx.fillStyle = themeValue('draft-ruler-text');
 
     const firstMinorX = Math.floor(left / minor);
     const lastMinorX = Math.ceil(right / minor);
-    ctx.strokeStyle = 'rgba(150, 180, 218, 0.26)';
+    ctx.strokeStyle = themeValue('draft-ruler-line');
     ctx.beginPath();
     for (let i = firstMinorX; i <= lastMinorX; i += 1) {
       const sx = this.snapLine(this.worldToScreenX(i * minor));
@@ -958,7 +957,7 @@ export class PatternEditor2D {
 
     const firstMajorX = Math.floor(left / major);
     const lastMajorX = Math.ceil(right / major);
-    ctx.strokeStyle = 'rgba(180, 203, 232, 0.55)';
+    ctx.strokeStyle = themeValue('draft-ruler-line');
     ctx.beginPath();
     for (let i = firstMajorX; i <= lastMajorX; i += 1) {
       const value = i * major;
@@ -980,7 +979,7 @@ export class PatternEditor2D {
     // Left ruler ticks and labels.
     const firstMinorY = Math.floor(bottom / minor);
     const lastMinorY = Math.ceil(top / minor);
-    ctx.strokeStyle = 'rgba(150, 180, 218, 0.26)';
+    ctx.strokeStyle = themeValue('draft-ruler-line');
     ctx.beginPath();
     for (let i = firstMinorY; i <= lastMinorY; i += 1) {
       const sy = this.snapLine(this.worldToScreenY(i * minor));
@@ -992,7 +991,7 @@ export class PatternEditor2D {
 
     const firstMajorY = Math.floor(bottom / major);
     const lastMajorY = Math.ceil(top / major);
-    ctx.strokeStyle = 'rgba(180, 203, 232, 0.55)';
+    ctx.strokeStyle = themeValue('draft-ruler-line');
     ctx.beginPath();
     for (let i = firstMajorY; i <= lastMajorY; i += 1) {
       const value = i * major;
@@ -1005,7 +1004,7 @@ export class PatternEditor2D {
 
     ctx.textAlign = 'right';
     ctx.textBaseline = 'middle';
-    ctx.fillStyle = 'rgba(176, 198, 226, 0.68)';
+    ctx.fillStyle = themeValue('draft-ruler-text');
     for (let i = firstMajorY; i <= lastMajorY; i += 1) {
       const value = i * major;
       const rawY = this.worldToScreenY(value);
@@ -1013,10 +1012,10 @@ export class PatternEditor2D {
       ctx.fillText(this.formatRulerLabel(value, major), RULER_LEFT - 11, rawY);
     }
 
-    ctx.font = this.uiFont(8, 600);
+    ctx.font = this.uiFont(11, 600);
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillStyle = 'rgba(172, 195, 224, 0.62)';
+    ctx.fillStyle = themeValue('draft-ruler-text');
     ctx.fillText('cm', RULER_LEFT / 2, RULER_TOP / 2 + 0.5);
     ctx.restore();
   }
@@ -1029,15 +1028,15 @@ export class PatternEditor2D {
     ctx.font = this.uiFont(13, 600);
     const box = {
       x: RULER_LEFT + 14,
-      y: height - 88,
+      y: height - 58,
       width: ctx.measureText(label).width + 32,
       height: 44,
     };
     this.reverseButton = box;
     roundedRectPath(ctx, box.x, box.y, box.width, box.height, 10);
-    ctx.fillStyle = '#ffd166';
+    ctx.fillStyle = themeValue('draft-pick');
     ctx.fill();
-    ctx.fillStyle = '#0b121b';
+    ctx.fillStyle = themeValue('draft-point-fill');
     ctx.textAlign = 'left';
     ctx.textBaseline = 'middle';
     ctx.fillText(label, box.x + 16, box.y + box.height / 2);
@@ -1048,82 +1047,20 @@ export class PatternEditor2D {
     width: number,
     height: number,
   ): void {
-    let hint: string;
-    if (this.tool === 'draw') {
-      hint = this.symmetryMode
-        ? `${this.draftPoints.length} pts · click fold axis or Enter to close · Esc`
-        : `${this.draftPoints.length} pts · click start or Enter to close · Esc`;
-    } else if (this.tool === 'seam') {
-      if (this.pendingSeam && this.pendingSeamB) {
-        const nA = this.pendingSeam.edges.length;
-        const nB = this.pendingSeamB.edges.length;
-        hint =
-          nA === nB
-            ? `${nA} ↔ ${nB} edges · Enter to sew · Esc`
-            : `${nA} A vs ${nB} B edges (match counts) · Esc`;
-      } else if (this.pendingSeam) {
-        const nA = this.pendingSeam.edges.length;
-        hint = `${nA} edge${nA > 1 ? 's' : ''} · click Panel B (Shift+Click multi) · Esc`;
-      } else {
-        hint = 'click Edge A (Shift+Click for multi-edge)';
-      }
-    } else {
-      hint = 'drag points · drag panel to move · dbl-click edge to add point';
-    }
-
-    const toolLabel = this.tool.toUpperCase();
     ctx.save();
     this.drawReverseButton(ctx, height);
-    ctx.font = this.uiFont(10.5, 600);
-    const labelWidth = ctx.measureText(toolLabel).width;
-    ctx.font = this.uiFont(10.5, 500);
-    const hintWidth = ctx.measureText(`   ${hint}`).width;
-    const pillX = RULER_LEFT + 14;
-    const pillY = height - 36;
-    const pillH = 25;
-    const pillW = labelWidth + hintWidth + 22;
-
-    if (pillY > RULER_TOP + 8) {
-      roundedRectPath(ctx, pillX, pillY, pillW, pillH, 9);
-      ctx.fillStyle = 'rgba(8, 12, 18, 0.82)';
-      ctx.fill();
-      ctx.strokeStyle = 'rgba(154, 185, 224, 0.14)';
-      ctx.lineWidth = 1;
-      ctx.stroke();
-
-      ctx.textAlign = 'left';
-      ctx.textBaseline = 'middle';
-      ctx.font = this.uiFont(10.5, 700);
-      ctx.fillStyle =
-        this.tool === 'draw'
-          ? '#69e6c1'
-          : this.tool === 'seam'
-            ? '#ffd166'
-            : '#8fcfff';
-      ctx.fillText(toolLabel, pillX + 11, pillY + pillH / 2 + 0.5);
-
-      ctx.font = this.uiFont(10.5, 500);
-      ctx.fillStyle = 'rgba(202, 218, 238, 0.76)';
-      ctx.fillText(`   ${hint}`, pillX + 11 + labelWidth, pillY + pillH / 2 + 0.5);
-    }
-
     if (width > RULER_LEFT + 240 && height > 80) {
       ctx.textAlign = 'right';
       ctx.textBaseline = 'alphabetic';
       if (this.pointerScreen) {
         const world = this.snap ?? this.screenToWorld(this.pointerScreen.x, this.pointerScreen.y);
-        ctx.font = this.uiFont(9.5, 500);
-        ctx.fillStyle = 'rgba(170, 198, 228, 0.52)';
+        ctx.font = this.uiFont(12, 500);
+        ctx.fillStyle = themeValue('draft-ruler-text');
         ctx.fillText(
           `x ${world.x.toFixed(1)}   y ${world.y.toFixed(1)} cm`,
           width - 14,
-          height - 30,
+          height - 14,
         );
-      }
-      if (width > 660) {
-        ctx.font = this.uiFont(9, 500);
-        ctx.fillStyle = 'rgba(150, 175, 205, 0.3)';
-        ctx.fillText('wheel: zoom · alt/middle-drag: pan', width - 14, height - 14);
       }
     }
     ctx.restore();
@@ -1149,20 +1086,10 @@ export class PatternEditor2D {
     ctx.lineJoin = 'round';
     ctx.lineCap = 'round';
     ctx.strokeStyle = selected
-      ? 'rgba(188, 228, 255, 0.98)'
-      : 'rgba(205, 224, 246, 0.68)';
+      ? themeValue('draft-outline-active')
+      : themeValue('draft-outline');
     ctx.lineWidth = selected ? 1.8 : 1.2;
     ctx.stroke();
-
-    if (selected) {
-      ctx.save();
-      ctx.shadowColor = 'rgba(93, 188, 255, 0.55)';
-      ctx.shadowBlur = 13;
-      ctx.strokeStyle = 'rgba(218, 242, 255, 0.9)';
-      ctx.lineWidth = 1;
-      ctx.stroke();
-      ctx.restore();
-    }
   }
 
   private drawPanelLabels(ctx: CanvasRenderingContext2D): void {
@@ -1187,21 +1114,18 @@ export class PatternEditor2D {
       ctx.fillStyle = rgba(rgb, selected ? 1 : 0.78);
       ctx.fill();
 
-      ctx.font = this.uiFont(selected ? 12 : 11, selected ? 650 : 500);
+      ctx.font = this.uiFont(selected ? 14 : 13, selected ? 650 : 500);
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.fillStyle = selected
-        ? 'rgba(235, 246, 255, 0.97)'
-        : 'rgba(214, 228, 246, 0.7)';
-      ctx.shadowColor = 'rgba(0, 0, 0, 0.8)';
-      ctx.shadowBlur = 5;
+        ? themeValue('draft-outline-active')
+        : themeValue('draft-outline');
       ctx.fillText(panel.name, center.x, center.y);
       if (findTwin(this.panels, panel)) {
-        ctx.font = this.uiFont(9.5, 600);
-        ctx.fillStyle = 'rgba(200, 170, 255, 0.85)';
-        ctx.fillText('linked mirror', center.x, center.y + 15);
+        ctx.font = this.uiFont(12, 500);
+        ctx.fillStyle = themeValue('draft-symmetry');
+        ctx.fillText('linked mirror', center.x, center.y + 17);
       }
-      ctx.shadowBlur = 0;
     }
     ctx.restore();
   }
@@ -1215,7 +1139,7 @@ export class PatternEditor2D {
       ctx.save();
       ctx.beginPath();
       ctx.setLineDash([6, 4]);
-      ctx.strokeStyle = 'rgba(180, 140, 255, 0.45)';
+      ctx.strokeStyle = themeValue('draft-symmetry');
       ctx.lineWidth = 1.1;
       ctx.moveTo(axisScreenX, RULER_TOP);
       ctx.lineTo(axisScreenX, this.cssHeight);
@@ -1268,10 +1192,10 @@ export class PatternEditor2D {
       const labelY = mid.y + ny * 32;
       const text = `${length.toFixed(1)} cm`;
 
-      ctx.font = this.uiFont(9.5, 600);
+      ctx.font = this.uiFont(12, 600);
       const textWidth = ctx.measureText(text).width;
       const boxWidth = textWidth + 12;
-      const boxHeight = 16;
+      const boxHeight = 20;
       const boxLeft = labelX - boxWidth / 2;
       const boxTop = labelY - boxHeight / 2;
 
@@ -1295,15 +1219,15 @@ export class PatternEditor2D {
         pointer.y <= boxTop + boxHeight;
 
       roundedRectPath(ctx, boxLeft, boxTop, boxWidth, boxHeight, 8);
-      ctx.fillStyle = hovered ? 'rgba(18, 32, 48, 0.96)' : 'rgba(9, 14, 21, 0.88)';
+      ctx.fillStyle = hovered ? themeValue('draft-ruler-bg') : themeValue('draft-label-bg');
       ctx.fill();
-      ctx.strokeStyle = hovered ? '#6fd7ff' : 'rgba(122, 170, 220, 0.22)';
+      ctx.strokeStyle = hovered ? themeValue('draft-handle-out') : themeValue('draft-label-border');
       ctx.lineWidth = hovered ? 1.4 : 1;
       ctx.stroke();
 
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillStyle = hovered ? '#ffffff' : 'rgba(202, 228, 255, 0.96)';
+      ctx.fillStyle = hovered ? themeValue('draft-outline-active') : themeValue('draft-label-text');
       ctx.fillText(text, labelX, labelY + 0.5);
     }
     ctx.restore();
@@ -1328,7 +1252,7 @@ export class PatternEditor2D {
         });
         ctx.beginPath();
         ctx.setLineDash([4, 3]);
-        ctx.strokeStyle = 'rgba(143, 200, 255, 0.48)';
+        ctx.strokeStyle = themeValue('draft-handle-line');
         ctx.lineWidth = 1;
         ctx.moveTo(vertex.x, vertex.y);
         ctx.lineTo(handleScreen.x, handleScreen.y);
@@ -1340,7 +1264,7 @@ export class PatternEditor2D {
           Math.hypot(pointer.x - handleScreen.x, pointer.y - handleScreen.y) <= 8;
         ctx.beginPath();
         ctx.arc(handleScreen.x, handleScreen.y, near ? 4.4 : 3.3, 0, Math.PI * 2);
-        ctx.fillStyle = '#0c131d';
+        ctx.fillStyle = themeValue('draft-point-fill');
         ctx.fill();
         ctx.strokeStyle = color;
         ctx.lineWidth = near ? 2 : 1.5;
@@ -1351,8 +1275,8 @@ export class PatternEditor2D {
         ctx.fill();
       };
 
-      if (point.inHandle) drawHandle(point.inHandle, '#ffb066');
-      if (point.outHandle) drawHandle(point.outHandle, '#6fd7ff');
+      if (point.inHandle) drawHandle(point.inHandle, themeValue('draft-handle-in'));
+      if (point.outHandle) drawHandle(point.outHandle, themeValue('draft-handle-out'));
 
       const nearVertex =
         pointer !== null &&
@@ -1360,9 +1284,9 @@ export class PatternEditor2D {
       const isSelectedPt = this.selectedPointIndex === i;
       ctx.beginPath();
       ctx.arc(vertex.x, vertex.y, nearVertex || isSelectedPt ? 5.2 : 3.7, 0, Math.PI * 2);
-      ctx.fillStyle = isSelectedPt ? '#ffcc66' : nearVertex ? '#dff2ff' : '#0b121b';
+      ctx.fillStyle = isSelectedPt ? themeValue('draft-point-active') : nearVertex ? themeValue('draft-outline-active') : themeValue('draft-point-fill');
       ctx.fill();
-      ctx.strokeStyle = isSelectedPt ? '#ffffff' : nearVertex ? '#ffffff' : '#8fd3ff';
+      ctx.strokeStyle = isSelectedPt ? themeValue('draft-outline-active') : nearVertex ? themeValue('draft-outline-active') : themeValue('draft-point');
       ctx.lineWidth = isSelectedPt ? 2 : 1.5;
       ctx.stroke();
     }
@@ -1477,7 +1401,7 @@ export class PatternEditor2D {
       if (panel) {
         const points = this.sampleEdgeScreen(panel, this.hoverEdge.edgeIndex, 30);
         ctx.save();
-        ctx.strokeStyle = 'rgba(235, 246, 255, 0.72)';
+        ctx.strokeStyle = themeValue('draft-outline-active');
         ctx.lineWidth = 2.4;
         ctx.lineCap = 'round';
         tracePolyline(ctx, points, false);
@@ -1494,7 +1418,7 @@ export class PatternEditor2D {
           const edgeIndex = modIndex(rawIdx, panel.points.length);
           const points = this.sampleEdgeScreen(panel, edgeIndex, 36);
           if (points.length < 2) continue;
-          ctx.strokeStyle = '#ffd166';
+          ctx.strokeStyle = themeValue('draft-pick');
           ctx.lineCap = 'round';
           tracePolyline(ctx, points, false);
           ctx.globalAlpha = 0.24;
@@ -1514,7 +1438,7 @@ export class PatternEditor2D {
           const segment = this.segment(panel, lastIdx);
           const midpoint = this.screenOf(cubicPoint(segment, 0.5));
           ctx.globalAlpha = 0.38;
-          ctx.strokeStyle = '#ffd166';
+          ctx.strokeStyle = themeValue('draft-pick');
           ctx.lineWidth = 1;
           ctx.setLineDash([3, 5]);
           ctx.beginPath();
@@ -1535,7 +1459,7 @@ export class PatternEditor2D {
           const edgeIndex = modIndex(rawIdx, panelB.points.length);
           const points = this.sampleEdgeScreen(panelB, edgeIndex, 36);
           if (points.length < 2) continue;
-          ctx.strokeStyle = '#69e6c1';
+          ctx.strokeStyle = themeValue('draft-new');
           ctx.lineCap = 'round';
           tracePolyline(ctx, points, false);
           ctx.globalAlpha = 0.24;
@@ -1653,18 +1577,18 @@ export class PatternEditor2D {
     if (this.symmetryMode) {
       ctx.beginPath();
       ctx.setLineDash([6, 4]);
-      ctx.strokeStyle = 'rgba(180, 140, 255, 0.75)';
+      ctx.strokeStyle = themeValue('draft-symmetry');
       ctx.lineWidth = 1.25;
       ctx.moveTo(axisScreenX, RULER_TOP);
       ctx.lineTo(axisScreenX, this.cssHeight);
       ctx.stroke();
       ctx.setLineDash([]);
 
-      ctx.font = this.uiFont(9.5, 600);
+      ctx.font = this.uiFont(12, 600);
       ctx.textAlign = 'left';
       ctx.textBaseline = 'top';
-      ctx.fillStyle = 'rgba(200, 170, 255, 0.85)';
-      ctx.fillText('SYMMETRY FOLD', axisScreenX + 6, RULER_TOP + 8);
+      ctx.fillStyle = themeValue('draft-symmetry');
+      ctx.fillText('Fold line', axisScreenX + 6, RULER_TOP + 8);
 
       const previewHalf = [...this.draftPoints];
       if (pointer) {
@@ -1675,9 +1599,9 @@ export class PatternEditor2D {
       if (mirroredFull.length >= 3) {
         const fullScreen = mirroredFull.map((p) => this.screenOf(p));
         tracePolyline(ctx, fullScreen, true);
-        ctx.fillStyle = 'rgba(165, 130, 255, 0.08)';
+        ctx.fillStyle = themeValue('draft-symmetry-fill');
         ctx.fill();
-        ctx.strokeStyle = 'rgba(180, 140, 255, 0.65)';
+        ctx.strokeStyle = themeValue('draft-symmetry');
         ctx.lineWidth = 1.4;
         ctx.setLineDash([4, 4]);
         ctx.stroke();
@@ -1685,7 +1609,7 @@ export class PatternEditor2D {
       }
     } else if (points.length >= 3) {
       tracePolyline(ctx, points, true);
-      ctx.fillStyle = 'rgba(105, 230, 193, 0.075)';
+      ctx.fillStyle = themeValue('draft-new-fill');
       ctx.fill();
     }
 
@@ -1695,15 +1619,15 @@ export class PatternEditor2D {
       if (cursor && !nearFirst) outline.push(this.screenToWorld(cursor.x, cursor.y));
       const axisX = this.pairAxisX(this.boundsOf(outline));
       tracePolyline(ctx, outline.map((p) => this.screenOf({ x: 2 * axisX - p.x, y: p.y })), true);
-      ctx.fillStyle = 'rgba(165, 130, 255, 0.08)';
+      ctx.fillStyle = themeValue('draft-symmetry-fill');
       ctx.fill();
-      ctx.strokeStyle = 'rgba(180, 140, 255, 0.65)';
+      ctx.strokeStyle = themeValue('draft-symmetry');
       ctx.lineWidth = 1.4;
       ctx.setLineDash([4, 4]);
       ctx.stroke();
     }
 
-    ctx.strokeStyle = '#69e6c1';
+    ctx.strokeStyle = themeValue('draft-new');
     ctx.lineWidth = 1.7;
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
@@ -1716,13 +1640,13 @@ export class PatternEditor2D {
       ctx.beginPath();
       ctx.moveTo(last.x, last.y);
       if (nearFirst && first) {
-        ctx.strokeStyle = '#a7ffdf';
+        ctx.strokeStyle = themeValue('draft-new-active');
         ctx.lineTo(first.x, first.y);
       } else if (nearAxisClose) {
-        ctx.strokeStyle = '#d4b8ff';
+        ctx.strokeStyle = themeValue('draft-symmetry');
         ctx.lineTo(axisScreenX, cursor.y);
       } else {
-        ctx.strokeStyle = 'rgba(105, 230, 193, 0.48)';
+        ctx.strokeStyle = themeValue('draft-new');
         ctx.setLineDash([3, 5]);
         ctx.lineTo(cursor.x, cursor.y);
       }
@@ -1737,15 +1661,15 @@ export class PatternEditor2D {
       if (isFirst) {
         ctx.beginPath();
         ctx.arc(p.x, p.y, nearFirst ? 7 : 5.5, 0, Math.PI * 2);
-        ctx.strokeStyle = nearFirst ? '#a7ffdf' : 'rgba(105, 230, 193, 0.75)';
+        ctx.strokeStyle = nearFirst ? themeValue('draft-new-active') : themeValue('draft-new');
         ctx.lineWidth = 1.4;
         ctx.stroke();
       }
       ctx.beginPath();
       ctx.arc(p.x, p.y, isFirst ? 3 : 3.2, 0, Math.PI * 2);
-      ctx.fillStyle = '#0a1418';
+      ctx.fillStyle = themeValue('draft-point-fill');
       ctx.fill();
-      ctx.strokeStyle = '#69e6c1';
+      ctx.strokeStyle = themeValue('draft-new');
       ctx.lineWidth = 1.5;
       ctx.stroke();
     }
@@ -1753,19 +1677,19 @@ export class PatternEditor2D {
     if (nearAxisClose && pointer) {
       ctx.beginPath();
       ctx.arc(axisScreenX, pointer.y, 5.5, 0, Math.PI * 2);
-      ctx.strokeStyle = '#d4b8ff';
+      ctx.strokeStyle = themeValue('draft-symmetry');
       ctx.lineWidth = 1.6;
       ctx.stroke();
-      ctx.font = this.uiFont(9.5, 600);
+      ctx.font = this.uiFont(12, 600);
       ctx.textAlign = 'left';
       ctx.textBaseline = 'middle';
-      ctx.fillStyle = 'rgba(212, 184, 255, 0.95)';
+      ctx.fillStyle = themeValue('draft-symmetry');
       ctx.fillText('click axis to close', axisScreenX + 10, pointer.y - 10);
     } else if (nearFirst && first) {
-      ctx.font = this.uiFont(9.5, 600);
+      ctx.font = this.uiFont(12, 600);
       ctx.textAlign = 'left';
       ctx.textBaseline = 'middle';
-      ctx.fillStyle = 'rgba(167, 255, 223, 0.9)';
+      ctx.fillStyle = themeValue('draft-new-active');
       ctx.fillText('click to close', first.x + 11, first.y - 12);
     }
     ctx.restore();
@@ -1843,7 +1767,7 @@ export class PatternEditor2D {
     if (!this.snap) return;
     const p = this.screenOf(this.snap);
     ctx.save();
-    ctx.strokeStyle = '#ffd166';
+    ctx.strokeStyle = themeValue('draft-pick');
     ctx.lineWidth = 1;
     ctx.setLineDash([3, 3]);
     ctx.beginPath();
@@ -2314,15 +2238,15 @@ export class PatternEditor2D {
       height: `${h}px`,
       padding: '0 6px',
       borderRadius: '8px',
-      border: '1.5px solid #6fd7ff',
-      background: '#0c1622',
-      color: '#ffffff',
+      border: '1.5px solid var(--accent)',
+      background: 'var(--surface)',
+      color: 'var(--text)',
       font: this.uiFont(11, 600),
       textAlign: 'center',
       outline: 'none',
       zIndex: '20',
       boxSizing: 'border-box',
-      boxShadow: '0 4px 14px rgba(0, 0, 0, 0.55)',
+      boxShadow: 'var(--shadow)',
     });
 
     let finished = false;
@@ -3438,7 +3362,7 @@ export class PatternEditor2D {
   /* ------------------------------------------------------------------------ */
 
   private uiFont(size: number, weight: number | string = 400): string {
-    return `${weight} ${size}px ${FONT_STACK}`;
+    return `${weight} ${size}px ${themeValue('font-ui')}`;
   }
 
   private formatRulerLabel(value: number, step: number): string {
