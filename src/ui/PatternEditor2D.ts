@@ -3,16 +3,20 @@
 // hints moved out of the canvas; finger and pen rules; selectable edges; public actions for ActionBar.ts;
 // reference sheet behind the pieces, sized with a reference line; rotating, scaling and choosing several pieces;
 // pieces made from outlines in the reference; point types that link the two curve handles;
-// edges turned into curves through sampled points; seam allowance, darts, notches and grainlines.
-import type { EdgeMarks, FabricPreset, PatternPanel, PatternPoint, PlacementZone, Seam, SheetReference, Vec2 } from '../types';
+// edges turned into curves through sampled points; seam allowance, darts, notches and grainlines; lines, holes and darts inside pieces.
+import type { EdgeMarks, FabricPreset, InnerLine, PatternPanel, PatternPoint, PlacementZone, Seam, SheetReference, Vec2 } from '../types';
+import { allEdges, allPoints, edgeEnd, flipPoints, mapLines, minPoints, placeOf, setLines } from '../pattern/innerLines';
+import { canSewShut, dartSize, dartTips, newDart, openHoles, resizeDart } from '../pattern/holes';
 import { placementRotation, rotate } from '../pattern/placement';
+import { placeOnLines } from '../pattern/patch';
 import { findTwin, mirrorEdge, mirrorPoints, placeTwin, syncTwin } from '../pattern/mirrorLink';
 import { moveHandle, pointType, releaseSymmetric, setPointType, type PointType } from '../pattern/pointType';
-import { bodyOutline, levelTurn, recenterPanel, turnPoints } from '../pattern/turn';
+import { bodyPiece, levelTurn, recenterPanel, turnPoints } from '../pattern/turn';
 import { closestCurve, curvesThrough, largestMiss, MISS_WARNING, replaceEdge, sampleIndex } from '../pattern/curveThrough';
 import type { Cubic } from '../pattern/curveFit';
 import { outlinePoints, type Outline } from '../pattern/outlines';
 import { polygonCentroid } from '../pattern/curve';
+import { samplePanelOutline } from '../pattern/triangulate';
 import {
   allowanceOf,
   balanceMarks,
@@ -40,7 +44,7 @@ import { SheetLayer } from './SheetLayer';
 import { isLightTheme, themeValue, themeFont } from './theme';
 import { TouchPinch, type ClientPoint } from './touchPinch';
 
-export type EditorTool = 'select' | 'draw' | 'seam' | 'curve' | 'sheet';
+export type EditorTool = 'select' | 'draw' | 'line' | 'seam' | 'curve' | 'sheet';
 
 export interface PatternEditorCallbacks {
   onSelectPanel(panelId: string | null): void;
@@ -54,7 +58,7 @@ export interface PatternEditorCallbacks {
   onSheetError(error: unknown): void;
   /** The reference has no closed outlines to make pieces from. */
   onNoOutlines(): void;
-  /** Pieces were made from outlines or a curve was finished, which ends the work with that tool. */
+  /** Pieces were made from outlines, or a curve or inner line was finished, which ends the work with that tool. */
   onToolDone(): void;
 }
 
@@ -66,9 +70,12 @@ export interface EditorContext {
   draftPoints: number;
   canFinish: boolean;
   piece: { name: string; linked: boolean; zone: PlacementZone } | null;
-  point: { type: PointType; canDelete: boolean } | null;
-  /** `sewn` is the length once the darts are closed; `canMatch` if it has notches and is sewn to another edge. */
-  edge: { curved: boolean; length: string; level: boolean; sewn: string | null; canMatch: boolean } | null;
+  /** `inner` if it is on a line inside the piece, `end` if it is an open end of one. */
+  point: { type: PointType; canDelete: boolean; inner: boolean; end: boolean } | null;
+  /** `inner` if it is a line inside the piece; `sewn` is the length once the darts are closed; `canMatch` if it has notches and is sewn to another edge. */
+  edge: { inner: boolean; curved: boolean; length: string; level: boolean; sewn: string | null; canMatch: boolean } | null;
+  /** The picked edge is on this closed line. `blocked` if it should be cut out but is not clear of an edge or hole. */
+  shape: { cut: InnerLine['cut'] | null; canSew: boolean; blocked: boolean; width: string; length: string } | null;
   /** The picked notch or dart. `distance` is measured from the nearer end of its edge; `legs` are the sides of a dart. */
   mark: { kind: MarkRef['kind']; distance: string; width: string; legs: [string, string] } | null;
   shownMarks: MarkKind[];
@@ -174,7 +181,7 @@ interface HandleDrag {
 /** The chosen pieces before they are rotated or scaled together around `pivot`, each centred on its middle. */
 interface TransformStart {
   pivot: Vec2;
-  pieces: { panelId: string; points: PatternPoint[]; offset: Vec2; bodyTurn: number; mirrorTurn: number; grain: number }[];
+  pieces: { panelId: string; points: PatternPoint[]; lines?: InnerLine[]; offset: Vec2; bodyTurn: number; mirrorTurn: number; grain: number }[];
 }
 
 interface TransformDrag extends TransformStart {
@@ -192,6 +199,16 @@ interface MarkDrag {
   handle: MarkHandle;
   /** From the pointer to the handle (cm). */
   grab: Vec2;
+  moved: boolean;
+}
+
+/** A whole inner line; `points` are where its points were and `mirrors` the points opposite, by number. */
+interface InnerDrag {
+  kind: 'inner';
+  start: number;
+  points: Vec2[];
+  mirrors: (number | null)[];
+  startWorld: Vec2;
   moved: boolean;
 }
 
@@ -252,7 +269,7 @@ interface LineDrag {
   kind: 'line';
 }
 
-type DragState = NoDrag | TapDrag | LineDrag | SampleDrag | PanDrag | VertexDrag | HandleDrag | PanelDrag | TransformDrag | MarkDrag;
+type DragState = NoDrag | TapDrag | LineDrag | SampleDrag | PanDrag | VertexDrag | HandleDrag | PanelDrag | TransformDrag | MarkDrag | InnerDrag;
 
 const RULER_TOP = 24;
 const RULER_LEFT = 40;
@@ -278,6 +295,7 @@ const SCALE_MIN = 0.1;
 const SCALE_MAX = 10;
 /** Size of a new dart, and the snapping step of marks (cm). */
 const NEW_DART = { width: 2, length: 8 };
+const NEW_INNER_DART = { width: 3, length: 24 };
 const MARK_STEP = 0.5;
 const MAX_ALLOWANCE = 10;
 /** Gap between the two pieces of a new mirrored pair (cm). */
@@ -462,6 +480,7 @@ function clonePanel(panel: PatternPanel): PatternPanel {
     canvasOffset: { x: panel.canvasOffset.x, y: panel.canvasOffset.y },
     placement: { ...panel.placement, position: { ...panel.placement.position } },
   };
+  setLines(out, mapLines(panel.lines, (points) => points.map(clonePoint)));
   if (panel.pinnedEdges) out.pinnedEdges = panel.pinnedEdges.slice();
   if (panel.mirrorId) out.mirrorId = panel.mirrorId;
   if (panel.mirrorTurn) out.mirrorTurn = panel.mirrorTurn;
@@ -746,6 +765,7 @@ export class PatternEditor2D {
     const count = panel.points.length;
 
     panel.points = mirrorPoints(panel.points);
+    setLines(panel, mapLines(panel.lines, flipPoints));
     setGrain(panel, Math.PI - grainOf(panel));
     this.selectedMark = null;
     const twin = findTwin(this.panels, panel);
@@ -758,16 +778,16 @@ export class PatternEditor2D {
       panel.pinnedEdges = panel.pinnedEdges.map((edge) => mirrorEdge(edge, count));
     }
 
-    // Mirroring reverses the point order, so edge indices and seam direction flip (on a linked twin too).
+    // Mirroring reverses the outline, so its edge indices and seam direction flip (on a linked twin too).
     for (const id of [panel.id, findTwin(this.panels, panel)?.id]) {
       for (const seam of this.seams) {
         if (seam.panelA === id) {
           seam.edgeA = mirrorEdge(seam.edgeA, count);
-          seam.reversed = !seam.reversed;
+          if (seam.edgeA < count) seam.reversed = !seam.reversed;
         }
         if (seam.panelB === id) {
           seam.edgeB = mirrorEdge(seam.edgeB, count);
-          seam.reversed = !seam.reversed;
+          if (seam.edgeB < count) seam.reversed = !seam.reversed;
         }
       }
     }
@@ -885,6 +905,7 @@ export class PatternEditor2D {
       pieces: chosen.map((panel) => ({
         panelId: panel.id,
         points: panel.points,
+        lines: panel.lines,
         offset: panel.canvasOffset,
         bodyTurn: panel.placement.turn ?? 0,
         mirrorTurn: panel.mirrorTurn ?? 0,
@@ -899,6 +920,7 @@ export class PatternEditor2D {
       if (!panel) continue;
       const [offset] = turnPoints([{ x: start.offset.x - pivot.x, y: start.offset.y - pivot.y }], angle, scale);
       panel.points = turnPoints(start.points, angle, scale);
+      setLines(panel, mapLines(start.lines, (points) => turnPoints(points, angle, scale)));
       panel.canvasOffset = { x: pivot.x + offset!.x, y: pivot.y + offset!.y };
       setGrain(panel, start.grain + angle);
       if (panel.placement.moved) panel.placement.turn = start.bodyTurn + angle;
@@ -1317,7 +1339,9 @@ export class PatternEditor2D {
   }
 
   public finishDraft(): void {
-    if (this.canFinishDraft()) this.closeDraftAsPanel();
+    if (!this.canFinishDraft()) return;
+    if (this.tool === 'line') this.finishInnerLine(false);
+    else this.closeDraftAsPanel();
   }
 
   /** Drop the outline or edges being picked, or the selection if there are none. */
@@ -1477,19 +1501,21 @@ export class PatternEditor2D {
   }
 
   private canFinishDraft(): boolean {
-    return this.draftPoints.length >= (this.symmetryMode ? 2 : 3);
+    return this.draftPoints.length >= (this.symmetryMode || this.tool === 'line' ? 2 : 3);
   }
 
   private pickedEdge(): EdgeHit | null {
     const edge = this.selectedEdge;
     const panel = this.tool === 'select' ? this.getSelectedPanel() : undefined;
-    return edge && panel?.id === edge.panelId && panel.points.length === edge.count ? edge : null;
+    return edge && panel?.id === edge.panelId && allPoints(panel).length === edge.count ? edge : null;
   }
 
   private context(): EditorContext {
     const panel = this.getSelectedPanel();
-    const point = this.selectedPointIndex === null ? undefined : panel?.points[this.selectedPointIndex];
+    const place = panel && this.selectedPointIndex !== null ? placeOf(panel, this.selectedPointIndex) : null;
     const edge = this.pickedEdge();
+    const marks = edge && panel?.points[edge.edgeIndex]?.edge;
+    const sewnTo = panel && edge && this.sewnTo(panel, edge.edgeIndex);
     return {
       tool: this.tool,
       group: this.multiPiece ? this.chosenPanels().length : null,
@@ -1499,22 +1525,28 @@ export class PatternEditor2D {
         ? { name: panel.name, linked: !!findTwin(this.panels, panel), zone: panel.placement.zone }
         : null,
       point:
-        panel && point
-          ? { type: pointType(point), canDelete: panel.points.length > 3 }
+        place
+          ? {
+              type: pointType(place.points[place.index]!),
+              canDelete: this.canChangePoints(panel!, this.selectedPointIndex!) && place.points.length > minPoints(place),
+              inner: !!place.line,
+              end: !!place.line && !place.line.closed && (place.index === 0 || place.index === place.points.length - 1),
+            }
           : null,
       edge:
         panel && edge
           ? {
+              inner: edge.edgeIndex >= panel.points.length,
               curved: this.segment(panel, edge.edgeIndex).curved,
               length: this.edgeLength(panel, edge.edgeIndex).toFixed(1),
               level: this.isLevel(panel, edge.edgeIndex),
-              sewn: panel.points[edge.edgeIndex]!.edge?.darts?.length
+              sewn: marks?.darts?.length
                 ? sewnLength(panel.points, edge.edgeIndex).toFixed(1)
                 : null,
-              canMatch:
-                !!panel.points[edge.edgeIndex]!.edge?.notches?.length && !!this.sewnTo(panel, edge.edgeIndex),
+              canMatch: !!marks?.notches?.length && !!sewnTo && sewnTo.edge < sewnTo.panel.points.length,
             }
           : null,
+      shape: this.shapeContext(),
       mark: this.markContext(),
       shownMarks: [...this.shownMarks],
       seam: {
@@ -1713,7 +1745,7 @@ export class PatternEditor2D {
     this.drawPanelLabels(ctx);
     this.drawSelectedPanelOverlay(ctx);
     this.drawPendingAndHover(ctx);
-    if (this.tool === 'draw') this.snap = this.pointerScreen && this.snapDraft(this.pointerScreen);
+    if (this.tool === 'draw' || this.tool === 'line') this.snap = this.pointerScreen && this.snapDraft(this.pointerScreen);
     else if (this.drag.kind === 'none') this.snap = null;
     this.drawDraft(ctx);
     this.drawCurve(ctx);
@@ -1943,7 +1975,22 @@ export class PatternEditor2D {
     if (!this.buildPanelPath(ctx, panel)) return;
 
     ctx.fillStyle = rgba(rgb, selected ? 0.27 : 0.16);
-    ctx.fill();
+    const open = this.openHoles(panel);
+    if ([...open.keys()].some((line) => line.cut === 'hole')) {
+      ctx.save();
+      const outline = this.flattenPanel(panel).map((p) => this.screenOf(p));
+      const holes = [...open].flatMap(([line, polygon]) =>
+        line.cut === 'hole' ? [polygon.map((p) => this.screenOfPoint(panel, p))] : [],
+      );
+      ctx.beginPath();
+      for (const polygon of [outline, ...holes]) {
+        polygon.forEach((p, i) => (i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y)));
+        ctx.closePath();
+      }
+      ctx.fill('evenodd');
+      ctx.restore();
+      this.buildPanelPath(ctx, panel);
+    } else ctx.fill();
 
     ctx.save();
     ctx.lineJoin = 'round';
@@ -1959,6 +2006,18 @@ export class PatternEditor2D {
       : themeValue('draft-outline');
     ctx.lineWidth = selected ? 1.8 : 1.2;
     ctx.stroke();
+    for (const edge of allEdges(panel).slice(panel.points.length)) {
+      ctx.setLineDash(open.has(placeOf(panel, edge)!.line!) ? [] : [7, 4]);
+      tracePolyline(ctx, this.sampleEdgeScreen(panel, edge, 36), false);
+      ctx.stroke();
+    }
+    ctx.setLineDash([7, 4]);
+    for (const { cut, points } of open.keys()) {
+      if (cut !== 'dart') continue;
+      tracePolyline(ctx, dartTips(points).map((i) => this.screenOfPoint(panel, points[i]!)), false);
+      ctx.stroke();
+    }
+    ctx.setLineDash([]);
   }
 
   private drawPanelLabels(ctx: CanvasRenderingContext2D): void {
@@ -2175,15 +2234,19 @@ export class PatternEditor2D {
   }
 
   private drawEdgeLengths(ctx: CanvasRenderingContext2D, panel: PatternPanel): void {
-    const count = panel.points.length;
-    if (count < 2) return;
+    if (panel.points.length < 2) return;
 
-    const centerScreen = this.screenOf(this.panelCentroidWorld(panel));
+    const pieceCenter = this.screenOf(this.panelCentroidWorld(panel));
     ctx.save();
-    for (let edgeIndex = 0; edgeIndex < count; edgeIndex += 1) {
+    for (const edgeIndex of allEdges(panel)) {
       const segment = this.segment(panel, edgeIndex);
       const length = this.edgeLength(panel, edgeIndex);
       if (length * this.scale < 60) continue; // no room for the label
+
+      // Labels of an inner line go around that line.
+      const { line } = placeOf(panel, edgeIndex)!;
+      const box = line && this.boundsOf(line.points.map((p) => this.screenOfPoint(panel, p)));
+      const centerScreen = box ? { x: (box.minX + box.maxX) / 2, y: (box.minY + box.maxY) / 2 } : pieceCenter;
 
       const mid = this.screenOf(cubicPoint(segment, 0.5));
       const tangent = cubicTangent(segment, 0.5);
@@ -2263,9 +2326,7 @@ export class PatternEditor2D {
     const pointer = this.pointerScreen;
     ctx.save();
 
-    for (let i = 0; i < panel.points.length; i += 1) {
-      const point = panel.points[i];
-      if (!point) continue;
+    for (const [i, point] of allPoints(panel).entries()) {
       const vertex = this.screenOfPoint(panel, point);
 
       const drawHandle = (handle: Vec2, color: string): void => {
@@ -2327,8 +2388,7 @@ export class PatternEditor2D {
       if (panelA.points.length < 2 || panelB.points.length < 2) continue;
 
       const color = seamColor(index);
-      const edgeA = modIndex(seam.edgeA, panelA.points.length);
-      const edgeB = modIndex(seam.edgeB, panelB.points.length);
+      const { edgeA, edgeB } = seam;
 
       // Faint dashed tie between the paired edges.
       const midA = this.screenOf(cubicPoint(this.segment(panelA, edgeA), 0.5));
@@ -2437,8 +2497,7 @@ export class PatternEditor2D {
       const panel = this.findPanel(this.pendingSeam.panelId);
       if (panel) {
         ctx.save();
-        for (const rawIdx of this.pendingSeam.edges) {
-          const edgeIndex = modIndex(rawIdx, panel.points.length);
+        for (const edgeIndex of this.pendingSeam.edges) {
           const points = this.sampleEdgeScreen(panel, edgeIndex, 36);
           if (points.length < 2) continue;
           ctx.strokeStyle = themeValue('draft-pick');
@@ -2454,10 +2513,7 @@ export class PatternEditor2D {
           ctx.setLineDash([]);
         }
         if (this.pointerScreen && this.pendingSeam.edges.length > 0 && !this.pendingSeamB) {
-          const lastIdx = modIndex(
-            this.pendingSeam.edges[this.pendingSeam.edges.length - 1]!,
-            panel.points.length,
-          );
+          const lastIdx = this.pendingSeam.edges.at(-1)!;
           const segment = this.segment(panel, lastIdx);
           const midpoint = this.screenOf(cubicPoint(segment, 0.5));
           ctx.globalAlpha = 0.38;
@@ -2478,8 +2534,7 @@ export class PatternEditor2D {
       const panelB = this.findPanel(this.pendingSeamB.panelId);
       if (panelB) {
         ctx.save();
-        for (const rawIdx of this.pendingSeamB.edges) {
-          const edgeIndex = modIndex(rawIdx, panelB.points.length);
+        for (const edgeIndex of this.pendingSeamB.edges) {
           const points = this.sampleEdgeScreen(panelB, edgeIndex, 36);
           if (points.length < 2) continue;
           ctx.strokeStyle = themeValue('draft-new');
@@ -2524,15 +2579,17 @@ export class PatternEditor2D {
   }
 
   private findMirrorPointIndex(panel: PatternPanel, pointIndex: number): number | null {
-    const pt = panel.points[pointIndex];
+    const points = allPoints(panel);
+    const count = panel.points.length;
+    const pt = points[pointIndex];
     const axisX = this.panelSymmetryAxisX(panel);
     if (!pt || Math.abs(pt.x - axisX) < 0.15) return null;
     const mirrorX = 2 * axisX - pt.x;
     let bestIdx: number | null = null;
     let bestDist = 1.2; // cm tolerance
-    for (let i = 0; i < panel.points.length; i += 1) {
-      if (i === pointIndex) continue;
-      const other = panel.points[i];
+    for (let i = 0; i < points.length; i += 1) {
+      if (i === pointIndex || i < count !== pointIndex < count) continue;
+      const other = points[i];
       if (!other) continue;
       const d = Math.hypot(other.x - mirrorX, other.y - pt.y);
       if (d < bestDist) {
@@ -2545,13 +2602,9 @@ export class PatternEditor2D {
 
   private findMirrorEdgeIndex(panel: PatternPanel, edgeIndex: number): number | null {
     const count = panel.points.length;
-    if (count < 3) return null;
+    const [a, b] = this.edgeEnds(panel, edgeIndex) ?? [];
+    if (count < 3 || !a || !b) return null;
     const axisX = this.panelSymmetryAxisX(panel);
-    const i0 = modIndex(edgeIndex, count);
-    const i1 = modIndex(edgeIndex + 1, count);
-    const a = panel.points[i0];
-    const b = panel.points[i1];
-    if (!a || !b) return null;
     const midX = (a.x + b.x) * 0.5;
     const midY = (a.y + b.y) * 0.5;
     if (Math.abs(midX - axisX) < 0.15) return null;
@@ -2559,11 +2612,9 @@ export class PatternEditor2D {
 
     let bestEdge: number | null = null;
     let bestDist = 1.5;
-    for (let e = 0; e < count; e += 1) {
-      if (e === i0) continue;
-      const p = panel.points[e];
-      const q = panel.points[modIndex(e + 1, count)];
-      if (!p || !q) continue;
+    for (const e of allEdges(panel)) {
+      if (e === edgeIndex || e < count !== edgeIndex < count) continue;
+      const [p, q] = this.edgeEnds(panel, e)!;
       const d = Math.hypot((p.x + q.x) * 0.5 - targetX, (p.y + q.y) * 0.5 - midY);
       if (d < bestDist) {
         bestDist = d;
@@ -2580,15 +2631,17 @@ export class PatternEditor2D {
     const pointer = this.pointerScreen;
     const first = points[0];
     const last = points[points.length - 1];
+    const piece = this.tool === 'draw';
+    const symmetric = piece && this.symmetryMode;
     const axisWorldX = this.draftPoints[0]!.x;
     const axisScreenX = this.worldToScreenX(axisWorldX);
     const nearAxisClose =
-      this.symmetryMode &&
+      symmetric &&
       pointer !== null &&
       this.draftPoints.length >= 2 &&
       Math.abs(pointer.x - axisScreenX) <= this.reach(10);
     const nearFirst =
-      !this.symmetryMode &&
+      !symmetric &&
       pointer !== null &&
       first !== undefined &&
       this.draftPoints.length >= 3 &&
@@ -2597,7 +2650,7 @@ export class PatternEditor2D {
     ctx.save();
 
     // Draw vertical symmetry fold axis + live mirrored half when Symmetry is active
-    if (this.symmetryMode) {
+    if (symmetric) {
       ctx.beginPath();
       ctx.setLineDash([6, 4]);
       ctx.strokeStyle = themeValue('draft-symmetry');
@@ -2630,14 +2683,14 @@ export class PatternEditor2D {
         ctx.stroke();
         ctx.setLineDash([]);
       }
-    } else if (points.length >= 3) {
+    } else if (piece && points.length >= 3) {
       tracePolyline(ctx, points, true);
       ctx.fillStyle = themeValue('draft-new-fill');
       ctx.fill();
     }
 
     const cursor = this.snap ? this.screenOf(this.snap) : pointer;
-    if (this.mirrorPairMode) {
+    if (piece && this.mirrorPairMode) {
       const outline = [...this.draftPoints];
       if (cursor && !nearFirst) outline.push(this.screenToWorld(cursor.x, cursor.y));
       const axisX = this.pairAxisX(this.boundsOf(outline));
@@ -2713,7 +2766,7 @@ export class PatternEditor2D {
       ctx.textAlign = 'left';
       ctx.textBaseline = 'middle';
       ctx.fillStyle = themeValue('draft-new-active');
-      ctx.fillText('Finish piece', first.x + 11, first.y - 12);
+      ctx.fillText(piece ? 'Finish piece' : 'Close shape', first.x + 11, first.y - 12);
     }
     ctx.restore();
   }
@@ -2725,16 +2778,18 @@ export class PatternEditor2D {
   /**
    * Snap a world position to, in order: a point of another piece, an edge of another piece, or, per
    * axis, the nearest of the visible grid and the `align` points (level or plumb with them).
-   * `skipIds` are pieces that move with the pointer. Returns null when nothing is close.
+   * `skipIds` are pieces that move with the pointer; the outline of `outlineOf` still counts. Returns null when nothing
+   * is close.
    */
-  private snapWorld(world: Vec2, align: Vec2[], skipIds: (string | undefined)[]): Snap | null {
+  private snapWorld(world: Vec2, align: Vec2[], skipIds: (string | undefined)[], outlineOf?: PatternPanel): Snap | null {
     if (!this.snapping) return null;
     const others = this.panels.filter((panel) => !skipIds.includes(panel.id));
+    if (outlineOf) others.push({ ...outlineOf, lines: undefined });
 
     let nearest: Vec2 | null = null;
     let best = SNAP_POINT_RADIUS / this.scale;
     for (const panel of others) {
-      for (const point of panel.points) {
+      for (const point of allPoints(panel)) {
         const target = this.worldOfPoint(panel, point);
         const d = distance(world, target);
         if (d <= best) {
@@ -2970,10 +3025,17 @@ export class PatternEditor2D {
     const mirrorEdge = this.symmetryMode ? this.findMirrorEdgeIndex(panel, curve.edgeIndex) : null;
     const put = (edge: number, shapes: Cubic[]): ((edge: number) => number | null) => {
       const count = panel.points.length;
-      const { points, edgeMap } = replaceEdge(panel.points, edge, shapes);
-      panel.points = points;
-      this.remapEdges(panel, count, edgeMap);
-      return edgeMap;
+      const place = placeOf(panel, edge)!;
+      const { points, edgeMap } = replaceEdge(place.points, place.index, shapes);
+      if (place.line) place.line.points = points;
+      else panel.points = points;
+      const map = (e: number): number | null => {
+        if (e < place.start) return e;
+        const mapped = edgeMap(e - place.start);
+        return mapped === null ? null : mapped + place.start;
+      };
+      this.remapEdges(panel, count, map);
+      return map;
     };
     const edgeMap = put(curve.edgeIndex, curves);
     const other = mirrorEdge === null ? null : edgeMap(mirrorEdge);
@@ -3152,10 +3214,15 @@ export class PatternEditor2D {
     return this.screenOf(this.worldOfPoint(panel, point));
   }
 
+  private edgeEnds(panel: PatternPanel, edge: number): [PatternPoint, PatternPoint] | null {
+    const end = edgeEnd(panel, edge);
+    if (end === null) return null;
+    const points = allPoints(panel);
+    return [points[edge]!, points[end]!];
+  }
+
   private segment(panel: PatternPanel, edgeIndex: number): Segment {
-    const count = panel.points.length;
-    const a = panel.points[modIndex(edgeIndex, count)];
-    const b = panel.points[modIndex(edgeIndex + 1, count)];
+    const [a, b] = this.edgeEnds(panel, edgeIndex) ?? [];
     if (!a || !b) {
       return {
         p0: { x: 0, y: 0 },
@@ -3318,9 +3385,7 @@ export class PatternEditor2D {
   private hitVertex(panel: PatternPanel, sx: number, sy: number): number | null {
     let bestIndex: number | null = null;
     let bestDistance = this.reach(VERTEX_HIT_RADIUS);
-    for (let i = 0; i < panel.points.length; i += 1) {
-      const point = panel.points[i];
-      if (!point) continue;
+    for (const [i, point] of allPoints(panel).entries()) {
       const screen = this.screenOfPoint(panel, point);
       const d = Math.hypot(sx - screen.x, sy - screen.y);
       if (d <= bestDistance) {
@@ -3340,9 +3405,7 @@ export class PatternEditor2D {
     let bestDistance = this.reach(HANDLE_HIT_RADIUS);
     const handles: Array<'in' | 'out'> = ['in', 'out'];
 
-    for (let i = 0; i < panel.points.length; i += 1) {
-      const point = panel.points[i];
-      if (!point) continue;
+    for (const [i, point] of allPoints(panel).entries()) {
       for (const which of handles) {
         const handle = which === 'in' ? point.inHandle : point.outHandle;
         if (!handle) continue;
@@ -3366,13 +3429,12 @@ export class PatternEditor2D {
     sy: number,
     maxDistance: number,
   ): EdgeHit | null {
-    const count = panel.points.length;
-    if (count < 2) return null;
+    if (panel.points.length < 2) return null;
 
     let best: EdgeHit | null = null;
     let bestDistance = maxDistance;
 
-    for (let edgeIndex = 0; edgeIndex < count; edgeIndex += 1) {
+    for (const edgeIndex of allEdges(panel)) {
       const segment = this.segment(panel, edgeIndex);
       const controlLength =
         distance(segment.p0, segment.p1) +
@@ -3509,6 +3571,10 @@ export class PatternEditor2D {
       this.handleDrawClick(position);
       return;
     }
+    if (this.tool === 'line') {
+      this.handleLineClick(position);
+      return;
+    }
     if (this.tool === 'curve') {
       this.handleCurveClick(position);
       this.grabSample(event, position);
@@ -3541,7 +3607,7 @@ export class PatternEditor2D {
     this.pointerScreen = null;
     this.hoverEdge = null;
     if (touchStart) {
-      if (drag.kind === 'vertex' || drag.kind === 'handle' || drag.kind === 'panel' || drag.kind === 'rotate' || drag.kind === 'scale' || drag.kind === 'mark') {
+      if (drag.kind === 'vertex' || drag.kind === 'handle' || drag.kind === 'panel' || drag.kind === 'rotate' || drag.kind === 'scale' || drag.kind === 'mark' || drag.kind === 'inner') {
         this.panels = touchStart.panels;
       } else if (drag.kind === 'sample') {
         this.curve!.samples[drag.index] = drag.start;
@@ -3681,13 +3747,10 @@ export class PatternEditor2D {
   }
 
   private setEdgeLength(panel: PatternPanel, edgeIndex: number, targetLen: number): boolean {
-    const count = panel.points.length;
-    if (count < 2) return false;
-    const i0 = modIndex(edgeIndex, count);
-    const i1 = modIndex(edgeIndex + 1, count);
-    const a = panel.points[i0];
-    const b = panel.points[i1];
-    if (!a || !b) return false;
+    const i0 = edgeIndex;
+    const i1 = edgeEnd(panel, edgeIndex);
+    const [a, b] = this.edgeEnds(panel, edgeIndex) ?? [];
+    if (i1 === null || !a || !b) return false;
 
     const curLen = this.edgeLength(panel, edgeIndex);
     if (!(curLen > 1e-4)) return false;
@@ -3714,7 +3777,7 @@ export class PatternEditor2D {
       b.x = roundCm(a.x + (b.x - a.x) * ratio);
       b.y = roundCm(a.y + (b.y - a.y) * ratio);
       if (mirrorIdx !== null && mirrorIdx !== i0) {
-        const m = panel.points[mirrorIdx];
+        const m = allPoints(panel)[mirrorIdx];
         if (m) {
           m.x = roundCm(2 * axisX - b.x);
           m.y = b.y;
@@ -3732,8 +3795,7 @@ export class PatternEditor2D {
     }
 
     if (mirrorEdge !== null && mirrorEdge !== i0) {
-      const ma = panel.points[modIndex(mirrorEdge, count)];
-      const mb = panel.points[modIndex(mirrorEdge + 1, count)];
+      const [ma, mb] = this.edgeEnds(panel, mirrorEdge) ?? [];
       if (ma && mb) {
         if (b.inHandle) ma.outHandle = { x: -b.inHandle.x, y: b.inHandle.y };
         if (a.outHandle) mb.inHandle = { x: -a.outHandle.x, y: a.outHandle.y };
@@ -3751,7 +3813,8 @@ export class PatternEditor2D {
 
     if (selected) {
       const vertexIndex = this.hitVertex(selected, position.x, position.y);
-      const vertex = vertexIndex === null ? undefined : selected.points[vertexIndex];
+      const points = allPoints(selected);
+      const vertex = vertexIndex === null ? undefined : points[vertexIndex];
       const vertexScreen = vertex && this.screenOfPoint(selected, vertex);
       const handle = this.hitHandle(selected, position.x, position.y);
       if (
@@ -3759,7 +3822,7 @@ export class PatternEditor2D {
         (!vertexScreen ||
           handle.distance < Math.hypot(position.x - vertexScreen.x, position.y - vertexScreen.y))
       ) {
-        const point = selected.points[handle.pointIndex];
+        const point = points[handle.pointIndex];
         const source = handle.which === 'in' ? point?.inHandle : point?.outHandle;
         if (point && source) {
           const world = this.screenToWorld(position.x, position.y);
@@ -3790,7 +3853,7 @@ export class PatternEditor2D {
       }
 
       if (vertexIndex !== null) {
-        const point = selected.points[vertexIndex];
+        const point = points[vertexIndex];
         if (point) {
           this.selectedPointIndex = vertexIndex;
           this.selectedEdge = null;
@@ -3831,6 +3894,8 @@ export class PatternEditor2D {
       this.requestRender();
       return;
     }
+
+    if (selected && this.grabInnerLine(event, position, selected)) return;
 
     const handle = this.hitTransformHandle(position);
     if (handle) {
@@ -3935,6 +4000,212 @@ export class PatternEditor2D {
     this.requestRender();
   }
 
+  /** The first point chooses the piece; points beside it end up on its outline. */
+  private handleLineClick(position: ScreenPoint): void {
+    if (this.draftPoints.length === 0) {
+      const hit = this.hitPanelAt(position.x, position.y);
+      if (!hit) return;
+      this.selectPanel(hit.id);
+    }
+    const panel = this.getSelectedPanel();
+    if (!panel) return;
+    const first = this.draftPoints[0] && this.screenOf(this.draftPoints[0]);
+    if (first && this.draftPoints.length >= 3 && Math.hypot(position.x - first.x, position.y - first.y) <= this.reach(10)) {
+      this.finishInnerLine(true);
+      return;
+    }
+
+    const snap = this.snapDraft(position);
+    let point: Vec2 = snap ?? this.screenToWorld(position.x, position.y);
+    if (!snap?.onPoint) point = { x: roundCm(point.x), y: roundCm(point.y) };
+    if (!pointInPolygon(point, this.flattenPanel(panel))) {
+      const { x, y } = this.screenOf(point);
+      const edge = this.nearestEdgeInPanel({ ...panel, lines: undefined }, x, y, Infinity);
+      if (edge) point = cubicPoint(this.segment(panel, edge.edgeIndex), edge.t);
+    }
+    if (this.draftPoints.some((p) => distance(p, point) < 0.05)) return;
+    this.draftPoints.push({ x: point.x, y: point.y });
+    this.requestRender();
+  }
+
+  private finishInnerLine(closed: boolean): void {
+    const panel = this.getSelectedPanel();
+    if (!panel) return;
+    const { x, y } = panel.canvasOffset;
+    const line: InnerLine = { points: this.draftPoints.map((p) => ({ x: p.x - x, y: p.y - y })) };
+    if (closed) line.closed = true;
+    this.draftPoints = [];
+    this.addInnerLine(panel, line);
+  }
+
+  /** Add a line to the piece and select it; with symmetry on, the other half gets one too. */
+  private addInnerLine(panel: PatternPanel, line: InnerLine): void {
+    const added = [line];
+    const axisX = this.panelSymmetryAxisX(panel);
+    const sides = line.points.map((p) => p.x - axisX);
+    if (this.symmetryMode && (sides.every((s) => s > -0.15) || sides.every((s) => s < 0.15))) {
+      added.push({ ...line, points: mirrorPoints(line.points, axisX) });
+    }
+    const edgeIndex = allPoints(panel).length;
+    setLines(panel, [...(panel.lines ?? []), ...added]);
+    this.emitChange(true);
+    this.callbacks.onToolDone();
+    this.selectedPointIndex = null;
+    this.selectedEdge = { panelId: panel.id, edgeIndex, t: 0.5, distance: 0, count: allPoints(panel).length };
+    this.requestRender();
+  }
+
+  /** The lines of a piece that are really cut out, with their shape. */
+  private openHoles(panel: PatternPanel): Map<InnerLine, Vec2[]> {
+    if (!panel.lines?.some((line) => line.cut)) return new Map();
+    return openHoles(panel, samplePanelOutline({ ...panel, lines: undefined }, 1).pts);
+  }
+
+  /** Both sides of a dart need the same points, so none can be added or deleted. */
+  private canChangePoints(panel: PatternPanel, point: number): boolean {
+    return placeOf(panel, point)?.line?.cut !== 'dart';
+  }
+
+  /** The closed line that the selected edge is on, and with symmetry on its mirror image. */
+  private pickedShapes(): InnerLine[] {
+    const panel = this.getSelectedPanel();
+    const edge = this.pickedEdge();
+    const place = panel && edge && placeOf(panel, edge.edgeIndex);
+    if (!panel || !place?.line?.closed) return [];
+    const mirror = this.symmetryMode ? this.findMirrorEdgeIndex(panel, edge!.edgeIndex) : null;
+    const other = mirror === null ? undefined : placeOf(panel, mirror)?.line;
+    return other && other !== place.line && other.points.length === place.points.length ? [place.line, other] : [place.line];
+  }
+
+  private shapeContext(): EditorContext['shape'] {
+    const [line] = this.pickedShapes();
+    if (!line) return null;
+    const { width, length } = canSewShut(line) ? dartSize(line.points) : { width: 0, length: 0 };
+    return {
+      cut: line.cut ?? null,
+      canSew: canSewShut(line),
+      blocked: !!line.cut && !this.openHoles(this.getSelectedPanel()!).has(line),
+      width: width.toFixed(1),
+      length: length.toFixed(1),
+    };
+  }
+
+  /** Cut the selected shape out, as a hole or a dart, or make it a plain line again. */
+  public setShapeCut(cut: InnerLine['cut'] | null): void {
+    for (const line of this.pickedShapes()) {
+      if (cut) line.cut = cut;
+      else delete line.cut;
+    }
+    this.emitChange(true);
+    this.requestRender();
+  }
+
+  /** Add an upright dart with a point at both ends in the middle of the piece, or with symmetry on one in each half. */
+  public addInnerDart(): void {
+    const panel = this.getSelectedPanel();
+    if (!panel) return;
+    const world = this.panelCentroidWorld(panel);
+    const { minX, maxX, minY, maxY } = this.boundsOf(panel.points);
+    const middle = { x: world.x - panel.canvasOffset.x, y: world.y - panel.canvasOffset.y };
+    if (this.symmetryMode) middle.x = this.panelSymmetryAxisX(panel) + (maxX - minX) / 4;
+    const { width, length } = NEW_INNER_DART;
+    const dart = newDart(middle, Math.min(width, (maxX - minX) / 8), Math.min(length, (maxY - minY) / 2));
+    this.addInnerLine(panel, dart);
+  }
+
+  public editInnerDart(part: 'width' | 'length'): void {
+    const panel = this.getSelectedPanel();
+    const shapes = this.pickedShapes();
+    if (!panel || !shapes[0]) return;
+    this.openNumberInput(
+      this.screenOfPoint(panel, polygonCentroid(shapes[0].points)),
+      dartSize(shapes[0].points)[part].toFixed(1),
+      part === 'width' ? 'Widest part of the dart in cm' : 'Length of the dart in cm, from tip to tip',
+      (value) => {
+        if (value < 0.1 || value > 200) return;
+        for (const line of shapes) line.points = resizeDart(line.points, { [part]: value });
+        this.emitChange(true);
+        this.requestRender();
+      },
+    );
+  }
+
+  /** Delete the whole inner line that the selected point or edge is on. */
+  public deleteInnerLine(): boolean {
+    const panel = this.tool === 'select' ? this.getSelectedPanel() : undefined;
+    const picked = this.selectedPointIndex ?? this.pickedEdge()?.edgeIndex;
+    const place = panel && picked !== undefined ? placeOf(panel, picked) : null;
+    if (!panel || !place?.line) return false;
+    const mirror = this.symmetryMode ? this.findMirrorPointIndex(panel, place.start) : null;
+    const other = mirror === null ? null : placeOf(panel, mirror);
+    for (const line of new Set([place.line, other?.line])) {
+      const first = line && allPoints(panel).indexOf(line.points[0]!);
+      if (first === undefined) continue;
+      const count = line!.points.length;
+      setLines(panel, panel.lines!.filter((l) => l !== line));
+      this.remapEdges(panel, panel.points.length, (edge) =>
+        edge < first ? edge : edge < first + count ? null : edge - count,
+      );
+    }
+    this.selectedPointIndex = null;
+    this.selectedEdge = null;
+    this.emitChange(true);
+    this.requestRender();
+    return true;
+  }
+
+  /** Start dragging the selected inner line as a whole. */
+  private grabInnerLine(event: PointerEvent, position: ScreenPoint, panel: PatternPanel): boolean {
+    const picked = this.pickedEdge();
+    const place = picked && placeOf(panel, picked.edgeIndex);
+    const hit = place?.line && this.nearestEdgeInPanel(panel, position.x, position.y, this.reach(EDGE_HIT_RADIUS));
+    if (!place || !hit || placeOf(panel, hit.edgeIndex)?.line !== place.line) return false;
+    this.selectedEdge = { ...hit, count: allPoints(panel).length };
+    const { start, points } = place;
+    this.capturePointer(event);
+    this.drag = {
+      kind: 'inner',
+      start,
+      points: points.map(({ x, y }) => ({ x, y })),
+      mirrors: points.map((_, i) => (this.symmetryMode ? this.findMirrorPointIndex(panel, start + i) : null)),
+      startWorld: this.screenToWorld(position.x, position.y),
+      moved: false,
+    };
+    this.canvas.style.cursor = 'grabbing';
+    this.requestRender();
+    return true;
+  }
+
+  private dragInnerLine({ start, points, mirrors, startWorld }: InnerDrag, position: ScreenPoint): void {
+    const panel = this.getSelectedPanel();
+    if (!panel) return;
+    const all = allPoints(panel);
+    const world = this.screenToWorld(position.x, position.y);
+    const move = { x: world.x - startWorld.x, y: world.y - startWorld.y };
+    // The first point snaps, and the others follow.
+    const first = this.worldOfPoint(panel, points[0]!);
+    const target = { x: first.x + move.x, y: first.y + move.y };
+    const align = panel.points.map((p) => this.worldOfPoint(panel, p));
+    this.snap = this.snapWorld(target, align, [panel.id, panel.mirrorId], panel);
+    if (this.snap) {
+      move.x = this.snap.x - first.x;
+      move.y = this.snap.y - first.y;
+    }
+    // A line that is its own mirror image only moves up and down.
+    if (mirrors.some((m) => m !== null && m >= start && m < start + points.length)) move.x = 0;
+    const axisX = this.panelSymmetryAxisX(panel);
+    points.forEach((p, i) => {
+      const point = all[start + i]!;
+      point.x = p.x + move.x;
+      point.y = p.y + move.y;
+      const mirror = mirrors[i] === null ? undefined : all[mirrors[i]!];
+      if (!mirror || mirrors[i]! >= start && mirrors[i]! < start + points.length) return;
+      mirror.x = 2 * axisX - point.x;
+      mirror.y = point.y;
+    });
+    this.syncSelectedTwin();
+  }
+
   /** Add a piece with this counter-clockwise outline, given in table positions. */
   private addPanel(points: PatternPoint[]): PatternPanel {
     let minX = Infinity;
@@ -4005,6 +4276,11 @@ export class PatternEditor2D {
     this.requestRender();
   }
 
+  /** Lay the pieces that are sewn onto inner lines on those lines. */
+  private placePatches(ids: string[]): void {
+    for (const id of new Set(ids)) this.panels = placeOnLines(this.panels, this.seams, id);
+  }
+
   private findSeamForEdgePair(
     panelAId: string,
     edgeA: number,
@@ -4046,12 +4322,8 @@ export class PatternEditor2D {
     panelB: PatternPanel,
     edgeB: number,
   ): boolean {
-    const pointsA = bodyOutline(panelA);
-    const pointsB = bodyOutline(panelB);
-    const a0 = pointsA[modIndex(edgeA, pointsA.length)];
-    const a1 = pointsA[modIndex(edgeA + 1, pointsA.length)];
-    const b0 = pointsB[modIndex(edgeB, pointsB.length)];
-    const b1 = pointsB[modIndex(edgeB + 1, pointsB.length)];
+    const [a0, a1] = this.edgeEnds(bodyPiece(panelA), edgeA) ?? [];
+    const [b0, b1] = this.edgeEnds(bodyPiece(panelB), edgeB) ?? [];
     if (!a0 || !a1 || !b0 || !b1) return true;
     const A0 = this.mapPoint3D(panelA, a0);
     const A1 = this.mapPoint3D(panelA, a1);
@@ -4077,8 +4349,8 @@ export class PatternEditor2D {
     // Pair 1-to-1 up to the shorter list so mismatched counts never double-stitch a single edge
     const count = Math.min(edgesA.length, edgesB.length);
     const pairs = Array.from({ length: count }, (_, k) => {
-      const edgeA = modIndex(edgesA[k]!, panelA.points.length);
-      const edgeB = modIndex(edgesB[k]!, panelB.points.length);
+      const edgeA = edgesA[k]!;
+      const edgeB = edgesB[k]!;
       return { edgeA, edgeB, existing: this.findSeamForEdgePair(panelAId, edgeA, panelBId, edgeB) };
     });
     for (const { edgeA, edgeB, existing } of pairs) {
@@ -4096,6 +4368,7 @@ export class PatternEditor2D {
       }
     }
 
+    this.placePatches([panelAId, panelBId]);
     this.multiEdge = false;
     this.pendingSeam = null;
     this.pendingSeamB = null;
@@ -4116,7 +4389,10 @@ export class PatternEditor2D {
 
   public reversePickedSeams(): void {
     const picked = this.pendingSeam;
-    for (const seam of this.pickedSeams()) seam.reversed = !seam.reversed;
+    for (const seam of this.pickedSeams()) {
+      seam.reversed = !seam.reversed;
+      this.placePatches([seam.panelA, seam.panelB]);
+    }
     this.emitChange(true);
     this.pendingSeam = picked; // emitting clears it; keep the edge picked so it can be flipped back
     this.requestRender();
@@ -4222,7 +4498,7 @@ export class PatternEditor2D {
     if (drag.kind === 'pan' && event.pointerType === 'touch') this.pointerScreen = null;
     else this.pointerScreen = position;
 
-    if ((drag.kind === 'vertex' || drag.kind === 'handle' || drag.kind === 'panel' || drag.kind === 'rotate' || drag.kind === 'scale' || drag.kind === 'sample' || drag.kind === 'mark') && !drag.moved) {
+    if ((drag.kind === 'vertex' || drag.kind === 'handle' || drag.kind === 'panel' || drag.kind === 'rotate' || drag.kind === 'scale' || drag.kind === 'sample' || drag.kind === 'mark' || drag.kind === 'inner') && !drag.moved) {
       // A press that barely moves only selects, so tapping a point never nudges it.
       const travel = pressedAt ? Math.hypot(position.x - pressedAt.x, position.y - pressedAt.y) : Infinity;
       if (travel < (DRAG_START[event.pointerType] ?? 0)) return;
@@ -4261,19 +4537,21 @@ export class PatternEditor2D {
 
     if (this.drag.kind === 'vertex') {
       const panel = this.findPanel(this.drag.panelId);
-      const point = panel?.points[this.drag.pointIndex];
+      const points = panel ? allPoints(panel) : [];
+      const point = points[this.drag.pointIndex];
       if (panel && point) {
         const world = this.screenToWorld(position.x, position.y);
         const target = { x: world.x - this.drag.grabDX, y: world.y - this.drag.grabDY };
         const { pointIndex, mirrorPointIndex } = this.drag;
-        const align = panel.points
+        const align = points
           .filter((_, i) => i !== pointIndex && i !== mirrorPointIndex)
           .map((p) => this.worldOfPoint(panel, p));
-        this.snap = this.snapWorld(target, align, [panel.id, panel.mirrorId]);
+        const inner = pointIndex >= panel.points.length;
+        this.snap = this.snapWorld(target, align, [panel.id, panel.mirrorId], inner ? panel : undefined);
         point.x = (this.snap ?? target).x - panel.canvasOffset.x;
         point.y = (this.snap ?? target).y - panel.canvasOffset.y;
         if (this.drag.mirrorPointIndex !== null) {
-          const mirror = panel.points[this.drag.mirrorPointIndex];
+          const mirror = points[this.drag.mirrorPointIndex];
           if (mirror) {
             mirror.x = 2 * this.drag.symmetryAxisX - point.x;
             mirror.y = point.y;
@@ -4288,7 +4566,8 @@ export class PatternEditor2D {
 
     if (this.drag.kind === 'handle') {
       const panel = this.findPanel(this.drag.panelId);
-      const point = panel?.points[this.drag.pointIndex];
+      const points = panel ? allPoints(panel) : [];
+      const point = points[this.drag.pointIndex];
       if (panel && point) {
         const world = this.screenToWorld(position.x, position.y);
         const target = {
@@ -4311,7 +4590,7 @@ export class PatternEditor2D {
         }
         moveHandle(point, this.drag.which, handle);
         if (this.drag.mirrorPointIndex !== null) {
-          const mirror = panel.points[this.drag.mirrorPointIndex];
+          const mirror = points[this.drag.mirrorPointIndex];
           if (mirror) {
             const linked = !!point.handleType;
             if (point.inHandle && (linked || this.drag.which === 'in')) {
@@ -4328,6 +4607,13 @@ export class PatternEditor2D {
         this.drag.moved = true;
         this.requestRender();
       }
+      return;
+    }
+
+    if (this.drag.kind === 'inner') {
+      this.dragInnerLine(this.drag, position);
+      this.drag.moved = true;
+      this.requestRender();
       return;
     }
 
@@ -4439,11 +4725,12 @@ export class PatternEditor2D {
       const panel = this.findPanel(drag.panelId);
       const hit =
         panel && this.nearestEdgeInPanel(panel, position.x, position.y, this.reach(EDGE_HIT_RADIUS));
-      this.selectedEdge = hit ? { ...hit, count: panel.points.length } : null;
+      this.selectedEdge = hit ? { ...hit, count: allPoints(panel).length } : null;
     }
     if (drag.kind === 'tap') {
       if (drag.label) this.openEdgeLengthEditor(drag.label);
       else if (this.tool === 'draw') this.handleDrawClick(position);
+      else if (this.tool === 'line') this.handleLineClick(position);
       else if (this.tool === 'curve') this.handleCurveClick(position);
       else if (this.tool === 'sheet' && this.outlines) this.pickOutline(position);
       else if (this.tool === 'sheet') this.addSheetLinePoint(position);
@@ -4479,8 +4766,18 @@ export class PatternEditor2D {
 
     if (drag.kind === 'rotate' || drag.kind === 'scale') {
       if (drag.moved) this.finishTransform(drag.scale);
-    } else if (drag.kind === 'vertex' || drag.kind === 'handle') {
-      if (drag.moved) this.emitChange(true);
+    } else if (drag.kind === 'vertex' || drag.kind === 'handle' || drag.kind === 'inner') {
+      if (drag.moved) {
+        const panel = this.getSelectedPanel();
+        const twin = findTwin(this.panels, panel);
+        if (drag.kind === 'inner' || drag.pointIndex >= (panel?.points.length ?? 0)) {
+          const ids = [panel?.id, twin?.id];
+          this.placePatches(
+            this.seams.flatMap((s) => (ids.includes(s.panelA) ? [s.panelB] : ids.includes(s.panelB) ? [s.panelA] : [])),
+          );
+        }
+        this.emitChange(true);
+      }
     } else if (drag.kind === 'mark') {
       if (drag.moved) this.emitChange(drag.handle.part === 'grain' || drag.handle.kind === 'dart');
     } else if (drag.kind === 'panel') {
@@ -4571,14 +4868,18 @@ export class PatternEditor2D {
   }
 
   private toggleCorner(panel: PatternPanel, pointIndex: number): void {
-    const point = panel.points[pointIndex];
+    const point = allPoints(panel)[pointIndex];
     if (point) this.changePointType(panel, pointIndex, pointType(point) === 'corner' ? 'smooth' : 'corner');
   }
 
   private changePointType(panel: PatternPanel, pointIndex: number, type: PointType): void {
     const mirrorIdx = this.symmetryMode ? this.findMirrorPointIndex(panel, pointIndex) : null;
-    setPointType(panel.points, pointIndex, type);
-    if (mirrorIdx !== null) setPointType(panel.points, mirrorIdx, type);
+    for (const i of mirrorIdx === null ? [pointIndex] : [pointIndex, mirrorIdx]) {
+      const { points, index, line } = placeOf(panel, i)!;
+      // An open end has only one edge, so its handle has no partner.
+      if (line && !line.closed && (index === 0 || index === points.length - 1)) continue;
+      setPointType(points, index, type);
+    }
     this.emitChange(true);
     this.requestRender();
   }
@@ -4595,7 +4896,10 @@ export class PatternEditor2D {
     const mirrorIdx = this.symmetryMode
       ? this.findMirrorPointIndex(panel, pointIndex)
       : null;
-    if (mirrorIdx !== null && mirrorIdx !== pointIndex && panel.points.length > 4) {
+    const place = placeOf(panel, pointIndex);
+    const other = mirrorIdx === null ? null : placeOf(panel, mirrorIdx);
+    const room = other && other.points.length - (other.points === place?.points ? 2 : 1) >= minPoints(other);
+    if (mirrorIdx !== null && mirrorIdx !== pointIndex && room) {
       const hi = Math.max(pointIndex, mirrorIdx);
       const lo = Math.min(pointIndex, mirrorIdx);
       const okHi = this.deletePoint(panel, hi);
@@ -4630,15 +4934,12 @@ export class PatternEditor2D {
     if (!panel) return;
     if (panel.id !== this.selectedPanelId) this.selectPanel(panel.id);
     this.selectedPointIndex = null;
-    this.selectedEdge = { ...hit, count: panel.points.length };
+    this.selectedEdge = { ...hit, count: allPoints(panel).length };
     this.curveEdge(this.findPanel(hit.panelId) ?? panel, hit.edgeIndex);
   };
 
   private toggleEdgeCurve(panel: PatternPanel, edgeIndex: number): void {
-    const count = panel.points.length;
-    if (count < 3) return;
-    const a = panel.points[modIndex(edgeIndex, count)];
-    const b = panel.points[modIndex(edgeIndex + 1, count)];
+    const [a, b] = this.edgeEnds(panel, edgeIndex) ?? [];
     if (!a || !b) return;
 
     if (a.outHandle || b.inHandle) {
@@ -4691,18 +4992,25 @@ export class PatternEditor2D {
   }
 
   private deletePoint(panel: PatternPanel, pointIndex: number): boolean {
-    if (panel.points.length <= 3) return false;
-    if (pointIndex < 0 || pointIndex >= panel.points.length) return false;
-    const before = modIndex(pointIndex - 1, panel.points.length);
-    const [first, second] = [before, pointIndex].map((edge) => edgePath(panel.points, edge).length);
-    const [a, b] = [panel.points[before]!, panel.points[pointIndex]!];
-    if (a.edge || b.edge) a.edge = joinMarks(a.edge, first!, b.edge, second!);
-    panel.points.splice(pointIndex, 1);
+    const place = placeOf(panel, pointIndex);
+    if (!place || place.points.length <= minPoints(place) || !this.canChangePoints(panel, pointIndex)) return false;
+    const { points, index } = place;
+    const count = panel.points.length;
+    // The edge from this point goes, or the one to it if this is the end of an open line.
+    const removed = edgeEnd(panel, pointIndex) === null ? pointIndex - 1 : pointIndex;
+    const before = modIndex(index - 1, points.length);
+    const [a, b] = [points[before]!, points[index]!];
+    if (a.edge || b.edge) {
+      a.edge = joinMarks(a.edge, edgePath(points, before).length, b.edge, edgePath(points, index).length);
+    }
+    points.splice(index, 1);
+    if (place.line && !place.line.closed) {
+      delete points[0]!.inHandle;
+      delete points.at(-1)!.outHandle;
+    }
 
     // Drop seams on the removed edge, shift higher edge indices down
-    this.remapEdges(panel, panel.points.length + 1, (edge) =>
-      edge === pointIndex ? null : edge > pointIndex ? edge - 1 : edge,
-    );
+    this.remapEdges(panel, count, (edge) => (edge === removed ? null : edge > pointIndex ? edge - 1 : edge));
     if (this.pendingSeam && this.pendingSeam.panelId === panel.id) {
       this.pendingSeam = null;
     }
@@ -4715,12 +5023,11 @@ export class PatternEditor2D {
     t: number,
   ): boolean {
     const count = panel.points.length;
-    if (count < 2) return false;
+    const place = placeOf(panel, edgeIndex);
     const clampedT = clamp(t, 0.001, 0.999);
     const segment = this.segment(panel, edgeIndex);
-    const a = panel.points[modIndex(edgeIndex, count)];
-    const b = panel.points[modIndex(edgeIndex + 1, count)];
-    if (!a || !b) return false;
+    const [a, b] = this.edgeEnds(panel, edgeIndex) ?? [];
+    if (!place || !a || !b || !this.canChangePoints(panel, edgeIndex)) return false;
 
     const split = cubicPoint(segment, clampedT);
     const newPoint: PatternPoint = {
@@ -4764,7 +5071,7 @@ export class PatternEditor2D {
     }
 
     const insertAt = edgeIndex + 1;
-    panel.points.splice(insertAt, 0, newPoint);
+    place.points.splice(place.index + 1, 0, newPoint);
 
     this.remapEdges(panel, count, (edge) => (edge >= insertAt ? edge + 1 : edge));
     if (this.pendingSeam && this.pendingSeam.panelId === panel.id) {
@@ -4790,12 +5097,12 @@ export class PatternEditor2D {
     }
 
     if (event.key === 'Backspace' || event.key === 'Delete') {
-      if (this.tool === 'draw' && this.draftPoints.length > 0) {
+      if (this.draftPoints.length > 0) {
         event.preventDefault();
         this.undoDraftPoint();
         return;
       }
-      if (this.tool === 'select' && (this.deleteSelectedPoint() || this.deleteSelectedMark())) {
+      if (this.tool === 'select' && (this.deleteSelectedPoint() || this.deleteSelectedMark() || this.deleteInnerLine())) {
         event.preventDefault();
         return;
       }
@@ -4807,7 +5114,7 @@ export class PatternEditor2D {
       return;
     }
 
-    if (event.key === 'Enter' && this.tool === 'draw') {
+    if (event.key === 'Enter' && (this.tool === 'draw' || this.tool === 'line')) {
       event.preventDefault();
       this.finishDraft();
       return;

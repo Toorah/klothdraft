@@ -1,5 +1,5 @@
 // Changed from upstream Atelier 3D: handleType in PatternPoint; seamLines in GarmentMeshData; mirrorId and mirrorTurn in PatternPanel; rotationX, rotationZ, moved, turn and shift in PanelPlacement; SheetReference;
-// sewing marks (Dart, EdgeMarks) and grain.
+// sewing marks (Dart, EdgeMarks) and grain; InnerLine.
 // Shared domain contracts for Atelier 3D (OSS CLO 3D alternative powered by NeDO WebGPU)
 
 export interface Vec2 {
@@ -46,6 +46,15 @@ export interface PatternPoint {
   edge?: EdgeMarks;
 }
 
+/** A line drawn inside a piece, which edges can be sewn to. */
+export interface InnerLine {
+  points: PatternPoint[];
+  /** The last point is joined to the first. */
+  closed?: boolean;
+  /** Cut out of the piece; a dart is then sewn shut. Only on a closed line. See pattern/holes.ts. */
+  cut?: 'hole' | 'dart';
+}
+
 export type PlacementZone = 'front' | 'back' | 'left' | 'right' | 'flat';
 
 /** 3D initial placement of a 2D pattern panel around the dress form (in meters). */
@@ -69,6 +78,7 @@ export interface PatternPanel {
   id: string;
   name: string;
   points: PatternPoint[]; // closed CCW loop in cm
+  lines?: InnerLine[];
   fabricId: string;
   /** 2D canvas offset (cm) so panels don't overlap on the 2D drafting table. */
   canvasOffset: Vec2;
@@ -87,7 +97,8 @@ export interface PatternPanel {
 export interface Seam {
   id: string;
   panelA: string;
-  edgeA: number; // index into panelA.points (segment from edgeA -> (edgeA+1)%len)
+  /** Edge of the outline (from point edgeA to the next one) or of an inner line; numbered as in pattern/innerLines.ts. */
+  edgeA: number;
   panelB: string;
   edgeB: number;
   /** Reverse direction along edgeB so seams don't twist. */

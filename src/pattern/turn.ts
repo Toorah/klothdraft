@@ -1,6 +1,7 @@
 // Turning and scaling pieces on the 2D table, and what the body sees of that.
+import { mapLines, setLines } from './innerLines';
 import { transformDarts } from './marks';
-import type { PatternPanel, PatternPoint, Vec2 } from '../types';
+import type { PanelPlacement, PatternPanel, PatternPoint, Vec2 } from '../types';
 
 /** Turn an outline around (0, 0) and scale it; a positive angle (radians) is counter-clockwise. */
 export function turnPoints(points: PatternPoint[], angle: number, scale = 1): PatternPoint[] {
@@ -19,7 +20,16 @@ export function turnPoints(points: PatternPoint[], angle: number, scale = 1): Pa
 
 /** The outline as it is put on the body: without the turns made in 2D after the piece was placed by hand. */
 export function bodyOutline({ points, placement }: PatternPanel): PatternPoint[] {
-  const { turn, shift } = placement;
+  return toBody(points, placement);
+}
+
+/** The piece with its outline and inner lines as they are put on the body. */
+export function bodyPiece(panel: PatternPanel): PatternPanel {
+  const onBody = (points: PatternPoint[]) => toBody(points, panel.placement);
+  return { ...panel, points: onBody(panel.points), lines: mapLines(panel.lines, onBody) };
+}
+
+function toBody(points: PatternPoint[], { turn, shift }: PanelPlacement): PatternPoint[] {
   const outline = turn ? turnPoints(points, -turn) : points;
   return shift ? outline.map((p) => ({ ...p, x: p.x + shift.x, y: p.y + shift.y })) : outline;
 }
@@ -28,7 +38,9 @@ export function bodyOutline({ points, placement }: PatternPanel): PatternPoint[]
 export function recenterPanel(panel: PatternPanel, center: Vec2): void {
   const { turn = 0, shift = { x: 0, y: 0 } } = panel.placement;
   const [onBody] = turnPoints([center], -turn);
-  panel.points = panel.points.map((p) => ({ ...p, x: p.x - center.x, y: p.y - center.y }));
+  const move = (points: PatternPoint[]) => points.map((p) => ({ ...p, x: p.x - center.x, y: p.y - center.y }));
+  panel.points = move(panel.points);
+  setLines(panel, mapLines(panel.lines, move));
   panel.canvasOffset = { x: panel.canvasOffset.x + center.x, y: panel.canvasOffset.y + center.y };
   panel.placement = { ...panel.placement, shift: { x: shift.x + onBody!.x, y: shift.y + onBody!.y } };
 }

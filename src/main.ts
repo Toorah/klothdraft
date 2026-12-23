@@ -1195,6 +1195,7 @@ async function main(): Promise<void> {
     if (e.key >= '1' && e.key <= '4') setMode(modeButtons[Number(e.key) - 1]!.dataset.mode as WorkspaceMode);
     else if (e.key === 'v' || e.key === 'V') setTool('select');
     else if (e.key === 'p' || e.key === 'P') setTool('draw');
+    else if (e.key === 'b' || e.key === 'B') setTool('line');
     else if (e.key === 's' || e.key === 'S') setTool('seam');
     else if (e.key === 'c' || e.key === 'C') setTool('curve');
     else if ((e.key === 'r' || e.key === 'R') && getProject().reference) setTool('sheet');

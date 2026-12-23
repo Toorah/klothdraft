@@ -1,6 +1,8 @@
 // Sewing marks: seam allowance, darts and notches belong to an edge (PatternPoint.edge), the grain direction to the
 // piece. Positions along an edge are fractions of its length, so they keep their place when the piece changes.
 import type { Dart, EdgeMarks, PatternPanel, PatternPoint, Vec2 } from '../types';
+import { dartTips } from './holes';
+import { allEdges, allPoints, edgeEnd, placeOf } from './innerLines';
 import { curvePoint, edgeCurve, polygonCentroid } from './curve';
 
 export const MARK_KINDS = ['allowance', 'darts', 'notches', 'grain'] as const;
@@ -28,8 +30,8 @@ export interface EdgePath {
   length: number;
 }
 
-export function edgePath(points: PatternPoint[], edge: number): EdgePath {
-  const curve = edgeCurve(points[edge]!, points[(edge + 1) % points.length]!);
+export function edgePath(points: PatternPoint[], edge: number, end = (edge + 1) % points.length): EdgePath {
+  const curve = edgeCurve(points[edge]!, points[end]!);
   const steps = curve.curved ? 64 : 1;
   const path: Vec2[] = [curve.p0];
   const at = [0];
@@ -286,10 +288,25 @@ export function cutLine(points: PatternPoint[]): Vec2[] {
 /* Drawing */
 
 export interface MarkLine {
-  kind: MarkKind;
+  kind: MarkKind | 'line';
   points: Vec2[];
   dashed?: boolean;
   closed?: boolean;
+}
+
+/** The lines inside a piece, for printing and exports. Holes and the sides of darts are solid, the middle of a dart dashed. */
+export function innerLinePaths(panel: PatternPanel): MarkLine[] {
+  const points = allPoints(panel);
+  const edges = allEdges(panel).slice(panel.points.length);
+  const middles = (panel.lines ?? []).filter((line) => line.cut === 'dart').map(({ points: p }) => dartTips(p).map((i) => p[i]!));
+  return [
+    ...edges.map((edge): MarkLine => ({
+      kind: 'line',
+      points: edgePath(points, edge, edgeEnd(panel, edge)!).points,
+      dashed: !placeOf(panel, edge)!.line!.cut,
+    })),
+    ...middles.map((middle): MarkLine => ({ kind: 'line', points: middle, dashed: true })),
+  ];
 }
 
 /** All marks of the given kinds as lines, in the piece's own coordinates. */
