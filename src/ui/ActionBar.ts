@@ -116,7 +116,7 @@ export class ActionBar {
         });
       } else {
         this.button('Add mirror', () => editor.addLinkedMirror(), {
-          title: 'Add a mirrored piece that follows every change to this one',
+          title: 'Add a mirrored piece whose shape follows this one. Seams, fabric and 3D position stay separate',
         });
       }
       this.button('Delete', () => editor.deleteSelectedPanel());
