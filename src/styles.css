@@ -390,7 +390,8 @@ kbd { color: var(--muted); font: inherit; white-space: nowrap; }
 .turn-tablet .turn-icon { width: 96px; height: 96px; margin-top: 24px; color: var(--accent); }
 .turn-tablet h2 { font-size: 28px; }
 .turn-tablet p { color: var(--muted); font-size: 18px; line-height: 1.45; }
-@media (orientation: portrait) {
+/* The second condition is about the screen: a narrow window on a sideways tablet is upright too. */
+@media (orientation: portrait) and (max-device-aspect-ratio: 1/1) {
   [data-layout="tablet"] .turn-tablet { display: flex; }
 }
 
@@ -399,6 +400,13 @@ kbd { color: var(--muted); font: inherit; white-space: nowrap; }
   .desktop-only, .menu-item kbd { display: none; }
   /* The Details tab has the same actions. */
   .panel-open[data-tab="details"] > .action-bar:not(.steps) { display: none; }
+}
+/* Tablet in a narrow window, such as a split screen: icons only. */
+@media (width < 1100px) {
+  [data-layout="tablet"] {
+    .topbar .brand-name span, .labelled span, #btn-finger span { display: none; }
+    .labelled, #btn-finger { width: var(--control); padding: 0; }
+  }
 }
 
 /* Desktop: smaller controls; keys, tooltips and menus stand in for some buttons and labels. */
@@ -424,4 +432,17 @@ kbd { color: var(--muted); font: inherit; white-space: nowrap; }
   .fabric-list .fabric-use { min-height: 32px; padding-block: 2px; }
   .fabric-list .fabric-check { display: none; } /* the row is highlighted */
   .fabric-list .fabric-text { display: flex; align-items: center; justify-content: space-between; gap: 8px; white-space: nowrap; }
+}
+
+/* Narrow window: the tabs and the side panel get a row of their own. */
+@media (width < 860px) {
+  [data-layout] {
+    .topbar { flex-wrap: wrap; height: auto; }
+    .menubar .menu-trigger { padding: 0 6px; }
+    .topbar-end { min-height: calc(var(--control) + 5px); }
+    .tabbar { order: 1; flex: 0 0 100%; margin-left: 0; border-left: 0; border-top: 1px solid var(--border); }
+    .tab { min-height: var(--control); }
+    .workspace { grid-template-areas: "tools two three three" "tools bar three three" "panel panel panel panel"; grid-template-rows: minmax(0, 1fr) auto auto; }
+    .side-panel { width: auto; height: 40vh; border-left: 0; border-top: 1px solid var(--border); }
+  }
 }

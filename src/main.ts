@@ -192,11 +192,14 @@ async function main(): Promise<void> {
     d.querySelector('.menu-trigger')?.setAttribute('aria-expanded', String(open));
   };
   const closeMenus = () => dropdowns.forEach((d) => setMenuOpen(d, false));
+  let openedByPointing: HTMLElement | null = null;
   for (const dd of dropdowns) {
     const trigger = dd.querySelector<HTMLButtonElement>('.menu-trigger');
     trigger?.addEventListener('click', (e) => {
       e.stopPropagation();
-      const wasOpen = dd.classList.contains('open');
+      // A click on the name of a menu that pointing has just opened leaves it open.
+      const wasOpen = dd.classList.contains('open') && openedByPointing !== dd;
+      openedByPointing = null;
       closeMenus();
       if (!wasOpen) setMenuOpen(dd, true);
     });
@@ -206,6 +209,7 @@ async function main(): Promise<void> {
       if (!dd.closest('.menubar')?.querySelector('.dropdown.open')) return;
       closeMenus();
       setMenuOpen(dd, true);
+      openedByPointing = dd;
     });
     dd.querySelector('.dropdown-menu')?.addEventListener('click', (e) => {
       e.stopPropagation();
