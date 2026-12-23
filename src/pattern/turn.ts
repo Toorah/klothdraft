@@ -10,6 +10,7 @@ export function turnPoints(points: PatternPoint[], angle: number, scale = 1): Pa
     const point: PatternPoint = turn(source);
     if (source.inHandle) point.inHandle = turn(source.inHandle);
     if (source.outHandle) point.outHandle = turn(source.outHandle);
+    if (source.handleType) point.handleType = source.handleType;
     return point;
   });
 }

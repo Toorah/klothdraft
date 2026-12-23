@@ -1,5 +1,5 @@
 // Changed from upstream Atelier 3D: reads the mirrorId and mirrorTurn of linked mirrored pieces; saves only the added fabrics a project uses;
-// reads the reference sheet and tilted placements.
+// reads the reference sheet, tilted placements and point types.
 // Local autosave persistence for Atelier 3D garment projects.
 //
 // The on-disk format is a plain GarmentProject with a top-level `version`
@@ -85,6 +85,10 @@ function parsePatternPoint(value: unknown): PatternPoint | null {
     const inHandle = parseVec2(value.inHandle);
     if (!inHandle) return null;
     point.inHandle = inHandle;
+  }
+
+  if (point.inHandle && point.outHandle && (value.handleType === 'smooth' || value.handleType === 'symmetric')) {
+    point.handleType = value.handleType;
   }
 
   return point;
