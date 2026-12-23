@@ -1,10 +1,11 @@
 // Changed from upstream Atelier 3D: two-finger pan/pinch; touch taps act on release; seam colours moved to seamColors.ts;
 // reverse button for sewn edges; optional snapping; linked mirrored pieces; colours and font come from theme.css;
 // hints moved out of the canvas; finger and pen rules; selectable edges; public actions for ActionBar.ts;
-// reference sheet behind the pieces, sized with a reference line.
+// reference sheet behind the pieces, sized with a reference line; rotating, scaling and choosing several pieces.
 import type { FabricPreset, PatternPanel, PatternPoint, PlacementZone, Seam, SheetReference, Vec2 } from '../types';
 import { placementRotation, rotate } from '../pattern/placement';
 import { findTwin, mirrorEdge, mirrorPoints, placeTwin, syncTwin } from '../pattern/mirrorLink';
+import { bodyOutline, levelTurn, recenterPanel, turnPoints } from '../pattern/turn';
 import { scaleSheetToLine, sheetSize, CM_PER_POINT } from '../pattern/reference';
 import { seamColor } from '../pattern/seamColors';
 import { SheetLayer } from './SheetLayer';
@@ -28,11 +29,13 @@ export interface PatternEditorCallbacks {
 /** What is picked in the editor, for the action bar. */
 export interface EditorContext {
   tool: EditorTool;
+  /** Number of chosen pieces while several can be chosen, otherwise null. */
+  group: number | null;
   draftPoints: number;
   canFinish: boolean;
   piece: { name: string; linked: boolean; zone: PlacementZone } | null;
   point: { curved: boolean; canDelete: boolean } | null;
-  edge: { curved: boolean; length: string } | null;
+  edge: { curved: boolean; length: string; level: boolean } | null;
   seam: { picked: number; other: number; sewn: boolean; multi: boolean };
   /** `line` is the length of the finished reference line in cm, `started` is true once it has a first point. */
   sheet: { size: string; page: number; pageCount: number; hidden: boolean; started: boolean; line: number | null } | null;
@@ -76,7 +79,10 @@ interface PanelDrag {
   kind: 'panel';
   panelId: string;
   startWorld: Vec2;
-  startOffset: Vec2;
+  /** 2D position of every piece that moves along, by id. */
+  startOffsets: Map<string, Vec2>;
+  /** Pressed while already chosen in a group, so a tap takes it out again. */
+  tapRemoves: boolean;
   moved: boolean;
 }
 
@@ -100,6 +106,22 @@ interface HandleDrag {
   which: 'in' | 'out';
   grabDX: number;
   grabDY: number;
+  moved: boolean;
+}
+
+/** The chosen pieces before they are rotated or scaled together around `pivot`, each centred on its middle. */
+interface TransformStart {
+  pivot: Vec2;
+  pieces: { panelId: string; points: PatternPoint[]; offset: Vec2; bodyTurn: number; mirrorTurn: number }[];
+}
+
+interface TransformDrag extends TransformStart {
+  kind: 'rotate' | 'scale';
+  /** Where the pointer started, seen from the pivot (cm). */
+  from: Vec2;
+  /** Angle in radians, counter-clockwise. */
+  angle: number;
+  scale: number;
   moved: boolean;
 }
 
@@ -141,7 +163,7 @@ interface LineDrag {
   kind: 'line';
 }
 
-type DragState = NoDrag | TapDrag | LineDrag | PanDrag | VertexDrag | HandleDrag | PanelDrag;
+type DragState = NoDrag | TapDrag | LineDrag | PanDrag | VertexDrag | HandleDrag | PanelDrag | TransformDrag;
 
 const RULER_TOP = 24;
 const RULER_LEFT = 40;
@@ -155,6 +177,16 @@ const DRAG_START: Record<string, number> = { mouse: 2, pen: 5, touch: 8 };
 /** Snap distances in screen pixels, so zooming in gives finer control. */
 const SNAP_POINT_RADIUS = 10;
 const SNAP_LINE_RADIUS = 7;
+/** Rotation handle: distance above the piece and size, in screen pixels. */
+const ROTATE_OFFSET = 60;
+const HANDLE_RADIUS = 11;
+/** Scale handle: distance from the bottom right corner. */
+const SCALE_OFFSET = 26;
+/** Rotation step with snapping on or Shift held (degrees). */
+const ROTATE_STEP = 15;
+const SCALE_STEP = 0.05;
+const SCALE_MIN = 0.1;
+const SCALE_MAX = 10;
 /** Gap between the two pieces of a new mirrored pair (cm). */
 const PAIR_GAP = 4;
 
@@ -364,6 +396,7 @@ function clonePanel(panel: PatternPanel): PatternPanel {
   };
   if (panel.pinnedEdges) out.pinnedEdges = panel.pinnedEdges.slice();
   if (panel.mirrorId) out.mirrorId = panel.mirrorId;
+  if (panel.mirrorTurn) out.mirrorTurn = panel.mirrorTurn;
   return out;
 }
 
@@ -424,6 +457,7 @@ export class PatternEditor2D {
   private touchStart: {
     panels: PatternPanel[];
     selectedPanelId: string | null;
+    alsoChosen: string[];
     selectedPointIndex: number | null;
   } | null = null;
   private pointerScreen: ScreenPoint | null = null;
@@ -445,6 +479,9 @@ export class PatternEditor2D {
   private pointerType = 'mouse';
   private pressedAt: ScreenPoint | null = null;
   private multiEdge = false;
+  /** Taps add and remove pieces; the pieces chosen beside the selected one are in `alsoChosen`. */
+  private multiPiece = false;
+  private alsoChosen: string[] = [];
   /** Off: fingers only move the view, and drawing is left to the pen or mouse. */
   fingerEdits = false;
   private symmetryMode = false;
@@ -535,6 +572,8 @@ export class PatternEditor2D {
     this.fabrics = fabrics.map(cloneFabric);
     this.fabricsById = new Map(this.fabrics.map((fabric) => [fabric.id, fabric]));
 
+    if (selectedPanelId !== this.selectedPanelId) this.setMultiPiece(false);
+    this.alsoChosen = this.alsoChosen.filter((id) => this.findPanel(id));
     this.selectedPanelId =
       selectedPanelId && this.panels.some((panel) => panel.id === selectedPanelId)
         ? selectedPanelId
@@ -569,6 +608,7 @@ export class PatternEditor2D {
   public setTool(tool: EditorTool): void {
     if (this.destroyed || this.tool === tool) return;
     this.tool = tool;
+    this.setMultiPiece(false);
     this.multiEdge = false;
     this.sheetLine = [];
     this.draftPoints = [];
@@ -585,7 +625,7 @@ export class PatternEditor2D {
     const bounds = this.contentBounds();
     const padding = 42;
     const left = RULER_LEFT + padding;
-    const top = RULER_TOP + padding;
+    const top = RULER_TOP + ROTATE_OFFSET + 24; // keeps the rotation handle in view
     const right = Math.max(left + 40, this.cssWidth - padding);
     const bottom = Math.max(top + 40, this.cssHeight - 66);
     const availableWidth = Math.max(1, right - left);
@@ -615,11 +655,15 @@ export class PatternEditor2D {
     const panel = this.getSelectedPanel();
     if (!panel || panel.points.length < 2) return;
 
-    const centroid = this.panelCentroidWorld(panel);
-    const localCenterX = centroid.x - panel.canvasOffset.x;
+    this.centerPiece(panel);
     const count = panel.points.length;
 
-    panel.points = mirrorPoints(panel.points, localCenterX);
+    panel.points = mirrorPoints(panel.points);
+    const twin = findTwin(this.panels, panel);
+    for (const piece of twin ? [panel, twin] : [panel]) {
+      if (piece.mirrorTurn) piece.mirrorTurn = -piece.mirrorTurn;
+      if (piece.placement.turn) piece.placement.turn = -piece.placement.turn;
+    }
 
     if (panel.pinnedEdges) {
       panel.pinnedEdges = panel.pinnedEdges.map((edge) => mirrorEdge(edge, count));
@@ -641,6 +685,137 @@ export class PatternEditor2D {
 
     this.pendingSeam = null;
     this.emitChange(true);
+    this.requestRender();
+  }
+
+  /** Rotate the chosen pieces around their shared middle; positive degrees are clockwise. */
+  public rotateSelection(degrees: number): void {
+    if (degrees) this.transformSelection((-degrees * Math.PI) / 180, 1);
+  }
+
+  public scaleSelection(percent: number): void {
+    const scale = percent / 100;
+    if (scale !== 1 && scale >= SCALE_MIN && scale <= SCALE_MAX) this.transformSelection(0, scale);
+  }
+
+  public levelSelectedEdge(): void {
+    const panel = this.getSelectedPanel();
+    const edge = this.pickedEdge();
+    if (!panel || !edge) return;
+    const { p0, p3 } = this.segment(panel, edge.edgeIndex);
+    this.transformSelection(levelTurn(p0, p3), 1);
+  }
+
+  public editRotation(): void {
+    this.openNumberInput(
+      this.screenOf(this.chosenMiddle()),
+      '0',
+      'Degrees to rotate, clockwise; a minus rotates the other way',
+      (degrees) => this.rotateSelection(degrees % 360),
+    );
+  }
+
+  public editScale(): void {
+    this.openNumberInput(
+      this.screenOf(this.chosenMiddle()),
+      '100',
+      'New size in percent of the size now, from 10 to 1000',
+      (percent) => this.scaleSelection(percent),
+    );
+  }
+
+  /** Let taps add and remove pieces. Turning it off keeps only the selected piece. */
+  public setMultiPiece(enabled: boolean): void {
+    this.multiPiece = enabled;
+    this.alsoChosen = [];
+    this.selectedPointIndex = null;
+    this.selectedEdge = null;
+    this.requestRender();
+  }
+
+  private isChosen(panel: PatternPanel): boolean {
+    return panel.id === this.selectedPanelId || this.alsoChosen.includes(panel.id);
+  }
+
+  private chosenPanels(): PatternPanel[] {
+    return this.panels.filter((panel) => this.isChosen(panel));
+  }
+
+  private removeFromGroup(panelId: string): void {
+    if (panelId === this.selectedPanelId) this.selectPanel(this.alsoChosen.shift() ?? null);
+    else this.alsoChosen = this.alsoChosen.filter((id) => id !== panelId);
+  }
+
+  /** Middle of the chosen pieces, weighted by area so that rotating and scaling leave it in place. */
+  private chosenMiddle(): Vec2 {
+    let total = 0;
+    const sum = { x: 0, y: 0 };
+    for (const panel of this.chosenPanels()) {
+      const outline = this.flattenPanel(panel);
+      const area = Math.abs(polygonArea(outline)) || 1e-6;
+      const middle = polygonCentroid(outline);
+      total += area;
+      sum.x += middle.x * area;
+      sum.y += middle.y * area;
+    }
+    return total > 0 ? { x: sum.x / total, y: sum.y / total } : sum;
+  }
+
+  /** Put (0, 0) of a piece, and of its linked piece, in its middle. Nothing moves on the table or the body. */
+  private centerPiece(panel: PatternPanel): void {
+    const world = this.panelCentroidWorld(panel);
+    const center = { x: world.x - panel.canvasOffset.x, y: world.y - panel.canvasOffset.y };
+    recenterPanel(panel, center);
+    const twin = findTwin(this.panels, panel);
+    if (!twin) return;
+    const [twinCenter] = turnPoints([{ x: -center.x, y: center.y }], panel.mirrorTurn ?? 0);
+    recenterPanel(twin, twinCenter!);
+  }
+
+  private startTransform(): TransformStart {
+    const pivot = this.chosenMiddle();
+    const chosen = this.chosenPanels();
+    chosen.forEach((panel) => this.centerPiece(panel));
+    return {
+      pivot,
+      pieces: chosen.map((panel) => ({
+        panelId: panel.id,
+        points: panel.points,
+        offset: panel.canvasOffset,
+        bodyTurn: panel.placement.turn ?? 0,
+        mirrorTurn: panel.mirrorTurn ?? 0,
+      })),
+    };
+  }
+
+  private applyTransform({ pivot, pieces }: TransformStart, angle: number, scale: number): void {
+    for (const start of pieces) {
+      const panel = this.findPanel(start.panelId);
+      if (!panel) continue;
+      const [offset] = turnPoints([{ x: start.offset.x - pivot.x, y: start.offset.y - pivot.y }], angle, scale);
+      panel.points = turnPoints(start.points, angle, scale);
+      panel.canvasOffset = { x: pivot.x + offset!.x, y: pivot.y + offset!.y };
+      if (panel.placement.moved) panel.placement.turn = start.bodyTurn + angle;
+
+      const twin = findTwin(this.panels, panel);
+      if (!twin) continue;
+      // Linked pieces share their size but not their angle, so remember how far they are turned apart.
+      const both = pieces.some((piece) => piece.panelId === twin.id);
+      panel.mirrorTurn = start.mirrorTurn + (both ? 2 * angle : angle);
+      twin.mirrorTurn = panel.mirrorTurn;
+      if (!both) syncTwin(panel, twin);
+    }
+  }
+
+  private transformSelection(angle: number, scale: number): void {
+    if (this.chosenPanels().length === 0) return;
+    this.applyTransform(this.startTransform(), angle, scale);
+    this.finishTransform(scale);
+  }
+
+  /** Pieces placed by hand in 3D do not notice a rotation, so the garment is then left as it is. */
+  private finishTransform(scale: number): void {
+    this.emitChange(scale !== 1 || this.chosenPanels().some((panel) => !panel.placement.moved));
     this.requestRender();
   }
 
@@ -690,6 +865,7 @@ export class PatternEditor2D {
   }
 
   private createTwin(panel: PatternPanel): void {
+    delete panel.mirrorTurn;
     const twin = clonePanel(panel);
     twin.id = makeId('panel');
     twin.name = `${panel.name} (Mirrored)`;
@@ -742,7 +918,8 @@ export class PatternEditor2D {
     } else if (this.pendingSeam || this.pendingSeamB) {
       this.pendingSeam = null;
       this.pendingSeamB = null;
-    } else if (this.selectedPanelId !== null) {
+    } else {
+      this.setMultiPiece(false);
       this.selectPanel(null);
     }
     this.hoverEdge = null;
@@ -841,6 +1018,7 @@ export class PatternEditor2D {
     const edge = this.pickedEdge();
     return {
       tool: this.tool,
+      group: this.multiPiece ? this.chosenPanels().length : null,
       draftPoints: this.draftPoints.length,
       canFinish: this.canFinishDraft(),
       piece: panel
@@ -855,6 +1033,7 @@ export class PatternEditor2D {
           ? {
               curved: this.segment(panel, edge.edgeIndex).curved,
               length: this.edgeLength(panel, edge.edgeIndex).toFixed(1),
+              level: this.isLevel(panel, edge.edgeIndex),
             }
           : null,
       seam: {
@@ -883,6 +1062,11 @@ export class PatternEditor2D {
   private finishedSheetLineLength(): number | null {
     const [a, b] = this.sheetLine;
     return a && b && this.drag.kind !== 'line' ? distance(a, b) : null;
+  }
+
+  private isLevel(panel: PatternPanel, edgeIndex: number): boolean {
+    const { p0, p3 } = this.segment(panel, edgeIndex);
+    return Math.abs(levelTurn(p0, p3)) < 1e-4;
   }
 
   public undoDraftPoint(): boolean {
@@ -1256,7 +1440,7 @@ export class PatternEditor2D {
 
   private drawPanelBase(ctx: CanvasRenderingContext2D, panel: PatternPanel): void {
     if (panel.points.length < 2) return;
-    const selected = panel.id === this.selectedPanelId;
+    const selected = this.isChosen(panel);
     const rgb = this.fabricRgb(panel);
 
     if (!this.buildPanelPath(ctx, panel)) return;
@@ -1294,7 +1478,7 @@ export class PatternEditor2D {
         continue;
       }
 
-      const selected = panel.id === this.selectedPanelId;
+      const selected = this.isChosen(panel);
       const rgb = this.fabricRgb(panel);
 
       ctx.beginPath();
@@ -1321,6 +1505,10 @@ export class PatternEditor2D {
   private drawSelectedPanelOverlay(ctx: CanvasRenderingContext2D): void {
     const panel = this.getSelectedPanel();
     if (!panel) return;
+    if (this.multiPiece) {
+      this.drawTransformHandles(ctx);
+      return;
+    }
     if (this.symmetryMode && this.tool === 'select') {
       const axisWorldX = panel.canvasOffset.x + this.panelSymmetryAxisX(panel);
       const axisScreenX = this.worldToScreenX(axisWorldX);
@@ -1347,6 +1535,134 @@ export class PatternEditor2D {
     }
     this.drawEdgeLengths(ctx, panel);
     this.drawVerticesAndHandles(ctx, panel);
+    if (this.tool === 'select') this.drawTransformHandles(ctx);
+  }
+
+  /** Rotation and scale handles on screen; one that is out of view is left out. */
+  private transformHandles(): { kind: TransformDrag['kind']; at: ScreenPoint; pivot: ScreenPoint }[] {
+    const { drag } = this;
+    if (drag.kind === 'rotate' || drag.kind === 'scale') {
+      const pivot = this.screenOf(drag.pivot);
+      return [{ kind: drag.kind, at: this.pointerScreen ?? pivot, pivot }];
+    }
+    const outline = this.chosenPanels().flatMap((panel) => this.flattenPanel(panel));
+    if (outline.length === 0) return [];
+    const pivot = this.screenOf(this.chosenMiddle());
+    const box = this.boundsOf(outline);
+    const edge = HANDLE_RADIUS + 6;
+    const right = this.worldToScreenX(box.maxX) + SCALE_OFFSET;
+    const bottom = this.worldToScreenY(box.minY) + SCALE_OFFSET;
+    const handles = [
+      {
+        kind: 'rotate' as const,
+        at: { x: pivot.x, y: Math.max(this.worldToScreenY(box.maxY) - ROTATE_OFFSET, RULER_TOP + edge) },
+        pivot,
+      },
+      {
+        kind: 'scale' as const,
+        at: { x: Math.min(right, this.cssWidth - edge), y: Math.min(bottom, this.cssHeight - edge) },
+        pivot,
+      },
+    ];
+    return handles.filter(
+      ({ kind, at }) =>
+        at.x > RULER_LEFT + edge - 1 &&
+        at.x < this.cssWidth - edge + 1 &&
+        at.y > RULER_TOP + edge - 1 &&
+        at.y < this.cssHeight - edge + 1 &&
+        (kind === 'rotate' ? pivot.y - at.y > 40 : at.x - pivot.x > 30 && at.y - pivot.y > 30),
+    );
+  }
+
+  private hitTransformHandle(position: ScreenPoint): TransformDrag['kind'] | null {
+    if (!this.selectedPanelId) return null;
+    const hit = this.transformHandles().find(
+      ({ at }) => Math.hypot(position.x - at.x, position.y - at.y) <= this.reach(HANDLE_RADIUS),
+    );
+    return hit?.kind ?? null;
+  }
+
+  private drawTransformHandles(ctx: CanvasRenderingContext2D): void {
+    const { drag } = this;
+    const active = drag.kind === 'rotate' || drag.kind === 'scale';
+    const hovered = this.pointerScreen && this.hitTransformHandle(this.pointerScreen);
+    ctx.save();
+    for (const { kind, at, pivot } of this.transformHandles()) {
+      if (active) {
+        ctx.setLineDash([4, 3]);
+        ctx.strokeStyle = themeValue('draft-handle-line');
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(pivot.x, pivot.y);
+        ctx.lineTo(at.x, at.y);
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+      const color = themeValue(active || hovered === kind ? 'draft-outline-active' : 'draft-point');
+      ctx.beginPath();
+      ctx.arc(at.x, at.y, HANDLE_RADIUS, 0, Math.PI * 2);
+      ctx.fillStyle = themeValue('draft-point-fill');
+      ctx.fill();
+      ctx.strokeStyle = color;
+      ctx.fillStyle = color;
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+      if (kind === 'rotate') this.drawTurnArrow(ctx, at);
+      else this.drawScaleArrow(ctx, at);
+    }
+    if (active) {
+      const text =
+        drag.kind === 'rotate'
+          ? `${((-drag.angle * 180) / Math.PI).toFixed(1).replace(/^-0\.0$/, '0.0')}°`
+          : `${(drag.scale * 100).toFixed(0)}%`;
+      this.drawHandleValue(ctx, this.pointerScreen ?? this.screenOf(drag.pivot), text);
+    }
+    ctx.restore();
+  }
+
+  /** Clockwise arrow inside the rotation handle. */
+  private drawTurnArrow(ctx: CanvasRenderingContext2D, at: ScreenPoint): void {
+    const r = 5;
+    const end = -0.35;
+    const tip = { x: at.x + r * Math.cos(end), y: at.y + r * Math.sin(end) };
+    ctx.beginPath();
+    ctx.arc(at.x, at.y, r, 0.6, end + Math.PI * 2);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(tip.x + 3, tip.y - 1.5);
+    ctx.lineTo(tip.x - 3, tip.y - 1.5);
+    ctx.lineTo(tip.x + 0.5, tip.y + 3);
+    ctx.closePath();
+    ctx.fill();
+  }
+
+  /** Two-way diagonal arrow inside the scale handle. */
+  private drawScaleArrow(ctx: CanvasRenderingContext2D, at: ScreenPoint): void {
+    ctx.beginPath();
+    ctx.moveTo(at.x - 4.5, at.y - 4.5);
+    ctx.lineTo(at.x + 4.5, at.y + 4.5);
+    for (const end of [-4.5, 4.5]) {
+      const back = -Math.sign(end) * 4;
+      ctx.moveTo(at.x + end + back, at.y + end);
+      ctx.lineTo(at.x + end, at.y + end);
+      ctx.lineTo(at.x + end, at.y + end + back);
+    }
+    ctx.stroke();
+  }
+
+  private drawHandleValue(ctx: CanvasRenderingContext2D, at: ScreenPoint, text: string): void {
+    ctx.font = this.uiFont(13, 600);
+    const width = ctx.measureText(text).width + 14;
+    const y = at.y < RULER_TOP + 50 ? at.y + 34 : at.y - 34;
+    roundedRectPath(ctx, at.x - width / 2, y - 11, width, 22, 8);
+    ctx.fillStyle = themeValue('draft-label-bg');
+    ctx.fill();
+    ctx.strokeStyle = themeValue('draft-label-border');
+    ctx.stroke();
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = themeValue('draft-label-text');
+    ctx.fillText(text, at.x, y + 0.5);
   }
 
   private drawEdgeLengths(ctx: CanvasRenderingContext2D, panel: PatternPanel): void {
@@ -2391,6 +2707,7 @@ export class PatternEditor2D {
       ? {
           panels: this.panels.map(clonePanel),
           selectedPanelId: this.selectedPanelId,
+          alsoChosen: [...this.alsoChosen],
           selectedPointIndex: this.selectedPointIndex,
         }
       : null;
@@ -2437,9 +2754,10 @@ export class PatternEditor2D {
     this.pointerScreen = null;
     this.hoverEdge = null;
     if (touchStart) {
-      if (drag.kind === 'vertex' || drag.kind === 'handle' || drag.kind === 'panel') {
+      if (drag.kind === 'vertex' || drag.kind === 'handle' || drag.kind === 'panel' || drag.kind === 'rotate' || drag.kind === 'scale') {
         this.panels = touchStart.panels;
       }
+      this.alsoChosen = touchStart.alsoChosen;
       this.selectPanel(touchStart.selectedPanelId);
       this.selectedPointIndex = touchStart.selectedPointIndex;
     }
@@ -2485,20 +2803,39 @@ export class PatternEditor2D {
   }
 
   private openEdgeLengthEditor(hit: EdgeLabelHit): void {
+    this.openNumberInput(
+      { x: hit.x + hit.w / 2, y: hit.y + hit.h / 2 },
+      hit.length.toFixed(1),
+      'Edge length in cm',
+      (length) => {
+        const panel = this.findPanel(hit.panelId);
+        if (length >= 0.5 && length <= 500 && panel && this.setEdgeLength(panel, hit.edgeIndex, length)) {
+          this.emitChange(true);
+          this.requestRender();
+        }
+      },
+    );
+  }
+
+  private openNumberInput(
+    center: ScreenPoint,
+    value: string,
+    label: string,
+    apply: (value: number) => void,
+  ): void {
     this.closeEdgeLengthEditor();
     const input = document.createElement('input');
     input.type = 'text';
     input.inputMode = 'decimal';
-    input.value = hit.length.toFixed(1);
-    input.setAttribute('aria-label', 'Edge length in cm');
+    input.value = value;
+    input.title = label;
+    input.setAttribute('aria-label', label);
     const w = 88;
     const h = this.pointerType === 'mouse' ? 28 : 44;
-    const cx = hit.x + hit.w / 2;
-    const cy = hit.y + hit.h / 2;
     Object.assign(input.style, {
       position: 'absolute',
-      left: `${Math.round(clamp(cx - w / 2, 4, Math.max(4, this.cssWidth - w - 4)))}px`,
-      top: `${Math.round(clamp(cy - h / 2, 4, Math.max(4, this.cssHeight - h - 4)))}px`,
+      left: `${Math.round(clamp(center.x - w / 2, 4, Math.max(4, this.cssWidth - w - 4)))}px`,
+      top: `${Math.round(clamp(center.y - h / 2, 4, Math.max(4, this.cssHeight - h - 4)))}px`,
       width: `${w}px`,
       height: `${h}px`,
       padding: '0 6px',
@@ -2518,16 +2855,9 @@ export class PatternEditor2D {
     const commit = () => {
       if (finished) return;
       finished = true;
-      const raw = input.value.replace(/cm/gi, '').trim();
-      const parsed = Number.parseFloat(raw.replace(',', '.'));
+      const parsed = Number.parseFloat(input.value.trim().replace(',', '.'));
       this.closeEdgeLengthEditor();
-      if (Number.isFinite(parsed) && parsed >= 0.5 && parsed <= 500) {
-        const panel = this.findPanel(hit.panelId);
-        if (panel && this.setEdgeLength(panel, hit.edgeIndex, parsed)) {
-          this.emitChange(true);
-          this.requestRender();
-        }
-      }
+      if (Number.isFinite(parsed)) apply(parsed);
       this.canvas.focus({ preventScroll: true });
     };
     const cancel = () => {
@@ -2617,7 +2947,9 @@ export class PatternEditor2D {
   }
 
   private handleSelectPointerDown(event: PointerEvent, position: ScreenPoint): void {
-    const selected = this.getSelectedPanel();
+    if (event.shiftKey && !this.multiPiece && this.hitPanelAt(position.x, position.y)) this.setMultiPiece(true);
+    // While choosing several pieces, taps only choose; points and edges are left alone.
+    const selected = this.multiPiece ? undefined : this.getSelectedPanel();
 
     if (selected) {
       const vertexIndex = this.hitVertex(selected, position.x, position.y);
@@ -2683,6 +3015,24 @@ export class PatternEditor2D {
       }
     }
 
+    const handle = this.hitTransformHandle(position);
+    if (handle) {
+      const world = this.screenToWorld(position.x, position.y);
+      const start = this.startTransform();
+      this.capturePointer(event);
+      this.drag = {
+        ...start,
+        kind: handle,
+        from: { x: world.x - start.pivot.x, y: world.y - start.pivot.y },
+        angle: 0,
+        scale: 1,
+        moved: false,
+      };
+      this.canvas.style.cursor = 'grabbing';
+      this.requestRender();
+      return;
+    }
+
     const labelHit = this.hitEdgeLabel(position.x, position.y);
     if (labelHit) {
       event.preventDefault();
@@ -2699,23 +3049,25 @@ export class PatternEditor2D {
     this.selectedEdge = null;
     const panel = this.hitPanelAt(position.x, position.y);
     if (panel) {
-      if (panel.id !== this.selectedPanelId) {
-        this.selectPanel(panel.id);
-      }
+      const tapRemoves = this.multiPiece && this.isChosen(panel);
+      if (!this.multiPiece || !this.selectedPanelId) this.selectPanel(panel.id);
+      else if (!tapRemoves) this.alsoChosen.push(panel.id);
       const world = this.screenToWorld(position.x, position.y);
       this.capturePointer(event);
       this.drag = {
         kind: 'panel',
         panelId: panel.id,
         startWorld: world,
-        startOffset: { x: panel.canvasOffset.x, y: panel.canvasOffset.y },
+        startOffsets: new Map(this.chosenPanels().map((p) => [p.id, p.canvasOffset])),
+        tapRemoves,
         moved: false,
       };
       this.canvas.style.cursor = 'grabbing';
+      this.requestRender();
       return;
     }
 
-    if (this.selectedPanelId !== null) {
+    if (!this.multiPiece) {
       this.selectPanel(null);
     }
     this.beginPan(event, position);
@@ -2873,10 +3225,12 @@ export class PatternEditor2D {
     panelB: PatternPanel,
     edgeB: number,
   ): boolean {
-    const a0 = panelA.points[modIndex(edgeA, panelA.points.length)];
-    const a1 = panelA.points[modIndex(edgeA + 1, panelA.points.length)];
-    const b0 = panelB.points[modIndex(edgeB, panelB.points.length)];
-    const b1 = panelB.points[modIndex(edgeB + 1, panelB.points.length)];
+    const pointsA = bodyOutline(panelA);
+    const pointsB = bodyOutline(panelB);
+    const a0 = pointsA[modIndex(edgeA, pointsA.length)];
+    const a1 = pointsA[modIndex(edgeA + 1, pointsA.length)];
+    const b0 = pointsB[modIndex(edgeB, pointsB.length)];
+    const b1 = pointsB[modIndex(edgeB + 1, pointsB.length)];
     if (!a0 || !a1 || !b0 || !b1) return true;
     const A0 = this.mapPoint3D(panelA, a0);
     const A1 = this.mapPoint3D(panelA, a1);
@@ -3047,7 +3401,7 @@ export class PatternEditor2D {
     if (drag.kind === 'pan' && event.pointerType === 'touch') this.pointerScreen = null;
     else this.pointerScreen = position;
 
-    if ((drag.kind === 'vertex' || drag.kind === 'handle' || drag.kind === 'panel') && !drag.moved) {
+    if ((drag.kind === 'vertex' || drag.kind === 'handle' || drag.kind === 'panel' || drag.kind === 'rotate' || drag.kind === 'scale') && !drag.moved) {
       // A press that barely moves only selects, so tapping a point never nudges it.
       const travel = pressedAt ? Math.hypot(position.x - pressedAt.x, position.y - pressedAt.y) : Infinity;
       if (travel < (DRAG_START[event.pointerType] ?? 0)) return;
@@ -3144,17 +3498,40 @@ export class PatternEditor2D {
       return;
     }
 
-    if (this.drag.kind === 'panel') {
-      const panel = this.findPanel(this.drag.panelId);
-      if (panel) {
-        const world = this.screenToWorld(position.x, position.y);
-        panel.canvasOffset = {
-          x: this.drag.startOffset.x + (world.x - this.drag.startWorld.x),
-          y: this.drag.startOffset.y + (world.y - this.drag.startWorld.y),
-        };
-        this.drag.moved = true;
-        this.requestRender();
+    if (this.drag.kind === 'rotate' || this.drag.kind === 'scale') {
+      const change = this.drag;
+      const { pivot, from } = change;
+      const world = this.screenToWorld(position.x, position.y);
+      const to = { x: world.x - pivot.x, y: world.y - pivot.y };
+      const stepped = this.snapping || event.shiftKey;
+      if (change.kind === 'rotate') {
+        const turned = Math.atan2(to.y, to.x) - Math.atan2(from.y, from.x);
+        const step = (ROTATE_STEP * Math.PI) / 180;
+        const angle = stepped ? Math.round(turned / step) * step : turned;
+        change.angle = Math.atan2(Math.sin(angle), Math.cos(angle)); // -180 to 180 degrees
+      } else {
+        const scale = (to.x * from.x + to.y * from.y) / (from.x * from.x + from.y * from.y);
+        const step = stepped ? SCALE_STEP : 0.01;
+        change.scale = clamp(Math.round(scale / step) * step, SCALE_MIN, SCALE_MAX);
       }
+      this.applyTransform(change, change.angle, change.scale);
+      change.moved = true;
+      this.requestRender();
+      return;
+    }
+
+    if (this.drag.kind === 'panel') {
+      const world = this.screenToWorld(position.x, position.y);
+      for (const [id, offset] of this.drag.startOffsets) {
+        const panel = this.findPanel(id);
+        if (!panel) continue;
+        panel.canvasOffset = {
+          x: offset.x + (world.x - this.drag.startWorld.x),
+          y: offset.y + (world.y - this.drag.startWorld.y),
+        };
+      }
+      this.drag.moved = true;
+      this.requestRender();
       return;
     }
 
@@ -3171,7 +3548,7 @@ export class PatternEditor2D {
       this.canvas.style.cursor = 'crosshair';
       return;
     }
-    const selected = this.getSelectedPanel();
+    const selected = this.multiPiece ? undefined : this.getSelectedPanel();
     if (selected) {
       if (this.hitHandle(selected, position.x, position.y)) {
         this.canvas.style.cursor = 'grab';
@@ -3182,13 +3559,17 @@ export class PatternEditor2D {
         return;
       }
     }
+    if (this.hitTransformHandle(position)) {
+      this.canvas.style.cursor = 'grab';
+      return;
+    }
     if (this.hitEdgeLabel(position.x, position.y)) {
       this.canvas.style.cursor = 'text';
       return;
     }
     const panel = this.hitPanelAt(position.x, position.y);
     if (panel) {
-      this.canvas.style.cursor = panel.id === this.selectedPanelId ? 'move' : 'pointer';
+      this.canvas.style.cursor = this.isChosen(panel) ? 'move' : 'pointer';
       return;
     }
     this.canvas.style.cursor = 'default';
@@ -3211,7 +3592,9 @@ export class PatternEditor2D {
       this.requestRender();
       return;
     }
-    if (drag.kind === 'panel' && !drag.moved) {
+    if (drag.kind === 'panel' && !drag.moved && this.multiPiece) {
+      if (drag.tapRemoves) this.removeFromGroup(drag.panelId);
+    } else if (drag.kind === 'panel' && !drag.moved) {
       const panel = this.findPanel(drag.panelId);
       const hit =
         panel && this.nearestEdgeInPanel(panel, position.x, position.y, this.reach(EDGE_HIT_RADIUS));
@@ -3254,7 +3637,9 @@ export class PatternEditor2D {
       this.activePointerId = null;
     }
 
-    if (drag.kind === 'vertex' || drag.kind === 'handle') {
+    if (drag.kind === 'rotate' || drag.kind === 'scale') {
+      if (drag.moved) this.finishTransform(drag.scale);
+    } else if (drag.kind === 'vertex' || drag.kind === 'handle') {
       if (drag.moved) this.emitChange(true);
     } else if (drag.kind === 'panel') {
       if (drag.moved) this.emitChange(false);
@@ -3295,7 +3680,7 @@ export class PatternEditor2D {
   }
 
   private handleDoubleClick = (event: MouseEvent): void => {
-    if (this.destroyed || this.tool !== 'select') return;
+    if (this.destroyed || this.tool !== 'select' || this.multiPiece) return;
     event.preventDefault();
     if (this.pointerType === 'touch' && !this.fingerEdits) return;
     const position = this.eventScreenPosition(event);
@@ -3374,7 +3759,7 @@ export class PatternEditor2D {
   }
 
   private handleContextMenu = (event: MouseEvent): void => {
-    if (this.destroyed || this.tool !== 'select') return;
+    if (this.destroyed || this.tool !== 'select' || this.multiPiece) return;
     event.preventDefault();
     // Holding a finger or pen still also lands here, and must not delete anything.
     if (this.pointerType !== 'mouse') return;

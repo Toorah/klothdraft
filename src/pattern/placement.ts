@@ -58,6 +58,7 @@ export function movePlacement(placement: PanelPlacement, move: PieceMove): Panel
   const at = movePoint(move, [x, y, z]);
   const next: PanelPlacement = {
     ...placement,
+    moved: true,
     position: { x: round(at[0], 4), y: round(at[1], 4), z: round(at[2], 4) },
   };
   if (move.rotation === NO_ROTATION) return next;

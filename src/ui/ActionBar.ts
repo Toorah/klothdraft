@@ -159,10 +159,18 @@ export class ActionBar {
     input.select();
   }
 
-  private renderSelection({ piece, point, edge }: EditorContext): void {
+  private renderSelection({ piece, point, edge, group }: EditorContext): void {
     const { editor } = this;
-    if (!piece) {
+    if (group !== null) {
+      if (group === 0) this.text('Tap the pieces to move, rotate or scale together.', true);
+      else {
+        this.text(group === 1 ? '1 piece' : `${group} pieces`);
+        this.transformButtons();
+      }
+      this.severalButton(true);
+    } else if (!piece) {
       this.text('Choose a piece to edit it.');
+      this.severalButton(false);
     } else if (point) {
       this.text('Point');
       this.button(point.curved ? 'Make corner' : 'Make curve', () => editor.toggleSelectedCurve(), {
@@ -176,6 +184,12 @@ export class ActionBar {
       this.text(`Edge, ${edge.length} cm`);
       this.button('Set length', () => editor.editSelectedEdgeLength());
       this.button('Add point', () => editor.addPointToSelectedEdge(), { title: 'Double-click the edge' });
+      this.button('Level edge', () => editor.levelSelectedEdge(), {
+        disabled: edge.level,
+        title: edge.level
+          ? 'This edge is already level or upright'
+          : 'Rotate the piece as little as needed to make this edge level or upright',
+      });
       this.button(edge.curved ? 'Straighten' : 'Make curve', () => editor.toggleSelectedCurve(), {
         title: 'Right-click the edge',
       });
@@ -183,6 +197,7 @@ export class ActionBar {
       this.text(piece.name);
       this.placementSelect(piece.zone);
       this.button('Duplicate', () => this.callbacks.onDuplicate(), { title: 'Separate copy, not linked' });
+      this.transformButtons();
       this.button('Flip', () => editor.mirrorSelectedPanel(), { title: 'Turn this piece over, left to right' });
       if (piece.linked) {
         this.button('Unlink mirror', () => editor.breakMirrorLink(), {
@@ -193,8 +208,23 @@ export class ActionBar {
           title: 'Add a mirrored piece whose shape follows this one. Seams, fabric and 3D position stay separate',
         });
       }
+      this.severalButton(false);
       this.button('Delete', () => editor.deleteSelectedPanel());
     }
+  }
+
+  private transformButtons(): void {
+    const { editor } = this;
+    this.button('Rotate 90°', () => editor.rotateSelection(90), { title: 'Rotate a quarter turn clockwise' });
+    this.button('Rotate by', () => editor.editRotation(), { title: 'Enter an angle in degrees' });
+    this.button('Scale by', () => editor.editScale(), { title: 'Enter a size in percent' });
+  }
+
+  private severalButton(pressed: boolean): void {
+    this.button('Several pieces', () => this.editor.setMultiPiece(!pressed), {
+      pressed,
+      title: 'Choose more than one piece (Shift)',
+    });
   }
 
   /** `hint` text is shown in full instead of being shortened. */

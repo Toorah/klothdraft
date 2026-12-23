@@ -1,7 +1,8 @@
 // Linked mirrored pieces: two panels whose outlines are kept as left/right reflections of each other.
 // The link is mutual (each panel names the other in `mirrorId`), so a copy or a leftover id never counts as linked.
-// Only the shape is linked: seams, fabric and placement belong to each piece.
+// Only the shape is linked: seams, fabric, placement and how far it is turned belong to each piece.
 import type { PanelPlacement, PatternPanel, PatternPoint } from '../types';
+import { bodyOutline, turnPoints } from './turn';
 
 export function findTwin(panels: PatternPanel[], panel: PatternPanel | undefined): PatternPanel | undefined {
   if (!panel?.mirrorId) return undefined;
@@ -27,14 +28,17 @@ export function mirrorEdge(edge: number, count: number): number {
 
 /** Reflect a 3D placement across the body's centre plane. */
 export function mirrorPlacement(placement: PanelPlacement): PanelPlacement {
-  const { zone, position } = placement;
-  return {
+  const { zone, position, turn, shift } = placement;
+  const mirrored: PanelPlacement = {
     ...placement,
     zone: zone === 'left' ? 'right' : zone === 'right' ? 'left' : zone,
     position: { ...position, x: -position.x },
     rotationY: -placement.rotationY,
     rotationZ: -(placement.rotationZ ?? 0),
   };
+  if (turn) mirrored.turn = -turn;
+  if (shift) mirrored.shift = { x: -shift.x, y: shift.y };
+  return mirrored;
 }
 
 /**
@@ -43,7 +47,7 @@ export function mirrorPlacement(placement: PanelPlacement): PanelPlacement {
  */
 export function placeTwin(panel: PatternPanel, twin: PatternPanel): void {
   const { placement } = panel;
-  const xs = panel.points.map((p) => p.x * 0.01);
+  const xs = bodyOutline(panel).map((p) => p.x * 0.01);
   const facing = Math.cos(placement.rotationY);
   if (Math.abs(facing) > 0.5 && Math.abs(placement.position.x) < (Math.max(...xs) - Math.min(...xs)) / 2) {
     // The piece's right-hand edge ends up 1 cm from the centre line, as in the 2D layout.
@@ -56,6 +60,7 @@ export function placeTwin(panel: PatternPanel, twin: PatternPanel): void {
 /** Copy the mirrored outline of `panel` onto its twin. */
 export function syncTwin(panel: PatternPanel, twin: PatternPanel): void {
   twin.points = mirrorPoints(panel.points);
+  if (panel.mirrorTurn) twin.points = turnPoints(twin.points, panel.mirrorTurn);
   if (panel.pinnedEdges) {
     twin.pinnedEdges = panel.pinnedEdges.map((edge) => mirrorEdge(edge, panel.points.length));
   } else {

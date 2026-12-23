@@ -1,4 +1,4 @@
-// Changed from upstream Atelier 3D: seam line vertex buffer; pieces can be turned as well as moved.
+// Changed from upstream Atelier 3D: seam line vertex buffer; pieces can be turned as well as moved; position reads are shared.
 // Atelier 3D — Multi-Panel Garment + Stitch + 3D SDF Texture WebGPU NeDO Solver
 import { movePoint, type PieceMove } from '../pattern/placement';
 import type { GarmentMeshData } from '../types';
@@ -122,6 +122,7 @@ export class NedoSolver {
   private arrangePositionsCPU: Float32Array;
   private pinTargetsCPU: Float32Array;
   private readbackBuf: GPUBuffer;
+  private readback: Promise<Float32Array> | null = null;
   private allBuffers: GPUBuffer[] = [];
 
   constructor(
@@ -465,7 +466,15 @@ export class NedoSolver {
     this.device.queue.writeBuffer(this.colorBuf, 0, vertexColors.buffer, vertexColors.byteOffset, vertexColors.byteLength);
   }
 
-  async readPositions(): Promise<Float32Array> {
+  /** Current cloth positions. Overlapping calls share one read, because the buffer can only be mapped once. */
+  readPositions(): Promise<Float32Array> {
+    this.readback ??= this._readPositions().finally(() => {
+      this.readback = null;
+    });
+    return this.readback;
+  }
+
+  private async _readPositions(): Promise<Float32Array> {
     const enc = this.device.createCommandEncoder({ label: 'readback_pos' });
     enc.copyBufferToBuffer(this.posBuf, 0, this.readbackBuf, 0, this.numVerts * 16);
     this.device.queue.submit([enc.finish()]);

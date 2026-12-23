@@ -1,4 +1,4 @@
-// Changed from upstream Atelier 3D: reads the mirrorId of linked mirrored pieces; saves only the added fabrics a project uses;
+// Changed from upstream Atelier 3D: reads the mirrorId and mirrorTurn of linked mirrored pieces; saves only the added fabrics a project uses;
 // reads the reference sheet and tilted placements.
 // Local autosave persistence for Atelier 3D garment projects.
 //
@@ -101,7 +101,7 @@ function parsePlacement(value: unknown): PanelPlacement | null {
     return null;
   }
 
-  return {
+  const placement: PanelPlacement = {
     zone: value.zone,
     position,
     rotationY,
@@ -109,6 +109,13 @@ function parsePlacement(value: unknown): PanelPlacement | null {
     rotationZ: asFiniteNumber(value.rotationZ) ?? 0,
     curvature,
   };
+  // Projects saved before `moved` existed: only a piece turned by hand can be tilted.
+  if (value.moved === true || placement.rotationX || placement.rotationZ) placement.moved = true;
+  const turn = asFiniteNumber(value.turn);
+  if (turn) placement.turn = turn;
+  const shift = parseVec2(value.shift);
+  if (shift) placement.shift = shift;
+  return placement;
 }
 
 function parsePanel(value: unknown): PatternPanel | null {
@@ -152,6 +159,8 @@ function parsePanel(value: unknown): PatternPanel | null {
   }
 
   if (typeof value.mirrorId === 'string') panel.mirrorId = value.mirrorId;
+  const mirrorTurn = asFiniteNumber(value.mirrorTurn);
+  if (mirrorTurn !== null) panel.mirrorTurn = mirrorTurn;
 
   return panel;
 }
