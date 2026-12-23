@@ -1,0 +1,53 @@
+/* Mannequin and fabric panels. Colours and fonts come from theme.css. */
+input[type="range"] { width: 100%; height: calc(var(--control) * 0.75); margin: 0; accent-color: var(--accent); cursor: pointer; }
+
+#avatar-panel-host { display: grid; gap: 12px; }
+.measure-note { color: var(--draft-pick); font-size: var(--text-s); line-height: 1.4; }
+.measure-note:empty { display: none; }
+
+.a3d-fabric-panel { font-size: var(--text-m); line-height: 1.4; user-select: none; }
+.a3d-fabric-header { margin-bottom: 12px; }
+.a3d-fabric-target { display: flex; gap: 6px; margin-top: 4px; }
+.a3d-fabric-target__label { color: var(--muted); }
+.a3d-fabric-target__name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.a3d-fabric-hint { margin-bottom: 12px; color: var(--muted); }
+
+.a3d-fabric-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.a3d-fabric-swatch {
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  min-height: 84px;
+  overflow: hidden;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.a3d-fabric-swatch.is-active { outline: 2px solid var(--accent); outline-offset: 1px; }
+.a3d-fabric-swatch__meta { display: block; width: 100%; padding: 6px 8px; background: var(--surface-2); }
+.a3d-fabric-swatch__name { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.a3d-fabric-swatch__sub { display: block; color: var(--muted); font-size: var(--text-s); }
+
+.a3d-fabric-active { display: grid; gap: 12px; margin-top: 20px; padding-top: 16px; border-top: 1px solid var(--border); }
+.a3d-fabric-active__name { font-weight: 600; }
+.a3d-fabric-active__desc { margin-top: 2px; color: var(--muted); }
+.a3d-fabric-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.a3d-fabric-color__input {
+  width: 64px;
+  height: var(--control);
+  padding: 2px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  background: none;
+  cursor: pointer;
+}
+.a3d-fabric-texture { display: flex; gap: 6px; }
+.a3d-fabric-file { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
+.a3d-fabric-file:focus-visible + .btn { outline: 2px solid var(--accent); outline-offset: 2px; }
+.a3d-fabric-sliders { display: grid; gap: 12px; }
+.a3d-fabric-slider__head { display: flex; justify-content: space-between; gap: 8px; }
+.a3d-fabric-slider__value { color: var(--muted); font-variant-numeric: tabular-nums; }
+.a3d-fabric-empty { grid-column: 1 / -1; color: var(--muted); }

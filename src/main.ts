@@ -1,7 +1,7 @@
 // Changed from upstream Atelier 3D: Duplicate Selected Panel menu item; copies are placed clear of other panels.
 // Atelier 3D — Multi-tab studio wiring 2D Pattern Editor, Avatar Measurements, Fabric Inspector,
 // Dropdown Menus, Project Storage, and 3D WebGPU NeDO Solver
-// Changed from upstream Atelier 3D: Seam Colours toggle.
+// Changed from upstream Atelier 3D: Seam Colours toggle; separate workspace modes; messages shown in any mode.
 import type { AvatarMeasurements, FabricPreset, GarmentProject, PatternPanel, PlacementZone } from './types';
 import { createBodiceALineDress, createSimpleTop } from './pattern/presets';
 import { exportPanelsToSvg, importSvgToPanels } from './pattern/svgIO';
@@ -106,7 +106,6 @@ function createPresetProject(kind: 'dress' | 'top' | 'blank'): GarmentProject {
 
 async function main(): Promise<void> {
   const statsEl = document.getElementById('stats-3d')!;
-  const gpuErrEl = document.getElementById('gpu-error') as HTMLElement;
   const canvas3d = document.getElementById('viewport-3d') as HTMLCanvasElement;
   const editorHost = document.getElementById('pattern-editor-host')!;
   const avatarHost = document.getElementById('avatar-panel-host')!;
@@ -114,21 +113,47 @@ async function main(): Promise<void> {
   const tabsListEl = document.getElementById('tabs-list')!;
   const hint2d = document.getElementById('hint-2d')!;
 
+  const noticeEl = document.getElementById('notice')!;
+  const noticeAction = document.getElementById('notice-action') as HTMLButtonElement;
+  const hideNotice = () => {
+    noticeEl.hidden = true;
+  };
+  const showNotice = (msg: string, action?: { label: string; run: () => void }) => {
+    document.getElementById('notice-text')!.textContent = msg;
+    noticeEl.classList.remove('error');
+    noticeEl.hidden = false;
+    noticeAction.hidden = !action;
+    noticeAction.textContent = action?.label ?? '';
+    noticeAction.onclick = () => {
+      hideNotice();
+      action?.run();
+    };
+  };
   const showError = (msg: string) => {
-    gpuErrEl.hidden = false;
-    gpuErrEl.textContent = msg;
+    showNotice(msg);
+    noticeEl.classList.add('error');
+  };
+  document.getElementById('notice-close')!.addEventListener('click', hideNotice);
+
+  const setToggle = (el: HTMLElement, on: boolean) => {
+    el.classList.toggle('active', on);
+    el.setAttribute('aria-pressed', String(on));
   };
 
   // Dropdown menu wiring (click trigger to toggle, click item or outside to close)
   const dropdowns = Array.from(document.querySelectorAll<HTMLElement>('.dropdown'));
-  const closeMenus = () => dropdowns.forEach((d) => d.classList.remove('open'));
+  const setMenuOpen = (d: HTMLElement, open: boolean) => {
+    d.classList.toggle('open', open);
+    d.querySelector('.menu-trigger')?.setAttribute('aria-expanded', String(open));
+  };
+  const closeMenus = () => dropdowns.forEach((d) => setMenuOpen(d, false));
   for (const dd of dropdowns) {
     const trigger = dd.querySelector<HTMLButtonElement>('.menu-trigger');
     trigger?.addEventListener('click', (e) => {
       e.stopPropagation();
       const wasOpen = dd.classList.contains('open');
       closeMenus();
-      if (!wasOpen) dd.classList.add('open');
+      if (!wasOpen) setMenuOpen(dd, true);
     });
     dd.querySelector('.dropdown-menu')?.addEventListener('click', (e) => {
       e.stopPropagation();
@@ -201,16 +226,15 @@ async function main(): Promise<void> {
   const base = import.meta.env.BASE_URL;
 
   if (!navigator.gpu) {
-    statsEl.textContent = 'WebGPU unavailable';
-    showError('WebGPU is not supported in this browser. Open Atelier 3D in Chrome 113+, Edge, or Safari 18+.');
+    statsEl.textContent = 'This browser cannot show the 3D view. Drafting still works. For 3D, use a current version of Chrome, Edge or Safari.';
   } else {
     try {
       const adapter = await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' });
-      if (!adapter) throw new Error('No WebGPU adapter available');
+      if (!adapter) throw new Error('no usable graphics device');
       device = await adapter.requestDevice();
       device.addEventListener('uncapturederror', (e) => {
         console.error('WebGPU error:', e.error);
-        showError(`WebGPU error: ${e.error?.message ?? String(e.error)}`);
+        showError(`The 3D view ran into a problem: ${e.error?.message ?? String(e.error)}`);
       });
 
       const q = '?v=0.3.2';
@@ -259,8 +283,7 @@ async function main(): Promise<void> {
       };
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
-      statsEl.textContent = 'WebGPU init failed';
-      showError(msg);
+      statsEl.textContent = `The 3D view could not start: ${msg}`;
     }
   }
 
@@ -292,21 +315,30 @@ async function main(): Promise<void> {
   }
 
   const simToggleBtn = document.getElementById('btn-sim-toggle')!;
-  const arrangeBtn = document.getElementById('btn-sim-arrange')!;
   function setSimPaused(paused: boolean): void {
     simPaused = paused;
-    simToggleBtn.textContent = simPaused ? 'Simulate' : 'Pause';
+    simToggleBtn.textContent = simPaused ? 'Continue' : 'Pause';
     if (viewport) viewport.arrangeMode = simPaused;
-    arrangeBtn.classList.toggle('active', simPaused);
   }
+
+  type WorkspaceMode = 'pattern' | 'fit' | 'mannequin' | 'fabrics';
+  let mode: WorkspaceMode = 'pattern';
+  const garmentVisible = () => mode === 'fit' || mode === 'fabrics';
+  /** Set when the garment must be rebuilt the next time it is on screen. */
+  let pendingRebuild: { startSim?: boolean; forcePause?: boolean } | null = null;
 
   function rebuildSimulation(opts: { startSim?: boolean; forcePause?: boolean } = {}): void {
     if (!device || !shaders || !weightsF32 || !viewport || !avatars) return;
+    if (!garmentVisible()) {
+      pendingRebuild = { ...pendingRebuild, ...opts };
+      return;
+    }
+    pendingRebuild = null;
     const project = getProject();
     if (project.panels.length === 0) {
       solver?.destroy();
       solver = null;
-      statsEl.textContent = 'Empty pattern · Use Draw (P) or Import SVG';
+      statsEl.textContent = 'No pieces yet. Draw one in Pattern.';
       return;
     }
     try {
@@ -328,7 +360,8 @@ async function main(): Promise<void> {
       });
       viewport.bindSolver(solver);
       simStepsSinceReset = 0;
-      gpuErrEl.hidden = true;
+      if (noticeEl.classList.contains('error')) hideNotice();
+      statsEl.textContent = '';
 
       if (opts.forcePause) {
         setSimPaused(true);
@@ -340,7 +373,7 @@ async function main(): Promise<void> {
       }
     } catch (err) {
       console.error('Mesh/Solver build failed:', err);
-      showError(`Garment build error: ${err instanceof Error ? err.message : String(err)}`);
+      showError(`These pieces could not be sewn: ${err instanceof Error ? err.message : String(err)}`);
     }
   }
 
@@ -366,15 +399,16 @@ async function main(): Promise<void> {
     for (const tab of tabs) {
       const el = document.createElement('div');
       el.className = 'tab' + (tab.id === activeTabId ? ' active' : '');
-      const label = document.createElement('span');
+      const label = document.createElement('button');
+      label.className = 'btn quiet';
       label.textContent = tab.project.name;
       el.appendChild(label);
 
       if (tabs.length > 1) {
         const closeBtn = document.createElement('button');
-        closeBtn.className = 'tab-close';
-        closeBtn.textContent = '×';
-        closeBtn.title = 'Close tab';
+        closeBtn.className = 'btn quiet icon';
+        closeBtn.innerHTML = '<svg><use href="#i-close" /></svg>';
+        closeBtn.setAttribute('aria-label', `Close ${tab.project.name}`);
         closeBtn.addEventListener('click', (e) => {
           e.stopPropagation();
           closeTab(tab.id);
@@ -411,7 +445,7 @@ async function main(): Promise<void> {
       ? { ...proj.measurements }
       : { ...measurementsByGender[avatarGender] };
     measurementsByGender[avatarGender] = { ...measurements };
-    avatarSelect.value = viewport?.showDressForm === false ? 'hidden' : avatarGender;
+    avatarSelect.value = avatarGender;
     viewport?.rebuildAvatarMesh(avatarGender, measurements);
     syncStudioFloor();
     syncUI();
@@ -457,7 +491,14 @@ async function main(): Promise<void> {
     if (tabs.length <= 1) return;
     const idx = tabs.findIndex((t) => t.id === tabId);
     if (idx < 0) return;
-    tabs.splice(idx, 1);
+    const [closed] = tabs.splice(idx, 1);
+    showNotice(`Closed ${closed!.project.name}.`, {
+      label: 'Undo',
+      run: () => {
+        tabs.splice(idx, 0, closed!);
+        switchTab(closed!.id);
+      },
+    });
     if (activeTabId === tabId) {
       const next = tabs[Math.max(0, idx - 1)]!;
       switchTab(next.id);
@@ -495,6 +536,7 @@ async function main(): Promise<void> {
       syncStudioFloor();
       avatarPanel.render(avatarGender, measurements);
       scheduleAutosave();
+      rebuildSimulation();
     },
     onResetMeasurements() {
       measurements = getDefaultMeasurements(avatarGender);
@@ -504,6 +546,7 @@ async function main(): Promise<void> {
       syncStudioFloor();
       avatarPanel.render(avatarGender, measurements);
       scheduleAutosave();
+      rebuildSimulation();
     },
   });
 
@@ -578,7 +621,7 @@ async function main(): Promise<void> {
         measurements: { ...measurements },
       });
     } else {
-      showError('No closed pattern shapes found in that SVG file.');
+      showError('That SVG has no closed shapes, so there is nothing to import.');
     }
     svgInput.value = '';
   });
@@ -603,10 +646,10 @@ async function main(): Promise<void> {
     const sa = Math.max(0, Math.min(3, Number.parseFloat(printSaInput.value) || 0));
     const plan = planPdfTiles(project.panels, paper, sa);
     if (plan.totalPages === 0) {
-      printSummaryEl.textContent = 'No pattern panels to print.';
+      printSummaryEl.textContent = 'There are no pieces to print.';
       printDownloadBtn.disabled = true;
     } else {
-      const grid = plan.cols === 1 && plan.rows === 1 ? 'single sheet' : `${plan.cols}×${plan.rows} tile grid`;
+      const grid = plan.cols === 1 && plan.rows === 1 ? 'single sheet' : `${plan.cols} by ${plan.rows} sheets`;
       printSummaryEl.textContent = `${plan.totalPages} page${plan.totalPages > 1 ? 's' : ''} (${grid}) · ${plan.patternWidthCm.toFixed(1)} × ${plan.patternHeightCm.toFixed(1)} cm`;
       printDownloadBtn.disabled = false;
     }
@@ -658,7 +701,7 @@ async function main(): Promise<void> {
     if (parsed) {
       openNewTab(parsed);
     } else {
-      showError('Invalid .atelier.json project file.');
+      showError('That file is not a saved project.');
     }
     projInput.value = '';
   });
@@ -703,7 +746,7 @@ async function main(): Promise<void> {
   const toggleSymmetry = () => {
     const next = !editor2d.isSymmetryEnabled();
     editor2d.setSymmetry(next);
-    symBtn.classList.toggle('active', next);
+    setToggle(symBtn, next);
     updateHint();
   };
   symBtn.addEventListener('click', toggleSymmetry);
@@ -730,21 +773,19 @@ async function main(): Promise<void> {
     closeMenus();
     editor2d.deleteSelectedPanel();
   });
-  document.getElementById('mi-fit2d')!.addEventListener('click', () => {
-    closeMenus();
-    editor2d.fitToView();
-  });
+  document.getElementById('mi-fit2d')!.addEventListener('click', () => editor2d.fitToView());
+  document.getElementById('btn-zoom-in')!.addEventListener('click', () => editor2d.zoomBy(1.25));
+  document.getElementById('btn-zoom-out')!.addEventListener('click', () => editor2d.zoomBy(0.8));
 
   // 2D Tool segmented buttons
   let activeTool: EditorTool = 'select';
   const toolHints: Record<EditorTool, string> = {
-    select: 'Drag points · Double-click point to curve · Double-click edge to add · Backspace/Right-click to delete',
-    draw: 'Click to place points · Backspace to undo point · Click start or Enter to close · Esc to cancel',
-    seam: 'Click Edge A then Edge B to sew · Hold Shift+Click to select multiple edges · Enter to sew',
+    select: 'Drag a point to move it. Double-click a point to curve it, or an edge to add a point. Right-click a point to delete it.',
+    draw: 'Click to place points. Click the first point or press Enter to finish.',
+    seam: 'Click an edge, then the edge it is sewn to. Hold Shift to pick several edges.',
   };
   const updateHint = () => {
-    const symPrefix = editor2d.isSymmetryEnabled() ? 'Symmetry ON · ' : '';
-    hint2d.textContent = symPrefix + toolHints[activeTool];
+    hint2d.textContent = toolHints[activeTool];
   };
   const toolGroup = document.getElementById('tool-group')!;
   const setTool = (tool: EditorTool) => {
@@ -752,13 +793,37 @@ async function main(): Promise<void> {
     editor2d.setTool(tool);
     updateHint();
     toolGroup.querySelectorAll<HTMLButtonElement>('button[data-tool]').forEach((b) => {
-      b.classList.toggle('active', b.dataset.tool === tool);
+      setToggle(b, b.dataset.tool === tool);
     });
   };
   toolGroup.addEventListener('click', (e) => {
     const btn = (e.target as HTMLElement).closest<HTMLButtonElement>('button[data-tool]');
     if (btn?.dataset.tool) setTool(btn.dataset.tool as EditorTool);
   });
+  setTool('select');
+
+  // Workspace modes
+  const MODE_KEY = 'atelier-3d-mode';
+  const workspace = document.getElementById('workspace')!;
+  const modeButtons = Array.from(document.querySelectorAll<HTMLButtonElement>('#mode-switch [data-mode]'));
+  const setMode = (next: WorkspaceMode) => {
+    mode = next;
+    workspace.dataset.mode = next;
+    localStorage.setItem(MODE_KEY, next);
+    for (const b of modeButtons) setToggle(b, b.dataset.mode === next);
+    if (viewport) {
+      viewport.bodyOnly = next === 'mannequin';
+      syncStatus();
+    }
+    if (pendingRebuild && garmentVisible()) rebuildSimulation(pendingRebuild);
+  };
+  function syncStatus(): void {
+    statsEl.textContent =
+      garmentVisible() && getProject().panels.length === 0 ? 'No pieces yet. Draw one in Pattern.' : '';
+  }
+  for (const b of modeButtons) b.addEventListener('click', () => setMode(b.dataset.mode as WorkspaceMode));
+  const savedMode = localStorage.getItem(MODE_KEY);
+  setMode((modeButtons.find((b) => b.dataset.mode === savedMode)?.dataset.mode ?? 'pattern') as WorkspaceMode);
 
   let copiedPanel: PatternPanel | null = null;
   let pasteSerial = 1;
@@ -849,7 +914,8 @@ async function main(): Promise<void> {
       return;
     }
     if (e.altKey) return;
-    if (e.key === 'v' || e.key === 'V') setTool('select');
+    if (e.key >= '1' && e.key <= '4') setMode(modeButtons[Number(e.key) - 1]!.dataset.mode as WorkspaceMode);
+    else if (e.key === 'v' || e.key === 'V') setTool('select');
     else if (e.key === 'p' || e.key === 'P') setTool('draw');
     else if (e.key === 's' || e.key === 'S') setTool('seam');
     else if (e.key === 'm' || e.key === 'M') toggleSymmetry();
@@ -861,13 +927,8 @@ async function main(): Promise<void> {
 
   // Studio Menu controls
   avatarSelect.addEventListener('change', () => {
-    closeMenus();
-    if (!viewport) return;
-    const val = avatarSelect.value;
-    if (val === 'hidden') {
-      viewport.showDressForm = false;
-    } else {
-      const nextGender: AvatarGender = val === 'male' ? 'male' : 'female';
+    if (viewport) {
+      const nextGender: AvatarGender = avatarSelect.value === 'male' ? 'male' : 'female';
       const changedGender = nextGender !== avatarGender;
       if (changedGender) {
         measurementsByGender[avatarGender] = { ...measurements };
@@ -880,7 +941,6 @@ async function main(): Promise<void> {
         getProject().avatarGender = nextGender;
       }
       viewport.rebuildAvatarMesh(avatarGender, measurements);
-      viewport.showDressForm = true;
       syncStudioFloor();
       avatarPanel.render(avatarGender, measurements);
       scheduleAutosave();
@@ -937,7 +997,7 @@ async function main(): Promise<void> {
   grabBtn.addEventListener('click', () => {
     if (!viewport) return;
     viewport.tool = viewport.tool === 'grab' ? 'orbit' : 'grab';
-    grabBtn.classList.toggle('active', viewport.tool === 'grab');
+    setToggle(grabBtn, viewport.tool === 'grab');
     canvas3d.style.cursor = viewport.tool === 'grab' ? 'crosshair' : 'grab';
   });
 
@@ -945,21 +1005,28 @@ async function main(): Promise<void> {
   heatBtn.addEventListener('click', () => {
     if (!viewport) return;
     viewport.heatmapMode = !viewport.heatmapMode;
-    heatBtn.classList.toggle('active', viewport.heatmapMode);
+    setToggle(heatBtn, viewport.heatmapMode);
   });
 
   const seamColorsBtn = document.getElementById('btn-seam-colors')!;
   seamColorsBtn.addEventListener('click', () => {
     if (!viewport) return;
     viewport.showSeamColors = !viewport.showSeamColors;
-    seamColorsBtn.classList.toggle('active', viewport.showSeamColors);
+    setToggle(seamColorsBtn, viewport.showSeamColors);
+  });
+
+  const bodyBtn = document.getElementById('btn-show-body')!;
+  bodyBtn.addEventListener('click', () => {
+    if (!viewport) return;
+    viewport.showDressForm = !viewport.showDressForm;
+    setToggle(bodyBtn, viewport.showDressForm);
   });
 
   const turnBtn = document.getElementById('btn-turntable')!;
   turnBtn.addEventListener('click', () => {
     if (!viewport) return;
     viewport.turntable = !viewport.turntable;
-    turnBtn.classList.toggle('active', viewport.turntable);
+    setToggle(turnBtn, viewport.turntable);
   });
 
   simToggleBtn.addEventListener('click', () => {
@@ -970,6 +1037,7 @@ async function main(): Promise<void> {
   document.getElementById('btn-sim-reset')!.addEventListener('click', () => rebuildSimulation({ startSim: true }));
 
   // Main render & physics loop
+  const simStatsEl = document.getElementById('sim-stats')!;
   let lastNow = performance.now();
   let fpsFrames = 0;
   let fpsAccum = 0;
@@ -980,7 +1048,8 @@ async function main(): Promise<void> {
     fpsFrames++;
     fpsAccum += dtMs;
 
-    if (device && viewport && avatars) {
+    if (mode !== 'pattern' && device && viewport && avatars) {
+      const shown = garmentVisible() ? solver : null;
       const av = avatars[avatarGender];
       const sc = currentBodyScales();
       viewport.floorY = av.mesh.floorY * sc[3];
@@ -988,12 +1057,12 @@ async function main(): Promise<void> {
       viewport.updateBoneMatrices(skin.skinMatrices);
 
       const enc = device.createCommandEncoder({ label: 'atelier_frame' });
-      if (solver && !simPaused) {
+      if (shown && !simPaused) {
         const sewT = Math.min(1.0, (simStepsSinceReset + 1) / 35);
         const gravScale = 0.2 + 0.8 * Math.min(1.0, Math.max(0.0, (simStepsSinceReset - 12) / 30));
         const g = viewport.grab;
-        solver.updateLimbCapsules(skin.limbCapsules);
-        solver.updateSimParams({
+        shown.updateLimbCapsules(skin.limbCapsules);
+        shown.updateSimParams({
           dt: 1 / 140,
           gravity: 9.81 * gravScale,
           dampingRate: sewT < 1.0 ? 1.8 : 0.7,
@@ -1011,21 +1080,21 @@ async function main(): Promise<void> {
           poseVel: [0, 0, 0, 0],
           invPelvis: skin.invPelvisMat,
         });
-        solver.encodeSubstep(enc, nedoIters);
+        shown.encodeSubstep(enc, nedoIters);
         simStepsSinceReset++;
       }
 
-      if (solver) {
-        solver.encodeNormals(enc);
+      if (shown) {
+        shown.encodeNormals(enc);
       }
-      viewport.render(enc, solver, dtMs / 1000);
+      viewport.render(enc, shown, dtMs / 1000);
       device.queue.submit([enc.finish()]);
       viewport.flushSnapshotIfPending();
     }
 
     if (fpsAccum >= 450 && solver) {
       const fps = (fpsFrames * 1000) / fpsAccum;
-      statsEl.textContent = `${fps.toFixed(0)} FPS · ${solver.numVerts}v · ${solver.numFaces}t`;
+      simStatsEl.textContent = `${fps.toFixed(0)} frames per second, ${solver.numFaces} triangles`;
       fpsFrames = 0;
       fpsAccum = 0;
     }
