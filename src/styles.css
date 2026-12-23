@@ -167,6 +167,8 @@ input[type="number"] { width: 84px; padding: 0 8px; text-align: right; font-vari
 [data-mode="mannequin"] > .pane-2d,
 [data-mode="mannequin"] > .panel-fabrics,
 [data-mode="mannequin"] #sim-toolbar,
+[data-mode="fabrics"] .tool-rail,
+[data-mode="fabrics"] .action-bar,
 [data-mode="fabrics"] > .panel-mannequin { display: none; }
 
 @media (max-width: 1100px) {

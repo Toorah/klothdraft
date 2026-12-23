@@ -2,14 +2,22 @@
 // Atelier 3D — Multi-tab studio wiring 2D Pattern Editor, Avatar Measurements, Fabric Inspector,
 // Dropdown Menus, Project Storage, and 3D WebGPU NeDO Solver
 // Changed from upstream Atelier 3D: Seam Colours toggle; snapping and linked mirrored pieces; separate workspace modes;
-// messages shown in any mode; pen and finger controls; piece actions in ActionBar.ts.
+// messages shown in any mode; pen and finger controls; piece actions in ActionBar.ts; fabric library shared by all
+// open projects.
 import type { AvatarMeasurements, FabricPreset, GarmentProject, PatternPanel, PlacementZone } from './types';
 import { createBodiceALineDress, createSimpleTop } from './pattern/presets';
 import { exportPanelsToSvg, importSvgToPanels } from './pattern/svgIO';
 import { exportPanelsToPdf, planPdfTiles, type PaperFormat } from './pattern/pdfExport';
 import { findTwin, placeTwin } from './pattern/mirrorLink';
 import { buildGarmentMesh } from './pattern/triangulate';
-import { DEFAULT_FABRICS } from './fabric/presets';
+import { isBuiltInFabric } from './fabric/presets';
+import {
+  addFabricCopy,
+  adoptProjectFabrics,
+  FALLBACK_FABRIC_ID,
+  loadLibrary,
+  saveLibrary,
+} from './fabric/library';
 import { FabricPanel } from './ui/FabricPanel';
 import { ActionBar } from './ui/ActionBar';
 import { AvatarPanel } from './ui/AvatarPanel';
@@ -66,23 +74,14 @@ function downloadText(filename: string, content: string, mime = 'image/svg+xml')
   URL.revokeObjectURL(url);
 }
 
-function cloneDefaultFabrics(): FabricPreset[] {
-  return DEFAULT_FABRICS.map((f) => ({
-    ...f,
-    color: [...f.color] as [number, number, number],
-  }));
-}
-
 function normalizePanelFabrics(panels: PatternPanel[], fabrics: FabricPreset[]): void {
   const valid = new Set(fabrics.map((f) => f.id));
-  const fallback = fabrics[0]?.id ?? 'cotton-poplin';
   for (const p of panels) {
-    if (!valid.has(p.fabricId)) p.fabricId = fallback;
+    if (!valid.has(p.fabricId)) p.fabricId = FALLBACK_FABRIC_ID;
   }
 }
 
-function createPresetProject(kind: 'dress' | 'top' | 'blank'): GarmentProject {
-  const fabrics = cloneDefaultFabrics();
+function createPresetProject(kind: 'dress' | 'top' | 'blank', fabrics: FabricPreset[]): GarmentProject {
   if (kind === 'blank') {
     return {
       name: 'Untitled Pattern',
@@ -95,7 +94,7 @@ function createPresetProject(kind: 'dress' | 'top' | 'blank'): GarmentProject {
     };
   }
   const preset = kind === 'top' ? createSimpleTop() : createBodiceALineDress();
-  for (const p of preset.panels) p.fabricId = 'cotton-poplin';
+  for (const p of preset.panels) p.fabricId = FALLBACK_FABRIC_ID;
   return {
     name: kind === 'top' ? 'Classic Top' : 'Bodice + A-Line Dress',
     panels: preset.panels,
@@ -169,13 +168,23 @@ async function main(): Promise<void> {
   // Initialize first tab (restore autosave if present)
   let nextTabNum = 1;
   const makeTabId = () => `tab-${nextTabNum++}`;
+  const library = loadLibrary();
+  const persistLibrary = () => {
+    if (!saveLibrary(library)) {
+      // Not showError: rebuilding the garment clears errors.
+      showNotice('This device could not store your fabrics. Its browser storage may be full. Remove a fabric photo and try again.');
+    }
+  };
   const saved = loadAutosave();
   let initialProject: GarmentProject;
-  if (saved && saved.fabrics.length > 0) {
+  if (saved) {
+    const known = library.length;
+    adoptProjectFabrics(saved, library);
+    if (library.length > known) persistLibrary();
     normalizePanelFabrics(saved.panels, saved.fabrics);
     initialProject = saved;
   } else {
-    initialProject = createPresetProject('dress');
+    initialProject = createPresetProject('dress', library);
   }
 
   const tabs: GarmentTab[] = [
@@ -388,10 +397,11 @@ async function main(): Promise<void> {
     }, delayMs);
   }
 
-  function getActiveFabricId(): string {
+  /** The pieces a fabric choice applies to: the selected one, or all of them. */
+  function fabricTargets(): PatternPanel[] {
     const project = getProject();
     const sel = project.panels.find((p) => p.id === project.selectedPanelId);
-    return sel?.fabricId ?? project.fabrics[0]?.id ?? 'cotton-poplin';
+    return sel ? [sel] : project.panels;
   }
 
   const avatarSelect = document.getElementById('avatar-select') as HTMLSelectElement;
@@ -429,7 +439,7 @@ async function main(): Promise<void> {
     const sel = project.panels.find((p) => p.id === project.selectedPanelId) ?? null;
     editor2d.setData(project.panels, project.seams, project.fabrics, project.selectedPanelId);
     avatarPanel.render(avatarGender, measurements);
-    fabricPanel.render(project.fabrics, getActiveFabricId(), sel?.name ?? null);
+    fabricPanel.render(library, new Set(fabricTargets().map((p) => p.fabricId)), sel?.name ?? null, project.panels.length);
     renderTabs();
   }
 
@@ -451,6 +461,12 @@ async function main(): Promise<void> {
   }
 
   function openNewTab(project: GarmentProject): void {
+    const known = library.length;
+    const outdated = adoptProjectFabrics(project, library);
+    if (outdated.length > 0) {
+      showNotice(`${outdated.join(', ')} changed after this project was saved. The project now uses the current version.`);
+    }
+    if (library.length > known) persistLibrary();
     normalizePanelFabrics(project.panels, project.fabrics);
     const tab: GarmentTab = { id: makeTabId(), project, undoStack: [], redoStack: [] };
     tabs.push(tab);
@@ -589,29 +605,77 @@ async function main(): Promise<void> {
     },
   });
 
-  // Fabric Inspector
+  // Fabric manager
+  const applyFabric = (pieces: PatternPanel[], fabricId: string) => {
+    if (pieces.every((p) => p.fabricId === fabricId)) return;
+    pushUndoState();
+    for (const p of pieces) p.fabricId = fabricId;
+    scheduleAutosave();
+    scheduleRemesh(60);
+  };
+  const recolorCloth = () => {
+    if (!solver) return;
+    const { panels } = getProject();
+    const colors = new Float32Array(solver.panelIds.length * 4);
+    solver.panelIds.forEach((panelIndex, v) => {
+      const fabric = library.find((f) => f.id === panels[panelIndex]?.fabricId) ?? library[0]!;
+      colors.set([...fabric.color, fabric.sheen], v * 4);
+    });
+    solver.updateColors(colors);
+  };
   const fabricPanel = new FabricPanel(fabricHost, {
-    onAssignFabric(fabricId) {
-      pushUndoState();
-      const project = getProject();
-      const sel = project.panels.find((p) => p.id === project.selectedPanelId);
-      if (sel) {
-        sel.fabricId = fabricId;
-      } else {
-        for (const p of project.panels) p.fabricId = fabricId;
-      }
+    onUse(fabricId) {
+      applyFabric(fabricTargets(), fabricId);
       syncUI();
-      scheduleAutosave();
-      scheduleRemesh(60);
     },
-    onUpdateFabric(updated) {
-      const project = getProject();
-      const idx = project.fabrics.findIndex((f) => f.id === updated.id);
-      if (idx >= 0) project.fabrics[idx] = updated;
+    onCreate(source) {
+      const fabric = source
+        ? addFabricCopy(library, source, `${source.name} copy`)
+        : addFabricCopy(library, { ...library[0]!, color: [0.8, 0.8, 0.78] }, 'New fabric');
+      persistLibrary();
+      // A copy takes the place of its original on the pieces being worked on, so edits show at once.
+      if (source) applyFabric(fabricTargets().filter((p) => p.fabricId === source.id), fabric.id);
       syncUI();
-      scheduleAutosave();
-      scheduleRemesh(120);
+      return fabric.id;
     },
+    onEdit(fabric, physical) {
+      persistLibrary();
+      syncUI();
+      const inUse = getProject().panels.some((p) => p.fabricId === fabric.id);
+      if (!inUse) return;
+      scheduleAutosave();
+      if (physical) scheduleRemesh(300);
+      else recolorCloth();
+    },
+    onDelete(fabric) {
+      if (isBuiltInFabric(fabric.id)) return;
+      const index = library.indexOf(fabric);
+      const wearers = tabs.map((tab) => ({
+        tab,
+        ids: tab.project.panels.filter((p) => p.fabricId === fabric.id).map((p) => p.id),
+      }));
+      const count = wearers.reduce((sum, w) => sum + w.ids.length, 0);
+      const changePieces = (from: string, to: string) => {
+        for (const { tab, ids } of wearers) {
+          for (const p of tab.project.panels) if (ids.includes(p.id) && p.fabricId === from) p.fabricId = to;
+        }
+        persistLibrary();
+        syncUI();
+        scheduleAutosave();
+        if (count > 0) scheduleRemesh(60);
+      };
+      library.splice(index, 1);
+      const pieces = count === 1 ? '1 piece now uses' : `${count} pieces now use`;
+      showNotice(`Deleted ${fabric.name}.${count > 0 ? ` ${pieces} ${library[0]!.name}.` : ''}`, {
+        label: 'Undo',
+        run: () => {
+          library.splice(index, 0, fabric);
+          changePieces(FALLBACK_FABRIC_ID, fabric.id);
+        },
+      });
+      changePieces(fabric.id, FALLBACK_FABRIC_ID);
+    },
+    onError: showError,
   });
 
   avatarSelect.value = avatarGender;
@@ -621,21 +685,21 @@ async function main(): Promise<void> {
 
   // Tab "+" button
   document.getElementById('btn-add-tab')!.addEventListener('click', () => {
-    openNewTab(createPresetProject('blank'));
+    openNewTab(createPresetProject('blank', library));
   });
 
   // File Menu actions
   document.getElementById('mi-new-blank')!.addEventListener('click', () => {
     closeMenus();
-    openNewTab(createPresetProject('blank'));
+    openNewTab(createPresetProject('blank', library));
   });
   document.getElementById('mi-new-dress')!.addEventListener('click', () => {
     closeMenus();
-    openNewTab(createPresetProject('dress'));
+    openNewTab(createPresetProject('dress', library));
   });
   document.getElementById('mi-new-top')!.addEventListener('click', () => {
     closeMenus();
-    openNewTab(createPresetProject('top'));
+    openNewTab(createPresetProject('top', library));
   });
 
   const svgInput = document.getElementById('svg-file-input') as HTMLInputElement;
@@ -647,14 +711,14 @@ async function main(): Promise<void> {
     const file = svgInput.files?.[0];
     if (!file) return;
     const text = await file.text();
-    const imported = importSvgToPanels(text, 'cotton-poplin');
+    const imported = importSvgToPanels(text, FALLBACK_FABRIC_ID);
     if (imported.length > 0) {
       const cleanName = file.name.replace(/\.svg$/i, '') || 'Imported SVG';
       openNewTab({
         name: cleanName,
         panels: imported,
         seams: [],
-        fabrics: cloneDefaultFabrics(),
+        fabrics: library,
         selectedPanelId: imported[0]!.id,
         avatarGender,
         measurements: { ...measurements },
@@ -835,6 +899,7 @@ async function main(): Promise<void> {
     workspace.dataset.mode = next;
     localStorage.setItem(MODE_KEY, next);
     for (const b of modeButtons) setToggle(b, b.dataset.mode === next);
+    if (next === 'fabrics') setTool('select'); // the 2D view is only there to choose a piece
     if (viewport) {
       viewport.bodyOnly = next === 'mannequin';
       syncStatus();
