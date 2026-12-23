@@ -11,7 +11,7 @@
 // curves with a single handle export as drawn.
 import type { PatternPanel, PatternPoint, Vec2 } from '../types';
 import { edgeCurve } from './curve';
-import { MARK_KINDS, markLines, maxAllowance } from './marks';
+import { MARK_KINDS, innerLinePaths, markLines, maxAllowance } from './marks';
 
 const CM_PER_PX = 1 / 37.79527559055118;
 const EPS = 1e-3;
@@ -1129,7 +1129,7 @@ export function exportPanelsToSvg(panels: PatternPanel[]): string {
       `    <path d="${d}" data-name="${escapeXml(panel.name)}" fill="#f8fafc" fill-opacity="0.55" stroke="#1f2937" stroke-width="0.12" stroke-linejoin="round" stroke-linecap="round"/>`,
     );
 
-    for (const { kind, points, dashed, closed } of markLines(panel, new Set(MARK_KINDS))) {
+    for (const { kind, points, dashed, closed } of [...innerLinePaths(panel), ...markLines(panel, new Set(MARK_KINDS))]) {
       const marks = points.map((p) => {
         const { x, y } = svgPoint(p, panel.canvasOffset);
         return `${formatNumber(x)} ${formatNumber(y)}`;

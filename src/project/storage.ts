@@ -1,5 +1,5 @@
 // Changed from upstream Atelier 3D: reads the mirrorId and mirrorTurn of linked mirrored pieces; saves only the added fabrics a project uses;
-// reads the reference sheet, tilted placements and point types; sewing marks and grain; the autosave holds every open tab.
+// reads the reference sheet, tilted placements and point types; sewing marks and grain; inner lines; the autosave holds every open tab.
 // Local autosave persistence for Atelier 3D garment projects.
 //
 // The on-disk format is a plain GarmentProject with a top-level `version`
@@ -12,6 +12,7 @@ import type {
   AvatarMeasurements,
   FabricPreset,
   GarmentProject,
+  InnerLine,
   PanelPlacement,
   PatternPanel,
   PatternPoint,
@@ -120,6 +121,18 @@ function parsePatternPoint(value: unknown): PatternPoint | null {
   return point;
 }
 
+function parsePoints(value: unknown): PatternPoint[] | null {
+  if (!Array.isArray(value)) return null;
+  const points = value.map(parsePatternPoint);
+  return points.every((point) => point !== null) ? points : null;
+}
+
+function parseInnerLine(value: unknown): InnerLine | null {
+  const points = isRecord(value) ? parsePoints(value.points) : null;
+  if (!isRecord(value) || !points || points.length < 2) return null;
+  return value.closed === true ? { points, closed: true } : { points };
+}
+
 function parsePlacement(value: unknown): PanelPlacement | null {
   if (!isRecord(value)) return null;
 
@@ -155,14 +168,11 @@ function parsePanel(value: unknown): PatternPanel | null {
   if (typeof id !== 'string' || typeof name !== 'string' || typeof fabricId !== 'string') {
     return null;
   }
-  if (!Array.isArray(value.points)) return null;
-
-  const points: PatternPoint[] = [];
-  for (const rawPoint of value.points) {
-    const point = parsePatternPoint(rawPoint);
-    if (!point) return null;
-    points.push(point);
-  }
+  const points = parsePoints(value.points);
+  if (!points) return null;
+  // Seams count on every line being there.
+  const lines = Array.isArray(value.lines) ? value.lines.map(parseInnerLine) : [];
+  if (!lines.every((line) => line !== null)) return null;
 
   const canvasOffset = parseVec2(value.canvasOffset);
   const placement = parsePlacement(value.placement);
@@ -176,6 +186,8 @@ function parsePanel(value: unknown): PatternPanel | null {
     canvasOffset,
     placement,
   };
+
+  if (lines.length > 0) panel.lines = lines;
 
   if (value.pinnedEdges !== undefined) {
     if (!Array.isArray(value.pinnedEdges)) return null;

@@ -1,11 +1,11 @@
 // 1:1 Physical Scale Pattern PDF Exporter (Tiled US Letter / A4 & Single-Sheet A0 Plotter)
 // Pure TypeScript PDF 1.4 vector generator — zero external dependencies, exact 1 cm = 72/2.54 pt.
 
-// Changed from upstream Atelier 3D: draws each piece's own seam allowance, darts, notches and grainline;
+// Changed from upstream Atelier 3D: draws each piece's own seam allowance, darts, notches and grainline, and lines inside it;
 // curves with a single handle print as drawn.
 import type { PatternPanel } from '../types';
 import { edgeCurve } from './curve';
-import { allowanceOf, markLines, maxAllowance, type MarkKind } from './marks';
+import { allowanceOf, innerLinePaths, markLines, maxAllowance, type MarkKind } from './marks';
 
 export type PaperFormat = 'letter' | 'a4' | 'a0';
 
@@ -286,8 +286,8 @@ function buildPageStream(
     }
     cmds.push('h S');
 
-    // Sewing marks: seam allowance in red, the rest in dark grey
-    for (const { kind, points, dashed, closed } of markLines(panel, opts.marks)) {
+    // Inner lines and sewing marks: seam allowance in red, the rest in dark grey
+    for (const { kind, points, dashed, closed } of [...innerLinePaths(panel), ...markLines(panel, opts.marks)]) {
       cmds.push(kind === 'allowance' ? '0.85 0.14 0.24 RG 0.65 w' : '0.3 0.3 0.33 RG 0.7 w');
       cmds.push(dashed ? '[5 3] 0 d' : '[] 0 d');
       points.forEach((p, k) => cmds.push(`${fmt(toX(p.x + ox))} ${fmt(toY(p.y + oy))} ${k ? 'l' : 'm'}`));

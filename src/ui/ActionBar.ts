@@ -57,6 +57,7 @@ export class ActionBar {
     this.host.replaceChildren();
 
     if (context.tool === 'draw') this.renderDraw(context);
+    else if (context.tool === 'line') this.renderLine(context);
     else if (context.tool === 'seam') this.renderSeam(context);
     else if (context.tool === 'curve') this.renderCurve(context);
     else if (context.tool === 'sheet') this.renderSheet(context);
@@ -77,6 +78,23 @@ export class ActionBar {
     });
     this.button('Undo point', () => editor.undoDraftPoint(), { title: 'Remove the last point (Backspace)' });
     this.button('Cancel', () => editor.cancel(), { title: 'Discard this outline (Esc)' });
+  }
+
+  private renderLine({ draftPoints, canFinish }: EditorContext): void {
+    const { editor } = this;
+    if (draftPoints === 0) {
+      this.text('Place points inside a piece to draw a line that edges can be sewn to.', true);
+      return;
+    }
+    this.text(draftPoints === 1 ? '1 point' : `${draftPoints} points`);
+    if (draftPoints >= 3) this.text('Tap the first point to close the shape.', true);
+    this.button('Finish line', () => editor.finishDraft(), {
+      primary: true,
+      disabled: !canFinish,
+      title: 'End the line at the last point (Enter)',
+    });
+    this.button('Undo point', () => editor.undoDraftPoint(), { title: 'Remove the last point (Backspace)' });
+    this.button('Cancel', () => editor.cancel(), { title: 'Discard this line (Esc)' });
   }
 
   private renderSeam({ seam }: EditorContext): void {
@@ -231,14 +249,15 @@ export class ActionBar {
       this.text('Choose a piece to edit it.');
       this.severalButton(false);
     } else if (point) {
-      this.text('Point');
-      for (const [type, label, title] of POINT_TYPES) {
+      this.text(point.inner ? 'Point of a line' : 'Point');
+      for (const [type, label, title] of point.end ? [] : POINT_TYPES) {
         this.button(label, () => editor.setSelectedPointType(type), { title, pressed: point.type === type });
       }
       this.button('Delete point', () => editor.deleteSelectedPoint(), {
         disabled: !point.canDelete,
-        title: point.canDelete ? 'Backspace' : 'A piece needs at least three points',
+        title: point.canDelete ? 'Backspace' : `A ${point.inner ? 'line this short' : 'piece with three points'} can only be deleted as a whole`,
       });
+      if (point.inner) this.deleteLineButton();
     } else if (mark) {
       const place = `${mark.distance} cm from the end`;
       if (mark.kind === 'notch') this.text(`Notch, ${place}`, true);
@@ -254,6 +273,10 @@ export class ActionBar {
       this.button(mark.kind === 'notch' ? 'Delete notch' : 'Delete dart', () => editor.deleteSelectedMark(), {
         title: 'Backspace',
       });
+    } else if (edge?.inner) {
+      this.text(`Line, ${edge.length} cm. Drag it to move it.`, true);
+      this.edgeButtons(edge);
+      this.deleteLineButton();
     } else if (edge) {
       this.text(`Edge, ${edge.length} cm${edge.sewn ? `, ${edge.sewn} cm with darts closed` : ''}`, true);
       if (shown('allowance')) this.allowanceButton('this edge');
@@ -273,25 +296,16 @@ export class ActionBar {
           title: 'Turn the grainline of this piece parallel to this edge',
         });
       }
-      this.button('Set length', () => editor.editSelectedEdgeLength(), {
-        title: 'Move one end of this edge; the other points stay where they are',
-      });
       this.button('Scale to length', () => editor.editScaleToEdge(), {
         title: 'Enter the length of this edge and scale the whole piece to match',
       });
-      this.button('Add point', () => editor.addPointToSelectedEdge(), { title: 'Double-click the edge' });
       this.button('Level edge', () => editor.levelSelectedEdge(), {
         disabled: edge.level,
         title: edge.level
           ? 'This edge is already level or upright'
           : 'Rotate the piece as little as needed to make this edge level or upright',
       });
-      this.button(edge.curved ? 'Straighten' : 'Make curve', () => editor.toggleSelectedCurve(), {
-        title: 'Right-click the edge',
-      });
-      this.button('Fit curve', () => this.callbacks.onFitCurve(editor.selectedEdgeIndex!), {
-        title: 'Make this edge follow a curve by tapping points along it',
-      });
+      this.edgeButtons(edge);
     } else {
       this.text(piece.name);
       this.placementSelect(piece.zone);
@@ -314,6 +328,25 @@ export class ActionBar {
       this.severalButton(false);
       this.button('Delete', () => editor.deleteSelectedPanel());
     }
+  }
+
+  /** Actions for an edge of the outline or of a line inside. */
+  private edgeButtons({ curved }: { curved: boolean }): void {
+    const { editor } = this;
+    this.button('Set length', () => editor.editSelectedEdgeLength(), {
+      title: 'Move one end of this edge; the other points stay where they are',
+    });
+    this.button('Add point', () => editor.addPointToSelectedEdge(), { title: 'Double-click the edge' });
+    this.button(curved ? 'Straighten' : 'Make curve', () => editor.toggleSelectedCurve(), {
+      title: 'Right-click the edge',
+    });
+    this.button('Fit curve', () => this.callbacks.onFitCurve(editor.selectedEdgeIndex!), {
+      title: 'Make this edge follow a curve by tapping points along it',
+    });
+  }
+
+  private deleteLineButton(): void {
+    this.button('Delete line', () => this.editor.deleteInnerLine(), { title: 'Delete the whole line and its seams' });
   }
 
   private allowanceButton(target: string): void {

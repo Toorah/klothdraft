@@ -1,6 +1,7 @@
 // Linked mirrored pieces: two panels whose outlines are kept as left/right reflections of each other.
 // The link is mutual (each panel names the other in `mirrorId`), so a copy or a leftover id never counts as linked.
-// Only the shape is linked, with its darts, notches, seam allowance and grain direction: seams, fabric, placement and how far it is turned belong to each piece.
+// Only the shape is linked, with its inner lines, darts, notches, seam allowance and grain direction: seams, fabric, placement and how far it is turned belong to each piece.
+import { flipPoints, mapLines, setLines } from './innerLines';
 import { grainOf, mirrorMarks, setGrain } from './marks';
 import type { PanelPlacement, PatternPanel, PatternPoint } from '../types';
 import { bodyOutline, turnPoints } from './turn';
@@ -26,8 +27,9 @@ export function mirrorPoints(points: PatternPoint[], axisX = 0): PatternPoint[] 
     .reverse();
 }
 
-/** The index an edge gets when its outline of `count` points is mirrored (its own inverse). */
+/** The number an edge gets when its piece, with `count` outline points, is mirrored (its own inverse). */
 export function mirrorEdge(edge: number, count: number): number {
+  if (edge >= count) return edge; // inner lines keep their direction
   return (((count - 2 - edge) % count) + count) % count;
 }
 
@@ -66,6 +68,7 @@ export function placeTwin(panel: PatternPanel, twin: PatternPanel): void {
 export function syncTwin(panel: PatternPanel, twin: PatternPanel): void {
   twin.points = mirrorPoints(panel.points);
   if (panel.mirrorTurn) twin.points = turnPoints(twin.points, panel.mirrorTurn);
+  setLines(twin, mapLines(panel.lines, (points) => turnPoints(flipPoints(points), panel.mirrorTurn ?? 0)));
   setGrain(twin, Math.PI - grainOf(panel) + (panel.mirrorTurn ?? 0));
   if (panel.pinnedEdges) {
     twin.pinnedEdges = panel.pinnedEdges.map((edge) => mirrorEdge(edge, panel.points.length));

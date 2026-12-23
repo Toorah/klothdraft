@@ -1,5 +1,5 @@
 // Changed from upstream Atelier 3D: emits coloured seam lines and connectors; tilted placements;
-// darts are cut out and sewn shut; the print follows the grainline; stacked start layers.
+// darts are cut out and sewn shut; the mesh follows inner lines; the print follows the grainline; stacked start layers.
 // Pattern outline sampling, constrained Delaunay triangulation and garment
 // mesh assembly for the Atelier 3D solver.
 //
@@ -9,11 +9,12 @@
 //   * `dmInv` is the inverse of the 2x2 rest-shape matrix, packed column-major
 //     as [dm00, dm10, dm01, dm11] (matching ModelBuilder._build_geometry).
 
+import { allPoints, edgeEnd } from './innerLines';
 import { placementRotation, rotate } from './placement';
 import { curvePoint, edgeCurve, type EdgeCurve } from './curve';
 import { edgePath, grainOf, pointOn, sewnDarts, toSewn, type DartShape, type EdgePath } from './marks';
 import { separateStartLayers, type PlacedPiece } from './startLayers';
-import { bodyOutline, turnPoints } from './turn';
+import { bodyPiece, turnPoints } from './turn';
 import type {
   FabricPreset,
   GarmentMeshData,
@@ -28,7 +29,7 @@ interface EdgeRange {
   edgeIdx: number;
   start: number;
   count: number;
-  /** Only on an edge with darts: the outline points left once the darts are closed, and where along the seam. */
+  /** On an edge with darts, the outline points left once the darts are closed; on an inner line, the points along it. */
   sewn?: Array<{ local: number; at: number }>;
 }
 
@@ -37,6 +38,8 @@ export interface SampledOutline {
   edgeRanges: EdgeRange[];
   /** Outline points on the two sides of a dart that are sewn together. */
   dartPairs: Array<[number, number]>;
+  /** Points along the inner lines, numbered on from the outline points. */
+  inner: Vec2[];
 }
 
 interface Triangle {
@@ -136,7 +139,7 @@ export function samplePanelOutline(panel: PatternPanel, stepCm: number): Sampled
   const pts: Vec2[] = [];
   const edgeRanges: EdgeRange[] = [];
   const dartPairs: Array<[number, number]> = [];
-  if (n < 3) return { pts, edgeRanges, dartPairs };
+  if (n < 3) return { pts, edgeRanges, dartPairs, inner: [] };
 
   const step = Math.max(Number.isFinite(stepCm) ? stepCm : 3, 0.05);
 
@@ -162,18 +165,77 @@ export function samplePanelOutline(panel: PatternPanel, stepCm: number): Sampled
     edgeRanges.push({ edgeIdx, start, count });
   }
 
-  return { pts, edgeRanges, dartPairs };
+  // The end of the last edge is the first point.
+  for (const { sewn } of edgeRanges) for (const s of sewn ?? []) s.local %= pts.length;
+
+  return { pts, edgeRanges, dartPairs, inner: panel.lines ? sampleInnerLines(panel, step, pts, edgeRanges, dartPairs) : [] };
+}
+
+/** Closer than this share of the mesh spacing, a point of an inner line shares a corner with what is there. */
+const SHARE_CORNER = 0.2;
+
+/** Sample the inner lines and add their edges to `edgeRanges`. Returns the points that are not on the outline. */
+function sampleInnerLines(
+  panel: PatternPanel,
+  step: number,
+  pts: Vec2[],
+  edgeRanges: EdgeRange[],
+  dartPairs: Array<[number, number]>,
+): Vec2[] {
+  const inner: Vec2[] = [];
+  const near = SHARE_CORNER * step;
+  // Outline points that must stay: corners and everything on an edge with darts.
+  const fixed = new Set([...edgeRanges.flatMap((r) => [r.start, ...(r.sewn ?? []).map((s) => s.local)]), ...dartPairs.flat()]);
+
+  /** The outline point at `p`, which is on the outline or close to it. The nearest one is moved there if it can be. */
+  const onOutline = (p: Vec2): number => {
+    let best = { distance: Infinity, at: p, ends: [0, 0] };
+    pts.forEach((a, i) => {
+      const end = (i + 1) % pts.length;
+      const at = nearestOnSegment(p, a, pts[end]!);
+      const distance = Math.hypot(p.x - at.x, p.y - at.y);
+      if (distance < best.distance) best = { distance, at, ends: [i, end] };
+    });
+    const gap = (i: number) => Math.hypot(pts[i]!.x - best.at.x, pts[i]!.y - best.at.y);
+    const [first, second] = best.ends.sort((a, b) => gap(a) - gap(b)) as [number, number];
+    const move = fixed.has(first) && gap(first) > near ? second : first;
+    if (fixed.has(move)) return first;
+    pts[move] = best.at;
+    fixed.add(move);
+    return move;
+  };
+  const cornerAt = (p: Vec2): number | null => {
+    if (distanceToPolygonBoundary(p, pts) < near) return onOutline(p);
+    if (!pointInPolygon(p, pts)) return null;
+    const known = inner.findIndex((q) => Math.hypot(p.x - q.x, p.y - q.y) < near);
+    return pts.length + (known >= 0 ? known : inner.push(p) - 1);
+  };
+
+  const all = allPoints(panel);
+  for (let edgeIdx = panel.points.length; edgeIdx < all.length; edgeIdx += 1) {
+    const sewn: NonNullable<EdgeRange['sewn']> = [];
+    const end = edgeEnd(panel, edgeIdx);
+    if (end !== null) {
+      const curve = edgeCurve(all[edgeIdx]!, all[end]!);
+      const count = Math.max(1, Math.ceil(approximateEdgeLength(curve) / step));
+      for (let j = 0; j <= count; j += 1) {
+        const local = cornerAt(curvePoint(curve, j / count));
+        if (local !== null && local !== sewn.at(-1)?.local) sewn.push({ local, at: j / count });
+      }
+    }
+    edgeRanges.push({ edgeIdx, start: sewn[0]?.local ?? 0, count: Math.max(0, sewn.length - 1), sewn });
+  }
+  return inner;
 }
 
 /** Outline points along an edge, from corner to corner and without the sides of its darts. */
 function edgePoints({ start, count, sewn }: EdgeRange, boundaryCount: number): number[] {
-  const locals = sewn?.map((s) => s.local) ?? Array.from({ length: count + 1 }, (_, k) => start + k);
-  return locals.map((local) => local % boundaryCount);
+  return sewn?.map((s) => s.local) ?? Array.from({ length: count + 1 }, (_, k) => (start + k) % boundaryCount);
 }
 
 /** The outline point nearest to fraction `t` of the sewn edge. */
-function seamPoint({ start, count, sewn }: EdgeRange, t: number): number {
-  if (!sewn) return start + Math.round(t * count);
+function seamPoint({ start, count, sewn }: EdgeRange, boundaryCount: number, t: number): number {
+  if (!sewn) return (start + Math.round(t * count)) % boundaryCount;
   return sewn.reduce((best, s) => (Math.abs(s.at - t) < Math.abs(best.at - t) ? s : best)).local;
 }
 
@@ -218,14 +280,19 @@ function pointInPolygon(p: Vec2, poly: Vec2[]): boolean {
   return inside;
 }
 
-function distanceToSegment(p: Vec2, a: Vec2, b: Vec2): number {
+function nearestOnSegment(p: Vec2, a: Vec2, b: Vec2): Vec2 {
   const dx = b.x - a.x;
   const dy = b.y - a.y;
   const len2 = dx * dx + dy * dy;
-  if (len2 < 1e-18) return Math.hypot(p.x - a.x, p.y - a.y);
+  if (len2 < 1e-18) return a;
   let t = ((p.x - a.x) * dx + (p.y - a.y) * dy) / len2;
   t = Math.max(0, Math.min(1, t));
-  return Math.hypot(p.x - (a.x + t * dx), p.y - (a.y + t * dy));
+  return { x: a.x + t * dx, y: a.y + t * dy };
+}
+
+function distanceToSegment(p: Vec2, a: Vec2, b: Vec2): number {
+  const q = nearestOnSegment(p, a, b);
+  return Math.hypot(p.x - q.x, p.y - q.y);
 }
 
 function distanceToPolygonBoundary(p: Vec2, poly: Vec2[]): number {
@@ -245,7 +312,7 @@ function distanceToPolygonBoundary(p: Vec2, poly: Vec2[]): number {
 /* Interior Steiner grid                                               */
 /* ------------------------------------------------------------------ */
 
-function generateInteriorPoints(poly: Vec2[], step: number): Vec2[] {
+function generateInteriorPoints(poly: Vec2[], step: number, lines: Array<[Vec2, Vec2]>): Vec2[] {
   if (poly.length < 3) return [];
   let minX = Infinity;
   let minY = Infinity;
@@ -270,6 +337,8 @@ function generateInteriorPoints(poly: Vec2[], step: number): Vec2[] {
       const p: Vec2 = { x, y };
       if (!pointInPolygon(p, poly)) continue;
       if (distanceToPolygonBoundary(p, poly) < margin) continue;
+      // Room along inner lines, so that triangle edges run along them.
+      if (lines.some(([a, b]) => distanceToSegment(p, a, b) < margin)) continue;
       out.push(p);
     }
   }
@@ -395,7 +464,7 @@ function delaunay(points: Vec2[]): Triangle[] {
 /* 3D placement                                                        */
 /* ------------------------------------------------------------------ */
 
-function wrappingRadius(curvature: number, maxAbsXm: number): number {
+export function wrappingRadius(curvature: number, maxAbsXm: number): number {
   if (!(curvature > 0)) return 0;
   // The placement value is a cylinder radius.  For very wide panels we gently
   // widen the effective radius so the wrap never folds past ~69 degrees.
@@ -509,7 +578,7 @@ export function buildGarmentMesh(
   for (let panelIndex = 0; panelIndex < panels.length; panelIndex += 1) {
     const source = panels[panelIndex];
     if (!source || source.points.length < 3) continue;
-    const panel = { ...source, points: bodyOutline(source) };
+    const panel = bodyPiece(source);
 
     const sampled = samplePanelOutline(panel, step);
     const boundary = sampled.pts;
@@ -559,10 +628,13 @@ export function buildGarmentMesh(
       }
     }
 
-    const interior = generateInteriorPoints(boundary, step);
-    for (const p of interior) addVertex(p);
+    const localPoints = boundary.concat(sampled.inner);
+    const innerEdges = sampled.edgeRanges.slice(panel.points.length).flatMap(({ sewn = [] }) =>
+      sewn.slice(1).map((s, k): [Vec2, Vec2] => [localPoints[sewn[k]!.local]!, localPoints[s.local]!]),
+    );
+    localPoints.push(...generateInteriorPoints(boundary, step, innerEdges));
+    for (const p of localPoints.slice(boundaryCount)) addVertex(p);
 
-    const localPoints = boundary.concat(interior);
     const rawTriangles = delaunay(localPoints);
     const firstFace = faceValues.length;
 
@@ -676,8 +748,8 @@ export function buildGarmentMesh(
     // The two mesh vertices sewn together at fraction `t` along the seam.
     const sewnPair = (t: number): [number, number] => {
       const tB = seam.reversed ? 1 - t : t;
-      const localA = seamPoint(rangeA, t) % infoA.boundaryCount;
-      const localB = seamPoint(rangeB, tB) % infoB.boundaryCount;
+      const localA = seamPoint(rangeA, infoA.boundaryCount, t);
+      const localB = seamPoint(rangeB, infoB.boundaryCount, tB);
       return [infoA.globalStart + localA, infoB.globalStart + localB];
     };
 

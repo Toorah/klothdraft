@@ -1,6 +1,7 @@
 // Sewing marks: seam allowance, darts and notches belong to an edge (PatternPoint.edge), the grain direction to the
 // piece. Positions along an edge are fractions of its length, so they keep their place when the piece changes.
 import type { Dart, EdgeMarks, PatternPanel, PatternPoint, Vec2 } from '../types';
+import { allEdges, allPoints, edgeEnd } from './innerLines';
 import { curvePoint, edgeCurve, polygonCentroid } from './curve';
 
 export const MARK_KINDS = ['allowance', 'darts', 'notches', 'grain'] as const;
@@ -28,8 +29,8 @@ export interface EdgePath {
   length: number;
 }
 
-export function edgePath(points: PatternPoint[], edge: number): EdgePath {
-  const curve = edgeCurve(points[edge]!, points[(edge + 1) % points.length]!);
+export function edgePath(points: PatternPoint[], edge: number, end = (edge + 1) % points.length): EdgePath {
+  const curve = edgeCurve(points[edge]!, points[end]!);
   const steps = curve.curved ? 64 : 1;
   const path: Vec2[] = [curve.p0];
   const at = [0];
@@ -286,10 +287,18 @@ export function cutLine(points: PatternPoint[]): Vec2[] {
 /* Drawing */
 
 export interface MarkLine {
-  kind: MarkKind;
+  kind: MarkKind | 'line';
   points: Vec2[];
   dashed?: boolean;
   closed?: boolean;
+}
+
+/** The lines inside a piece, for printing and exports. */
+export function innerLinePaths(panel: PatternPanel): MarkLine[] {
+  const points = allPoints(panel);
+  return allEdges(panel)
+    .slice(panel.points.length)
+    .map((edge) => ({ kind: 'line', points: edgePath(points, edge, edgeEnd(panel, edge)!).points, dashed: true }));
 }
 
 /** All marks of the given kinds as lines, in the piece's own coordinates. */
