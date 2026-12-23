@@ -176,6 +176,12 @@ export class ActionBar {
       this.text(`Edge, ${edge.length} cm`);
       this.button('Set length', () => editor.editSelectedEdgeLength());
       this.button('Add point', () => editor.addPointToSelectedEdge(), { title: 'Double-click the edge' });
+      this.button('Level edge', () => editor.levelSelectedEdge(), {
+        disabled: edge.level,
+        title: edge.level
+          ? 'This edge is already level or upright'
+          : 'Rotate the piece as little as needed to make this edge level or upright',
+      });
       this.button(edge.curved ? 'Straighten' : 'Make curve', () => editor.toggleSelectedCurve(), {
         title: 'Right-click the edge',
       });
@@ -183,6 +189,8 @@ export class ActionBar {
       this.text(piece.name);
       this.placementSelect(piece.zone);
       this.button('Duplicate', () => this.callbacks.onDuplicate(), { title: 'Separate copy, not linked' });
+      this.button('Rotate 90°', () => editor.rotateSelectedPanel(90), { title: 'Rotate a quarter turn clockwise' });
+      this.button('Rotate by', () => editor.editRotation(), { title: 'Enter an angle in degrees' });
       this.button('Flip', () => editor.mirrorSelectedPanel(), { title: 'Turn this piece over, left to right' });
       if (piece.linked) {
         this.button('Unlink mirror', () => editor.breakMirrorLink(), {

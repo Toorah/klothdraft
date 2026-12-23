@@ -1,4 +1,4 @@
-// Changed from upstream Atelier 3D: reads the mirrorId of linked mirrored pieces; saves only the added fabrics a project uses;
+// Changed from upstream Atelier 3D: reads the mirrorId and mirrorTurn of linked mirrored pieces; saves only the added fabrics a project uses;
 // reads the reference sheet and tilted placements.
 // Local autosave persistence for Atelier 3D garment projects.
 //
@@ -152,6 +152,8 @@ function parsePanel(value: unknown): PatternPanel | null {
   }
 
   if (typeof value.mirrorId === 'string') panel.mirrorId = value.mirrorId;
+  const mirrorTurn = asFiniteNumber(value.mirrorTurn);
+  if (mirrorTurn !== null) panel.mirrorTurn = mirrorTurn;
 
   return panel;
 }

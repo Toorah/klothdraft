@@ -1,7 +1,8 @@
 // Linked mirrored pieces: two panels whose outlines are kept as left/right reflections of each other.
 // The link is mutual (each panel names the other in `mirrorId`), so a copy or a leftover id never counts as linked.
-// Only the shape is linked: seams, fabric and placement belong to each piece.
+// Only the shape is linked: seams, fabric, placement and how far it is turned belong to each piece.
 import type { PanelPlacement, PatternPanel, PatternPoint } from '../types';
+import { turnPoints } from './turn';
 
 export function findTwin(panels: PatternPanel[], panel: PatternPanel | undefined): PatternPanel | undefined {
   if (!panel?.mirrorId) return undefined;
@@ -56,6 +57,7 @@ export function placeTwin(panel: PatternPanel, twin: PatternPanel): void {
 /** Copy the mirrored outline of `panel` onto its twin. */
 export function syncTwin(panel: PatternPanel, twin: PatternPanel): void {
   twin.points = mirrorPoints(panel.points);
+  if (panel.mirrorTurn) twin.points = turnPoints(twin.points, panel.mirrorTurn);
   if (panel.pinnedEdges) {
     twin.pinnedEdges = panel.pinnedEdges.map((edge) => mirrorEdge(edge, panel.points.length));
   } else {
