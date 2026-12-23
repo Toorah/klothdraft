@@ -1,5 +1,5 @@
 // Changed from upstream Atelier 3D: handleType in PatternPoint; seamLines in GarmentMeshData; mirrorId and mirrorTurn in PatternPanel; rotationX, rotationZ, moved, turn and shift in PanelPlacement; SheetReference;
-// sewing marks (Dart, EdgeMarks) and grain; InnerLine.
+// sewing marks (Dart, EdgeMarks) and grain; InnerLine; closures (ButtonMark, zip and open in Seam, buttons and zipLines in GarmentMeshData).
 // Shared domain contracts for Atelier 3D (OSS CLO 3D alternative powered by NeDO WebGPU)
 
 export interface Vec2 {
@@ -55,6 +55,21 @@ export interface InnerLine {
   cut?: 'hole' | 'dart';
 }
 
+/** A button or buttonhole on a piece; see pattern/closures.ts. */
+export interface ButtonMark {
+  id: string;
+  kind: 'button' | 'hole';
+  at: PatternPoint;
+  /** Diameter of a button, length of a buttonhole (cm). */
+  size: number;
+  /** The buttonhole runs along the grain instead of across it. */
+  along?: true;
+  /** Id of the buttonhole this button goes through. */
+  hole?: string;
+  /** The button is not in its buttonhole now. */
+  open?: true;
+}
+
 export type PlacementZone = 'front' | 'back' | 'left' | 'right' | 'flat';
 
 /** 3D initial placement of a 2D pattern panel around the dress form (in meters). */
@@ -79,6 +94,7 @@ export interface PatternPanel {
   name: string;
   points: PatternPoint[]; // closed CCW loop in cm
   lines?: InnerLine[];
+  buttons?: ButtonMark[];
   fabricId: string;
   /** 2D canvas offset (cm) so panels don't overlap on the 2D drafting table. */
   canvasOffset: Vec2;
@@ -103,6 +119,10 @@ export interface Seam {
   edgeB: number;
   /** Reverse direction along edgeB so seams don't twist. */
   reversed: boolean;
+  /** The seam is a zipper: the end of edge A it opens from, and how much of it is undone when open (0 to 1). */
+  zip?: { from: 'start' | 'end'; opening: number };
+  /** The zipper is open now. */
+  open?: true;
 }
 
 /** Physical + visual fabric definition mapped directly to NeDO parameters. */
@@ -149,6 +169,10 @@ export interface GarmentMeshData {
   vertElemSlots: Uint32Array;    // combined face + hinge + stitch gradient CSR
   stitchesU32: Uint32Array;      // max(numStitches,1) * 2 (vA, vB)
   seamLines: Uint32Array;        // (sewn edge segments + edge-to-edge connectors) * 3 (vA, vB, seamColorRgba8)
+  /** Zipper edges, as in seamLines. */
+  zipLines: Uint32Array;
+  /** Buttons, buttonholes and zipper sliders to draw: vertex, kind (see button_vs in render.wgsl), size in m as float bits. */
+  buttons: Uint32Array;
   // Per-face material params (so different panels can have different fabrics!)
   faceMu: Float32Array;          // numFaces
   faceBulk: Float32Array;        // numFaces

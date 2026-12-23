@@ -1,4 +1,5 @@
 // Turning and scaling pieces on the 2D table, and what the body sees of that.
+import { mapButtons, setButtons } from './closures';
 import { mapLines, setLines } from './innerLines';
 import { transformDarts } from './marks';
 import type { PanelPlacement, PatternPanel, PatternPoint, Vec2 } from '../types';
@@ -23,10 +24,10 @@ export function bodyOutline({ points, placement }: PatternPanel): PatternPoint[]
   return toBody(points, placement);
 }
 
-/** The piece with its outline and inner lines as they are put on the body. */
+/** The piece with its outline, inner lines and buttons as they are put on the body. */
 export function bodyPiece(panel: PatternPanel): PatternPanel {
   const onBody = (points: PatternPoint[]) => toBody(points, panel.placement);
-  return { ...panel, points: onBody(panel.points), lines: mapLines(panel.lines, onBody) };
+  return { ...panel, points: onBody(panel.points), lines: mapLines(panel.lines, onBody), buttons: mapButtons(panel.buttons, onBody) };
 }
 
 function toBody(points: PatternPoint[], { turn, shift }: PanelPlacement): PatternPoint[] {
@@ -41,6 +42,7 @@ export function recenterPanel(panel: PatternPanel, center: Vec2): void {
   const move = (points: PatternPoint[]) => points.map((p) => ({ ...p, x: p.x - center.x, y: p.y - center.y }));
   panel.points = move(panel.points);
   setLines(panel, mapLines(panel.lines, move));
+  setButtons(panel, mapButtons(panel.buttons, move));
   panel.canvasOffset = { x: panel.canvasOffset.x + center.x, y: panel.canvasOffset.y + center.y };
   panel.placement = { ...panel.placement, shift: { x: shift.x + onBody!.x, y: shift.y + onBody!.y } };
 }

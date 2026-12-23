@@ -1,4 +1,4 @@
-// Changed from upstream Atelier 3D: seam line pass.
+// Changed from upstream Atelier 3D: seam line pass; buttons and zippers.
 // Atelier 3D — Studio PBR: Smooth-Shaded Cloth + Fit/Tension Heatmap
 // + GPU Linear-Blend-Skinned MakeHuman Avatar (soft shadowed studio lighting)
 
@@ -387,6 +387,56 @@ fn seam_line_vs(
 @fragment
 fn seam_line_fs(in: SeamLineOut) -> @location(0) vec4<f32> {
     return vec4<f32>(in.color.rgb, 1.0);
+}
+
+// ---------------------------------------------------------------------------
+// Buttons, buttonholes and zipper sliders, lying on the cloth at true size
+// ---------------------------------------------------------------------------
+
+struct ButtonOut {
+    @builtin(position) clip_pos: vec4<f32>,
+    @location(0) at: vec2<f32>, // -1 to 1 across the square
+    @location(1) norm: vec3<f32>,
+    @location(2) @interpolate(flat) kind: u32,
+};
+
+@vertex
+fn button_vs(
+    @builtin(vertex_index) vid: u32,
+    @location(0) vertex_kind: vec2<u32>, // kind: 0 button, 1 hole across, 2 hole along, 3 slider
+    @location(1) size: f32,
+) -> ButtonOut {
+    let kind = vertex_kind.y;
+    let ns = vert_normals[vertex_kind.x].xyz;
+    let n = select(vec3<f32>(0.0, 0.0, 1.0), ns / max(length(ns), 1e-6), length(ns) > 1e-6);
+    let up = select(vec3<f32>(0.0, 1.0, 0.0), vec3<f32>(0.0, 0.0, -1.0), abs(n.y) > 0.9);
+    let right = normalize(cross(up, n));
+    let at = vec2<f32>(f32(vid & 1u), f32(vid >> 1u)) * 2.0 - 1.0;
+    var reach = vec2<f32>(size * 0.5);
+    if (kind == 1u) { reach.y = 0.0011; }
+    if (kind == 2u) { reach.x = 0.0011; }
+    if (kind == 3u) { reach.x = size * 0.35; }
+    let lift = select(0.004, 0.002, kind == 1u || kind == 2u);
+
+    var out: ButtonOut;
+    let wp = positions[vertex_kind.x].xyz + n * lift + right * at.x * reach.x + cross(n, right) * at.y * reach.y;
+    out.clip_pos = cam.view_proj * vec4<f32>(wp, 1.0);
+    out.at = at;
+    out.norm = n;
+    out.kind = kind;
+    return out;
+}
+
+@fragment
+fn button_fs(in: ButtonOut) -> @location(0) vec4<f32> {
+    if (in.kind == 1u || in.kind == 2u) { return vec4<f32>(0.08, 0.08, 0.09, 1.0); }
+    let light = 0.75 + 0.25 * max(dot(normalize(in.norm), normalize(studio.key_dir.xyz)), 0.0);
+    if (in.kind == 3u) { return vec4<f32>(vec3<f32>(0.80, 0.81, 0.84) * light, 1.0); }
+    let r = length(in.at);
+    if (r > 1.0) { discard; }
+    let in_thread_hole = length(abs(in.at) - vec2<f32>(0.24)) < 0.12;
+    let rim = select(1.0, 0.72, r > 0.8);
+    return vec4<f32>(vec3<f32>(0.93, 0.90, 0.84) * light * rim * select(1.0, 0.3, in_thread_hole), 1.0);
 }
 
 // ---------------------------------------------------------------------------

@@ -57,11 +57,32 @@ function heightRange(positions: number[], piece: PlacedPiece, other: PlacedPiece
   return low <= high ? [low, high] : undefined;
 }
 
+/** A button and the buttonhole that goes over it, as corner indices. */
+export interface ButtonPair {
+  button: number;
+  hole: number;
+}
+
+const holds = ({ start, end }: PlacedPiece, corner: number): boolean => corner >= start && corner < end;
+
+/** The pieces with each buttonhole after its button, so that it is stacked on top. */
+function buttonOrder(pieces: PlacedPiece[], pairs: ButtonPair[]): PlacedPiece[] {
+  const order = [...pieces];
+  for (const { button, hole } of pairs) {
+    const under = order.findIndex((p) => holds(p, button));
+    const over = order.findIndex((p) => holds(p, hole));
+    if (over < under) order.splice(under, 0, ...order.splice(over, 1));
+  }
+  return order;
+}
+
 /**
  * Moves pieces outwards in `positions` (four values per corner) until those facing the same way no longer touch or cut
- * through each other. The later piece in the list ends up on top; pieces that are already apart stay where they are.
+ * through each other. The later piece in the list ends up on top; pieces that are already apart stay where they are,
+ * except that a buttonhole always starts in front of its button.
  */
-export function separateStartLayers(positions: number[], pieces: PlacedPiece[]): void {
+export function separateStartLayers(positions: number[], placed: PlacedPiece[], pairs: ButtonPair[] = []): void {
+  const pieces = buttonOrder(placed, pairs);
   const outward = pieces.map(({ panel }) => rotate(placementRotation(panel.placement), [0, 0, 1]));
   pieces.forEach((piece, i) => {
     const out = outward[i]!;
@@ -75,6 +96,12 @@ export function separateStartLayers(positions: number[], pieces: PlacedPiece[]):
       for (const other of earlier) {
         const range = heightRange(positions, piece, other, out);
         if (range && range[0] < LAYER_GAP - 1e-6 && range[1] > -LAYER_GAP + 1e-6) move = Math.max(move, LAYER_GAP - range[0]);
+      }
+      const height = (v: number) => out.reduce((sum, d, k) => sum + d * positions[v * 4 + k]!, 0);
+      for (const { button, hole } of pairs) {
+        if (!holds(piece, hole) || !earlier.some((other) => holds(other, button))) continue;
+        const missing = LAYER_GAP - (height(hole) - height(button));
+        if (missing > 1e-6) move = Math.max(move, missing);
       }
       if (move === 0) break;
       for (let v = piece.start; v < piece.end; v++) {

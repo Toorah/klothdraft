@@ -50,6 +50,8 @@ Four modes (keys `1` to `4`): **Pattern** (fullscreen 2D), **Fit** (2D next to 3
 
 **Curve** (`C`) makes an edge follow a curve, such as one in the reference: choose the edge, then tap points along the curve. The edge becomes the single curve closest to those points; its ends, seam and marks stay. If it is more than 2 mm away from a point, the bar warns and offers to split the edge. **Fit curve** on a selected edge does the same.
 
+**Button** (`Y`) adds a button and its buttonhole with two taps, the button first; the piece with the buttonhole goes on top. On a linked mirrored piece a dashed ring marks where the two match. To make a seam a zipper, choose its edge with **Sew** and press **Zipper**; **Set opening** opens it partway. **Open** opens or closes the chosen closure, and **Fastened** above the 3D view all of them. The cloth goes on from where it hangs, except that closing a button sews the garment again, so that the right piece ends up on top.
+
 ## Local Development
 
 ```bash

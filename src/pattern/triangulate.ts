@@ -1,5 +1,5 @@
 // Changed from upstream Atelier 3D: emits coloured seam lines and connectors; tilted placements;
-// darts are cut out and sewn shut; the mesh follows inner lines and leaves out holes; the print follows the grainline; stacked start layers.
+// darts are cut out and sewn shut; the mesh follows inner lines and leaves out holes; the print follows the grainline; stacked start layers; buttons and zippers.
 // Pattern outline sampling, constrained Delaunay triangulation and garment
 // mesh assembly for the Atelier 3D solver.
 //
@@ -9,12 +9,13 @@
 //   * `dmInv` is the inverse of the 2x2 rest-shape matrix, packed column-major
 //     as [dm00, dm10, dm01, dm11] (matching ModelBuilder._build_geometry).
 
+import { fastenings, isJoinedAt, sliderAt } from './closures';
 import { dartSides, openHoles } from './holes';
 import { allPoints, edgeEnd, placeOf } from './innerLines';
 import { placementRotation, rotate } from './placement';
 import { curvePoint, edgeCurve, type EdgeCurve } from './curve';
 import { edgePath, grainOf, pointOn, sewnDarts, toSewn, type DartShape, type EdgePath } from './marks';
-import { separateStartLayers, type PlacedPiece } from './startLayers';
+import { separateStartLayers, type ButtonPair, type PlacedPiece } from './startLayers';
 import { bodyPiece, turnPoints } from './turn';
 import type {
   FabricPreset,
@@ -43,6 +44,8 @@ export interface SampledOutline {
   holes: number[][];
   /** Points along the inner lines, numbered on from the outline points. */
   inner: Vec2[];
+  /** Point number of each button and buttonhole that is on the cloth, by id. */
+  buttons: Map<string, number>;
 }
 
 interface Triangle {
@@ -56,7 +59,15 @@ interface PanelInfo {
   boundaryCount: number;
   edgeRanges: EdgeRange[];
   dartPairs: Array<[number, number]>;
+  buttons: Map<string, number>;
 }
+
+/** Stitches that hold one button, which carries what a seam spreads over many corners. */
+const BUTTON_STITCHES = 4;
+/** Kinds of `GarmentMeshData.buttons`. */
+const DRAWN = { button: 0, across: 1, along: 2, slider: 3 };
+const SLIDER_SIZE = 0.8; // cm
+const ZIP_COLOR = 0x8c969696; // grey, a little over half as wide as a seam line
 
 const FALLBACK_FABRIC: FabricPreset = {
   id: '__default-fabric',
@@ -142,7 +153,7 @@ export function samplePanelOutline(panel: PatternPanel, stepCm: number): Sampled
   const pts: Vec2[] = [];
   const edgeRanges: EdgeRange[] = [];
   const dartPairs: Array<[number, number]> = [];
-  if (n < 3) return { pts, edgeRanges, dartPairs, inner: [], holes: [] };
+  if (n < 3) return { pts, edgeRanges, dartPairs, inner: [], holes: [], buttons: new Map() };
 
   const step = Math.max(Number.isFinite(stepCm) ? stepCm : 3, 0.05);
 
@@ -171,21 +182,20 @@ export function samplePanelOutline(panel: PatternPanel, stepCm: number): Sampled
   // The end of the last edge is the first point.
   for (const { sewn } of edgeRanges) for (const s of sewn ?? []) s.local %= pts.length;
 
-  const { inner, holes } = sampleInnerLines(panel, step, pts, edgeRanges, dartPairs);
-  return { pts, edgeRanges, dartPairs, inner, holes };
+  return { pts, edgeRanges, dartPairs, ...sampleInnerLines(panel, step, pts, edgeRanges, dartPairs) };
 }
 
 /** Closer than this share of the mesh spacing, a point of an inner line shares a corner with what is there. */
 const SHARE_CORNER = 0.2;
 
-/** Sample the inner lines and add their edges to `edgeRanges` and `dartPairs`. */
+/** Sample the inner lines and buttons, and add their edges to `edgeRanges` and `dartPairs`. */
 function sampleInnerLines(
   panel: PatternPanel,
   step: number,
   pts: Vec2[],
   edgeRanges: EdgeRange[],
   dartPairs: Array<[number, number]>,
-): Pick<SampledOutline, 'inner' | 'holes'> {
+): Pick<SampledOutline, 'inner' | 'holes' | 'buttons'> {
   const inner: Vec2[] = [];
   const open = openHoles(panel, pts);
   const near = SHARE_CORNER * step;
@@ -269,7 +279,12 @@ function sampleInnerLines(
     }
     edgeRanges[edgeIdx] = { edgeIdx, start: sewn[0]?.local ?? 0, count: Math.max(0, sewn.length - 1), sewn };
   }
-  return { inner, holes };
+  const buttons = new Map<string, number>();
+  for (const { id, at } of panel.buttons ?? []) {
+    const local = cornerAt(at);
+    if (local !== null) buttons.set(id, local);
+  }
+  return { inner, holes, buttons };
 }
 
 /** Outline points along an edge, from corner to corner and without the sides of its darts. */
@@ -604,6 +619,8 @@ function emptyMesh(): GarmentMeshData {
     vertElemSlots: new Uint32Array(0),
     stitchesU32: new Uint32Array(2),
     seamLines: new Uint32Array(0),
+    zipLines: new Uint32Array(0),
+    buttons: new Uint32Array(0),
     faceMu: new Float32Array(0),
     faceBulk: new Float32Array(0),
     faceSlope: new Float32Array(0),
@@ -703,6 +720,8 @@ export function buildGarmentMesh(
     const innerEdges = sampled.edgeRanges.slice(panel.points.length).flatMap(({ sewn = [] }) =>
       sewn.slice(1).map((s, k): [Vec2, Vec2] => [localPoints[sewn[k]!.local]!, localPoints[s.local]!]),
     );
+    // Room around buttons too, so that they keep a corner of their own.
+    for (const local of sampled.buttons.values()) innerEdges.push([localPoints[local]!, localPoints[local]!]);
     const holes = sampled.holes.map((hole) => hole.map((local) => localPoints[local]!));
     localPoints.push(...generateInteriorPoints(boundary, step, innerEdges, holes));
     for (const p of localPoints.slice(boundaryCount)) addVertex(p);
@@ -778,6 +797,7 @@ export function buildGarmentMesh(
       boundaryCount,
       edgeRanges: sampled.edgeRanges,
       dartPairs: sampled.dartPairs,
+      buttons: sampled.buttons,
     });
   }
 
@@ -785,7 +805,18 @@ export function buildGarmentMesh(
   if (numVerts === 0) return emptyMesh();
 
   const numFaces = faceAreaValues.length;
-  separateStartLayers(positionValues, placedPieces);
+  const cornerOf = (panel: PatternPanel, id: string): number | undefined => {
+    const info = panelInfoByPanelId.get(panel.id);
+    const local = info?.buttons.get(id);
+    return local === undefined ? undefined : info!.globalStart + local;
+  };
+  const buttonPairs = fastenings(panels).flatMap((f): Array<ButtonPair & { open: boolean; id: string; holeId: string }> => {
+    const button = cornerOf(f.buttonPanel, f.button.id);
+    const hole = cornerOf(f.holePanel, f.hole.id);
+    if (button === undefined || hole === undefined) return [];
+    return [{ button, hole, open: !!f.button.open, id: f.button.id, holeId: f.hole.id }];
+  });
+  separateStartLayers(positionValues, placedPieces, buttonPairs);
 
   /* -------- stitches -------- */
 
@@ -793,6 +824,11 @@ export function buildGarmentMesh(
   const seenStitches = new Set<string>();
 
   const seamLineValues: number[] = [];
+  const zipLineValues: number[] = [];
+  const buttonValues: number[] = [];
+  const drawButton = (vertex: number, kind: number, sizeCm: number): void => {
+    buttonValues.push(vertex, kind, new Uint32Array(new Float32Array([sizeCm * 0.01]).buffer)[0]!);
+  };
 
   const addStitch = (idxA: number, idxB: number): void => {
     if (idxA === idxB) return;
@@ -816,7 +852,10 @@ export function buildGarmentMesh(
     const color = seamColorRgba8(seamIndex);
     for (const [info, range] of [[infoA, rangeA], [infoB, rangeB]] as const) {
       edgePoints(range, info.boundaryCount).forEach((local, k, locals) => {
-        if (k > 0) seamLineValues.push(info.globalStart + locals[k - 1]!, info.globalStart + local, color);
+        if (k === 0) return;
+        const ends = [info.globalStart + locals[k - 1]!, info.globalStart + local] as const;
+        seamLineValues.push(...ends, color);
+        if (seam.zip) zipLineValues.push(...ends, ZIP_COLOR);
       });
     }
 
@@ -830,17 +869,36 @@ export function buildGarmentMesh(
 
     const connectorColor = seamColorRgba8(seamIndex, 0.45);
     for (const t of [0.1, 0.3, 0.5, 0.7, 0.9]) {
-      seamLineValues.push(...sewnPair(t), connectorColor);
+      if (isJoinedAt(seam, t)) seamLineValues.push(...sewnPair(t), connectorColor);
     }
 
     const intervals = Math.max(rangeA.count, rangeB.count);
-    const pairCount = intervals + 1;
-    for (let k = 0; k < pairCount; k += 1) {
-      addStitch(...sewnPair(pairCount <= 1 ? 0 : k / (pairCount - 1)));
+    for (let k = 0; k <= intervals; k += 1) {
+      const t = k / intervals;
+      if (isJoinedAt(seam, t)) addStitch(...sewnPair(t));
     }
     // Points beside a dart are not evenly spaced, so make sure each of them is sewn.
-    for (const { at } of rangeA.sewn ?? []) addStitch(...sewnPair(at));
-    for (const { at } of rangeB.sewn ?? []) addStitch(...sewnPair(seam.reversed ? 1 - at : at));
+    const between = [
+      ...(rangeA.sewn ?? []).map(({ at }) => at),
+      ...(rangeB.sewn ?? []).map(({ at }) => (seam.reversed ? 1 - at : at)),
+    ];
+    for (const t of between) if (isJoinedAt(seam, t)) addStitch(...sewnPair(t));
+    if (seam.zip) drawButton(sewnPair(sliderAt(seam))[0], DRAWN.slider, SLIDER_SIZE);
+  }
+
+  // A closed button is drawn on top of its buttonhole.
+  const closed = new Map<string, number | null>();
+  for (const { button, hole, open, id, holeId } of buttonPairs) {
+    if (open || button === hole) continue;
+    for (let k = 0; k < BUTTON_STITCHES; k += 1) stitchValues.push(button, hole);
+    closed.set(id, hole).set(holeId, null);
+  }
+  for (const panel of panels) {
+    for (const { id, kind, along, size } of panel.buttons ?? []) {
+      const vertex = closed.has(id) ? closed.get(id) : cornerOf(panel, id);
+      if (vertex === undefined || vertex === null) continue;
+      drawButton(vertex, kind === 'button' ? DRAWN.button : along ? DRAWN.along : DRAWN.across, size);
+    }
   }
 
   const numStitches = stitchValues.length / 2;
@@ -1125,6 +1183,8 @@ export function buildGarmentMesh(
     vertElemSlots,
     stitchesU32,
     seamLines: new Uint32Array(seamLineValues),
+    zipLines: new Uint32Array(zipLineValues),
+    buttons: new Uint32Array(buttonValues),
     faceMu,
     faceBulk,
     faceSlope,

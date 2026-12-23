@@ -1,5 +1,5 @@
 // Changed from upstream Atelier 3D: seam line vertex buffer; pieces can be turned as well as moved; position reads are shared;
-// seam lines can be recoloured; cloth layers collide.
+// seam lines can be recoloured; cloth layers collide; buttons and zippers.
 // Atelier 3D — Multi-Panel Garment + Stitch + 3D SDF Texture WebGPU NeDO Solver
 import { movePoint, type PieceMove } from '../pattern/placement';
 import { recolorSeamLines } from '../pattern/seamColors';
@@ -43,6 +43,10 @@ export class NedoSolver {
   readonly normalBuf: GPUBuffer; // aliases inertialBuf (holds smooth normals post-step)
   readonly indexBuf: GPUBuffer;
   readonly seamLineBuf: GPUBuffer | null;
+  readonly zipLineBuf: GPUBuffer | null;
+  readonly buttonBuf: GPUBuffer | null;
+  readonly numZipLines: number;
+  readonly numButtons: number;
   private readonly seamLines: Uint32Array;
   readonly numSeamLines: number;
 
@@ -180,6 +184,10 @@ export class NedoSolver {
     this.seamLines = mesh.seamLines;
     this.numSeamLines = mesh.seamLines.length / 3;
     this.seamLineBuf = this.numSeamLines > 0 ? this._buf(mesh.seamLines, GPUBufferUsage.VERTEX) : null;
+    this.numZipLines = mesh.zipLines.length / 3;
+    this.zipLineBuf = this.numZipLines > 0 ? this._buf(mesh.zipLines, GPUBufferUsage.VERTEX) : null;
+    this.numButtons = mesh.buttons.length / 3;
+    this.buttonBuf = this.numButtons > 0 ? this._buf(mesh.buttons, GPUBufferUsage.VERTEX) : null;
 
     this.massBuf = this._buf(mesh.vertexMass, S);
     const collision = buildCollisionMesh(mesh);
@@ -560,6 +568,11 @@ export class NedoSolver {
       this.readback = null;
     });
     return this.readback;
+  }
+
+  /** Take over the cloth of a solver with the same corners, at rest. */
+  setPositions(positions: Float32Array): void {
+    this.device.queue.writeBuffer(this.posBuf, 0, positions as Float32Array<ArrayBuffer>);
   }
 
   private async _readPositions(): Promise<Float32Array> {

@@ -5,9 +5,10 @@
 // messages shown in any mode; pen and finger controls; piece actions in ActionBar.ts; fabric library shared by all
 // open projects; reference file behind the pieces, and pieces made from it; move and turn handles in 3D;
 // switches for the sewing marks, also when printing; all open tabs return after a reload;
-// choice of design and light or dark.
+// choice of design and light or dark; buttons and zippers that open and close.
 import type { AvatarMeasurements, FabricPreset, GarmentProject, PatternPanel, PlacementZone, SheetReference } from './types';
 import { createBodiceALineDress, createSimpleTop } from './pattern/presets';
+import { closedButtons, closureState, renewButtons, setAllOpen } from './pattern/closures';
 import { exportPanelsToSvg, importSvgToPanels } from './pattern/svgIO';
 import { exportPanelsToPdf, planPdfTiles, type PaperFormat } from './pattern/pdfExport';
 import { MARK_KINDS, type MarkKind } from './pattern/marks';
@@ -235,6 +236,8 @@ async function main(): Promise<void> {
   let solver: NedoSolver | null = null;
   let simPaused = false;
   let simStepsSinceReset = 0;
+  /** From this step on, seams and gravity have their full strength. */
+  const SEWN_STEPS = 42;
 
   const qualityConfig = {
     fast: { edgeCm: 3.0, iters: 16 },
@@ -341,6 +344,15 @@ async function main(): Promise<void> {
     syncArranging();
   }
 
+  const fastenBtn = document.getElementById('btn-fasten')!;
+  fastenBtn.addEventListener('click', () => {
+    pushUndoState();
+    const before = closedButtons(getProject().panels);
+    setAllOpen(getProject(), closureState(getProject()) === 'closed');
+    syncUI();
+    scheduleAutosave();
+    void updateClosures(before);
+  });
   const arrangeBtn = document.getElementById('btn-sim-arrange')!;
   const grabBtn = document.getElementById('btn-grab3d') as HTMLButtonElement;
   /** Pieces can be moved only at their start positions: paused, with no simulation step taken yet. */
@@ -419,6 +431,29 @@ async function main(): Promise<void> {
     }
   }
 
+  /**
+   * Open closures or close zippers on the garment as it hangs now, instead of sewing it again from the start.
+   * Closing a button does start again: loose fronts can hang in any order, but the buttonhole has to be on top.
+   */
+  async function updateClosures(buttonsBefore: number): Promise<void> {
+    const worn = solver;
+    if (!worn || remeshTimer !== null || simStepsSinceReset === 0 || !garmentVisible()) {
+      scheduleRemesh();
+      return;
+    }
+    if (closedButtons(getProject().panels) > buttonsBefore) {
+      rebuildSimulation({ startSim: true });
+      return;
+    }
+    const cloth = await worn.readPositions().catch(() => null); // fails if the garment is rebuilt meanwhile
+    if (!cloth || solver !== worn || remeshTimer !== null) return;
+    rebuildSimulation({ startSim: true });
+    if (!solver || solver === worn || solver.numVerts * 4 !== cloth.length) return;
+    solver.setPositions(cloth);
+    simStepsSinceReset = SEWN_STEPS;
+    syncArranging();
+  }
+
   function scheduleRemesh(delayMs = 120): void {
     if (remeshTimer !== null) window.clearTimeout(remeshTimer);
     remeshTimer = window.setTimeout(() => {
@@ -473,6 +508,9 @@ async function main(): Promise<void> {
     if (viewport) viewport.selectedPanel = project.panels.findIndex((p) => p.id === project.selectedPanelId);
     avatarPanel.render(avatarGender, measurements);
     fabricPanel.render(library, new Set(fabricTargets().map((p) => p.fabricId)), sel?.name ?? null, project.panels.length);
+    const closures = closureState(project);
+    fastenBtn.hidden = closures === 'none';
+    setToggle(fastenBtn, closures === 'closed');
     renderTabs();
   }
 
@@ -609,12 +647,14 @@ async function main(): Promise<void> {
     onChange(panels, seams, needsRemesh) {
       pushUndoState();
       const project = getProject();
+      const buttonsBefore = closedButtons(project.panels);
       project.panels = panels;
       project.seams = seams;
       normalizePanelFabrics(project.panels, project.fabrics);
       syncUI();
       scheduleAutosave();
-      if (needsRemesh) scheduleRemesh(140);
+      if (needsRemesh === 'closures') void updateClosures(buttonsBefore);
+      else if (needsRemesh) scheduleRemesh(140);
     },
   });
 
@@ -1122,6 +1162,7 @@ async function main(): Promise<void> {
     const clone = JSON.parse(JSON.stringify(source)) as PatternPanel;
     clone.id = `panel-copy-${Date.now()}-${pasteSerial++}`;
     delete clone.mirrorId;
+    renewButtons(clone, () => `button-copy-${Date.now()}-${pasteSerial++}`);
     clone.name = `${source.name.replace(/\s+Copy(\s+\d+)?$/, '')} Copy`;
 
     // Place the copy to the right of every panel so it never lands on a neighbour.
@@ -1197,6 +1238,7 @@ async function main(): Promise<void> {
     else if (e.key === 'p' || e.key === 'P') setTool('draw');
     else if (e.key === 'b' || e.key === 'B') setTool('line');
     else if (e.key === 's' || e.key === 'S') setTool('seam');
+    else if (e.key === 'y' || e.key === 'Y') setTool('button');
     else if (e.key === 'c' || e.key === 'C') setTool('curve');
     else if ((e.key === 'r' || e.key === 'R') && getProject().reference) setTool('sheet');
     else if (e.key === 'm' || e.key === 'M') toggleSymmetry();
