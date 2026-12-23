@@ -1,399 +1,385 @@
-// Changed from upstream Atelier 3D: styles moved to panels.css; plainer labels.
+// Changed from upstream Atelier 3D: rewritten as a fabric manager with a list view and an edit view.
 import type { FabricPreset } from '../types';
-import { hexToRgb, rgbToHex } from '../fabric/presets';
+import { hexToRgb, isBuiltInFabric, rgbToHex } from '../fabric/presets';
 
 export interface FabricPanelCallbacks {
-  onAssignFabric(fabricId: string): void;
-  onUpdateFabric(fabric: FabricPreset): void;
+  /** Put a fabric on the selected piece, or on every piece when none is selected. */
+  onUse(fabricId: string): void;
+  /** Add a fabric, copied from `source` if given. Returns its id. */
+  onCreate(source: FabricPreset | null): string;
+  /** `physical` is true when the cloth has to be simulated again. */
+  onEdit(fabric: FabricPreset, physical: boolean): void;
+  onDelete(fabric: FabricPreset): void;
+  onError(message: string): void;
 }
 
-type NumericFabricKey = 'density' | 'triKe' | 'edgeKe' | 'friction';
+const WEIGHT_MIN = 20;
+const WEIGHT_MAX = 600;
+/** Photos are only shown as small swatches, and browser storage holds about 5 MB in all. */
+const PHOTO_PX = 256;
 
-interface SliderSpec {
-  key: NumericFabricKey;
+/** The properties set by feel: a 0 to 100 position between two words. */
+interface FeelSpec {
+  key: 'stretch' | 'stiffness' | 'shine';
   label: string;
-  min: number;
-  max: number;
-  step: number;
-  format: (value: number) => string;
+  low: string;
+  high: string;
+  physical: boolean;
+  get(fabric: FabricPreset): number;
+  set(fabric: FabricPreset, position: number): void;
 }
 
-const SLIDERS: readonly SliderSpec[] = [
+/** Slider position (0 to 100) of a value on a logarithmic scale, and back. */
+const toPosition = (value: number, min: number, max: number) =>
+  Math.min(100, Math.max(0, Math.round((100 * Math.log(value / min)) / Math.log(max / min))));
+const fromPosition = (position: number, min: number, max: number) => min * (max / min) ** (position / 100);
+
+const FEEL: readonly FeelSpec[] = [
   {
-    key: 'density',
-    label: 'Weight',
-    min: 0.02,
-    max: 0.6,
-    step: 0.01,
-    format: (value) => `${value.toFixed(2)} kg/m²`,
-  },
-  {
-    key: 'triKe',
+    key: 'stretch',
     label: 'Stretch',
-    min: 1,
-    max: 40,
-    step: 0.1,
-    format: (value) => `${value.toFixed(1)} N/m`,
+    low: 'Firm',
+    high: 'Stretchy',
+    physical: true,
+    get: (f) => 100 - toPosition(f.triKe, 1, 40),
+    set: (f, position) => {
+      const next = fromPosition(100 - position, 1, 40);
+      f.triKa *= next / f.triKe; // resistance to shearing follows, as in the built-in fabrics
+      f.triKe = next;
+    },
   },
   {
-    key: 'edgeKe',
+    key: 'stiffness',
     label: 'Stiffness',
-    min: 0.00005,
-    max: 0.012,
-    step: 0.00005,
-    format: (value) => (value < 0.001 ? value.toFixed(5) : value.toFixed(4)),
+    low: 'Soft',
+    high: 'Stiff',
+    physical: true,
+    get: (f) => toPosition(f.edgeKe, 0.00005, 0.012),
+    set: (f, position) => {
+      f.edgeKe = fromPosition(position, 0.00005, 0.012);
+    },
   },
   {
-    key: 'friction',
-    label: 'Friction',
-    min: 0,
-    max: 1,
-    step: 0.01,
-    format: (value) => value.toFixed(2),
+    key: 'shine',
+    label: 'Shine',
+    low: 'Matte',
+    high: 'Shiny',
+    physical: false,
+    get: (f) => Math.round(f.sheen * 100),
+    set: (f, position) => {
+      f.sheen = position / 100;
+    },
   },
 ];
 
-let panelInstance = 0;
-
-const HTML_ESCAPES: Record<string, string> = {
-  '&': '&amp;',
-  '<': '&lt;',
-  '>': '&gt;',
-  '"': '&quot;',
-  "'": '&#39;',
-};
+const HTML_ESCAPES: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
 
 function escapeHtml(value: string): string {
   return value.replace(/[&<>"']/g, (character) => HTML_ESCAPES[character] ?? character);
 }
 
-function escapeCssUrl(value: string): string {
-  return value.replace(/["\\\n\r]/g, (character) => {
-    if (character === '"') return '%22';
-    if (character === '\\') return '%5C';
-    return '';
-  });
+function weightOf(fabric: FabricPreset): number {
+  return Math.round(fabric.density * 1000);
 }
 
-function clampNumber(value: number, min: number, max: number): number {
-  if (!Number.isFinite(value)) return min;
-  return Math.min(max, Math.max(min, value));
+function chipStyle(fabric: FabricPreset): string {
+  const photo = fabric.textureUrl ? `;background-image:url("${encodeURI(fabric.textureUrl)}")` : '';
+  return `background-color:${rgbToHex(fabric.color)}${photo}`;
 }
 
-function textureBackgroundStyle(textureUrl: string): string {
-  return `background-image:linear-gradient(rgba(8,8,10,0.12),rgba(8,8,10,0.12)),url("${escapeCssUrl(textureUrl)}");background-size:cover;background-position:center;`;
+async function shrinkPhoto(file: File): Promise<string> {
+  const image = await createImageBitmap(file);
+  const side = Math.min(image.width, image.height);
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = Math.min(PHOTO_PX, side);
+  canvas
+    .getContext('2d')!
+    .drawImage(image, (image.width - side) / 2, (image.height - side) / 2, side, side, 0, 0, canvas.width, canvas.height);
+  image.close();
+  return canvas.toDataURL('image/jpeg', 0.8);
 }
 
 export class FabricPanel {
-  private readonly container: HTMLElement;
-  private readonly callbacks: FabricPanelCallbacks;
-  private readonly uid: number;
-
   private fabrics: FabricPreset[] = [];
-  private activeFabricId = '';
-  private selectedPanelName: string | null = null;
-  private renderedKey = '';
-  private renderedHasTexture = false;
+  private worn: ReadonlySet<string> = new Set();
+  private pieceName: string | null = null;
+  private pieceCount = 0;
+  /** The fabric open in the edit view, or null for the list. */
+  private openId: string | null = null;
+  private listScroll = 0;
+  private shownHtml = '';
 
-  constructor(container: HTMLElement, callbacks: FabricPanelCallbacks) {
-    this.container = container;
-    this.callbacks = callbacks;
-    this.uid = ++panelInstance;
+  constructor(
+    private readonly container: HTMLElement,
+    private readonly callbacks: FabricPanelCallbacks,
+  ) {
+    container.addEventListener('click', (e) => this.handleClick(e));
+    container.addEventListener('input', (e) => this.handleInput(e));
+    container.addEventListener('change', (e) => this.handleChange(e));
   }
 
-  render(
-    fabrics: FabricPreset[],
-    activeFabricId: string,
-    selectedPanelName: string | null,
-  ): void {
+  /** `worn` holds the fabrics of the selected piece, or of all pieces when none is selected. */
+  render(fabrics: FabricPreset[], worn: ReadonlySet<string>, pieceName: string | null, pieceCount: number): void {
     this.fabrics = fabrics;
-    this.activeFabricId = activeFabricId;
-    this.selectedPanelName = selectedPanelName;
+    this.worn = worn;
+    this.pieceName = pieceName;
+    this.pieceCount = pieceCount;
+    if (this.openId && !this.openFabric()) this.show(null);
+    else if (this.openId) this.syncUseRow();
+    else this.renderList();
+  }
 
-    const key = this.computeKey();
-    if (key === this.renderedKey && this.container.querySelector('.a3d-fabric-panel')) {
-      this.sync();
-      return;
+  private openFabric(): FabricPreset | undefined {
+    return this.fabrics.find((f) => f.id === this.openId);
+  }
+
+  private targetText(): string {
+    if (this.pieceCount === 0) return '';
+    return this.pieceName ?? 'every piece';
+  }
+
+  /** Switch between the list (null) and the edit view, keeping keyboard focus and the list's scroll position. */
+  private show(id: string | null): void {
+    const scroller = this.container.closest<HTMLElement>('.side-panel');
+    const previous = this.openId;
+    if (!previous && scroller) this.listScroll = scroller.scrollTop;
+    this.openId = id;
+    const fabric = this.openFabric();
+    if (fabric) {
+      this.shownHtml = '';
+      this.container.innerHTML = this.editMarkup(fabric);
+      this.syncUseRow();
+      this.container.querySelector<HTMLElement>('[data-action="back"]')?.focus({ preventScroll: true });
+    } else {
+      this.renderList();
+      const row = this.container.querySelector<HTMLElement>(`[data-id="${CSS.escape(previous ?? '')}"] [data-action="open"]`);
+      (row ?? this.container.querySelector<HTMLElement>('[data-action="new"]'))?.focus({ preventScroll: true });
     }
-
-    this.build();
+    if (scroller) scroller.scrollTop = fabric ? 0 : this.listScroll;
   }
 
-  private getActiveFabric(): FabricPreset | null {
-    if (this.fabrics.length === 0) return null;
-    return this.fabrics.find((fabric) => fabric.id === this.activeFabricId) ?? this.fabrics[0] ?? null;
-  }
-
-  private normalizedPanelName(): string | null {
-    const name = this.selectedPanelName?.trim();
-    return name ? name : null;
-  }
-
-  private computeKey(): string {
-    const active = this.getActiveFabric();
-    const texture = active?.textureUrl;
-    const textureKey = texture
-      ? `${texture.length}:${texture.slice(0, 16)}:${texture.slice(-24)}`
-      : '';
-
-    return [
-      this.normalizedPanelName() ?? '',
-      active?.id ?? '',
-      this.fabrics.map((fabric) => fabric.id).join(','),
-      textureKey,
-    ].join('|');
-  }
-
-  private build(): void {
-    const active = this.getActiveFabric();
-    const panelName = this.normalizedPanelName();
-    const swatches = this.fabrics
-      .map((fabric) => this.swatchMarkup(fabric, active))
-      .join('');
-    const activeMarkup = active
-      ? this.activeMarkup(active)
-      : '<div class="a3d-fabric-empty">No fabrics available.</div>';
-
-    this.container.innerHTML = `
-      <div class="a3d-fabric-panel" role="region" aria-label="Fabric inspector">
-        <div class="a3d-fabric-header">
-          <div>
-            <h2>Fabrics</h2>
-            <div class="a3d-fabric-target">
-              <span class="a3d-fabric-target__label">Piece:</span>
-              <span class="a3d-fabric-target__name${panelName ? '' : ' is-empty'}" data-role="selected-panel">${escapeHtml(panelName ?? 'None selected')}</span>
-            </div>
-          </div>
-        </div>
-        <p class="a3d-fabric-hint" data-role="no-panel-hint"${panelName ? ' style="display:none;"' : ''}>No piece is selected, so a fabric you pick goes on every piece.</p>
-        <div class="a3d-fabric-grid" role="group" aria-label="Fabric presets">
-          ${swatches || '<div class="a3d-fabric-empty">No fabrics available.</div>'}
-        </div>
-        ${activeMarkup}
+  private renderList(): void {
+    const own = this.fabrics.filter((f) => !isBuiltInFabric(f.id));
+    const builtIn = this.fabrics.filter((f) => isBuiltInFabric(f.id));
+    const target = this.targetText();
+    const html = `
+      <div class="fabric-head">
+        <h2>Fabrics</h2>
+        <button type="button" class="btn" data-action="new"><svg><use href="#i-plus" /></svg>New fabric</button>
       </div>
-    `;
+      <p class="fabric-hint">${
+        target ? `Tap a fabric to use it on <strong>${escapeHtml(target)}</strong>.` : 'There are no pieces to put a fabric on yet.'
+      }</p>
+      <h3>Your fabrics</h3>
+      ${
+        own.length > 0
+          ? `<ul class="fabric-list">${own.map((f) => this.rowMarkup(f)).join('')}</ul>`
+          : '<p class="fabric-hint">None yet. Fabrics you add are kept on this device.</p>'
+      }
+      <h3>Built in</h3>
+      <ul class="fabric-list">${builtIn.map((f) => this.rowMarkup(f)).join('')}</ul>`;
+    if (html === this.shownHtml) return;
 
-    this.renderedHasTexture = Boolean(active?.textureUrl);
-    this.renderedKey = this.computeKey();
-
-    this.bindEvents();
+    const focused = document.activeElement instanceof HTMLElement && this.container.contains(document.activeElement)
+      ? document.activeElement
+      : null;
+    const focusId = focused?.closest<HTMLElement>('[data-id]')?.dataset.id;
+    this.shownHtml = html;
+    this.container.innerHTML = html;
+    if (focusId) {
+      this.container
+        .querySelector<HTMLElement>(`[data-id="${CSS.escape(focusId)}"] [data-action="${focused!.dataset.action}"]`)
+        ?.focus({ preventScroll: true });
+    }
   }
 
-  private swatchMarkup(fabric: FabricPreset, active: FabricPreset | null): string {
-    const isActive = active?.id === fabric.id;
-    const hex = rgbToHex(fabric.color);
-    const textureStyle = fabric.textureUrl ? textureBackgroundStyle(fabric.textureUrl) : '';
-    const style = escapeHtml(`background-color:${hex};${textureStyle}`);
-
-    return `<button type="button" class="a3d-fabric-swatch${isActive ? ' is-active' : ''}" data-fabric-id="${escapeHtml(fabric.id)}" style="${style}" aria-pressed="${isActive ? 'true' : 'false'}" aria-label="Assign ${escapeHtml(fabric.name)}">
-      <span class="a3d-fabric-swatch__meta">
-        <span class="a3d-fabric-swatch__name">${escapeHtml(fabric.name)}</span>
-        <span class="a3d-fabric-swatch__sub">${escapeHtml(fabric.category)} · ${fabric.density.toFixed(2)} kg/m²</span>
-      </span>
-    </button>`;
+  private rowMarkup(fabric: FabricPreset): string {
+    const worn = this.worn.has(fabric.id);
+    const name = escapeHtml(fabric.name);
+    const verb = isBuiltInFabric(fabric.id) ? 'Details' : 'Edit';
+    return `<li class="fabric-row${worn ? ' worn' : ''}" data-id="${escapeHtml(fabric.id)}">
+      <button type="button" class="fabric-use" data-action="use" aria-pressed="${worn}"${this.pieceCount === 0 ? ' disabled' : ''}>
+        <span class="fabric-chip" style="${escapeHtml(chipStyle(fabric))}"></span>
+        <span class="fabric-text"><span class="fabric-name">${name}</span><span class="fabric-sub">${weightOf(fabric)} g/m²</span></span>
+        ${worn ? '<svg class="fabric-check"><use href="#i-check" /></svg>' : ''}
+      </button>
+      <button type="button" class="btn quiet" data-action="open" aria-label="${verb}: ${name}">${verb}</button>
+    </li>`;
   }
 
-  private activeMarkup(fabric: FabricPreset): string {
-    const hex = rgbToHex(fabric.color);
-    const hasTexture = Boolean(fabric.textureUrl);
-    const fileId = `a3d-fabric-file-${this.uid}`;
-
-    const sliders = SLIDERS.map((spec) => {
-      const value = fabric[spec.key];
-      const inputValue = clampNumber(value, spec.min, spec.max);
-      const inputId = `a3d-fabric-range-${this.uid}-${spec.key}`;
-
-      return `<div class="a3d-fabric-slider">
-        <div class="a3d-fabric-slider__head">
-          <label class="a3d-fabric-slider__label" for="${inputId}">${escapeHtml(spec.label)}</label>
-          <output class="a3d-fabric-slider__value" data-readout="${spec.key}" for="${inputId}">${escapeHtml(spec.format(value))}</output>
-        </div>
-        <input class="a3d-fabric-slider__input" id="${inputId}" type="range" min="${spec.min}" max="${spec.max}" step="${spec.step}" value="${inputValue}" data-prop="${spec.key}" />
+  private editMarkup(fabric: FabricPreset): string {
+    const builtIn = isBuiltInFabric(fabric.id);
+    const weight = weightOf(fabric);
+    const feel = FEEL.map((spec) => {
+      const position = spec.get(fabric);
+      return `<div>
+        <div class="fabric-feel"><label for="fabric-${spec.key}">${spec.label}</label><output data-out="${spec.key}">${position}</output></div>
+        <input id="fabric-${spec.key}" data-feel="${spec.key}" type="range" min="0" max="100" step="1" value="${position}" />
+        <div class="fabric-ends"><span>${spec.low}</span><span>${spec.high}</span></div>
       </div>`;
     }).join('');
 
-    return `<div class="a3d-fabric-active">
-      <div class="a3d-fabric-active__header">
-        <div class="a3d-fabric-active__titles">
-          <div class="a3d-fabric-active__name" data-role="active-name">${escapeHtml(fabric.name)}</div>
-          <div class="a3d-fabric-active__desc" data-role="active-desc">${escapeHtml(fabric.description)}</div>
-        </div>
+    return `
+      <div class="fabric-head">
+        <button type="button" class="btn" data-action="back"><svg><use href="#i-back" /></svg>All fabrics</button>
       </div>
-
-      <div class="a3d-fabric-row">
-        <span class="a3d-fabric-row__label">Colour</span>
-        <label class="a3d-fabric-color">
-          <input class="a3d-fabric-color__input" type="color" value="${hex}" data-role="color" aria-label="Fabric colour" />
-        </label>
-      </div>
-
-      <div class="a3d-fabric-row">
-        <span class="a3d-fabric-row__label">Print</span>
-        <div class="a3d-fabric-texture">
-          <input class="a3d-fabric-file" id="${fileId}" type="file" accept="image/*" data-role="texture-input" />
-          <label class="btn" for="${fileId}">${hasTexture ? 'Change image' : 'Add image'}</label>
-          ${hasTexture ? '<button type="button" class="btn quiet" data-role="clear-texture">Remove</button>' : ''}
-        </div>
-      </div>
-
-      <div class="a3d-fabric-sliders">${sliders}</div>
-    </div>`;
-  }
-
-  private bindEvents(): void {
-    this.container.querySelectorAll<HTMLButtonElement>('[data-fabric-id]').forEach((button) => {
-      button.addEventListener('click', () => {
-        const fabricId = button.dataset.fabricId;
-        if (fabricId) this.callbacks.onAssignFabric(fabricId);
-      });
-    });
-
-    const colorInput = this.container.querySelector<HTMLInputElement>('[data-role="color"]');
-    colorInput?.addEventListener('input', () => {
-      const fabric = this.getActiveFabric();
-      if (!fabric) return;
-
-      fabric.color = hexToRgb(colorInput.value);
-      const hex = rgbToHex(fabric.color);
-
-      this.container.querySelectorAll<HTMLElement>('[data-fabric-id]').forEach((swatch) => {
-        if (swatch.dataset.fabricId === fabric.id) {
-          swatch.style.backgroundColor = hex;
+      <h2 class="fabric-title" data-role="title">${escapeHtml(fabric.name)}</h2>
+      ${
+        builtIn
+          ? `<p class="fabric-hint">${escapeHtml(fabric.description)}</p>
+             <p class="fabric-hint">Built-in fabrics stay as they are. Make a copy to change the colour or feel.</p>
+             <button type="button" class="btn primary" data-action="copy">Copy and edit</button>`
+          : ''
+      }
+      <div class="fabric-use-row" data-role="use-row"></div>
+      <fieldset class="fabric-form"${builtIn ? ' disabled' : ''}>
+        ${
+          builtIn
+            ? ''
+            : `<div class="field"><label for="fabric-name">Name</label>
+                 <input id="fabric-name" data-prop="name" type="text" maxlength="60" autocomplete="off" value="${escapeHtml(fabric.name)}" /></div>`
         }
-      });
-
-      this.callbacks.onUpdateFabric(fabric);
-    });
-
-    const fileInput = this.container.querySelector<HTMLInputElement>('[data-role="texture-input"]');
-    fileInput?.addEventListener('change', () => this.handleTextureFile(fileInput));
-
-    const clearButton = this.container.querySelector<HTMLButtonElement>('[data-role="clear-texture"]');
-    clearButton?.addEventListener('click', () => {
-      const fabric = this.getActiveFabric();
-      if (!fabric) return;
-
-      fabric.textureUrl = undefined;
-      this.activeFabricId = fabric.id;
-      this.build();
-      this.callbacks.onUpdateFabric(fabric);
-    });
-
-    this.container.querySelectorAll<HTMLInputElement>('input[data-prop]').forEach((input) => {
-      input.addEventListener('input', () => {
-        const spec = SLIDERS.find((slider) => slider.key === input.dataset.prop);
-        if (!spec) return;
-
-        const fabric = this.getActiveFabric();
-        if (!fabric) return;
-
-        const value = Number(input.value);
-        if (!Number.isFinite(value)) return;
-
-        fabric[spec.key] = value;
-
-        const readout = this.container.querySelector<HTMLElement>(`[data-readout="${spec.key}"]`);
-        if (readout) readout.textContent = spec.format(value);
-
-        this.callbacks.onUpdateFabric(fabric);
-      });
-    });
+        <div class="field"><label for="fabric-color">Colour</label>
+          <input id="fabric-color" data-prop="color" type="color" value="${rgbToHex(fabric.color)}" /></div>
+        ${builtIn ? '' : `<div data-role="photo">${this.photoMarkup(fabric)}</div>`}
+        <div>
+          <div class="field"><label for="fabric-weight">Weight (g/m²)</label>
+            <input id="fabric-weight" data-prop="weight" type="number" inputmode="numeric" min="${WEIGHT_MIN}" max="${WEIGHT_MAX}" step="5" value="${weight}" /></div>
+          <input data-prop="weight-range" type="range" aria-label="Weight" min="${WEIGHT_MIN}" max="${WEIGHT_MAX}" step="5" value="${weight}" />
+          <p class="measure-note" data-role="weight-note" role="status"></p>
+        </div>
+        ${feel}
+      </fieldset>
+      ${
+        builtIn
+          ? ''
+          : `<p class="fabric-hint">Weight is usually given by the shop. Set stretch and stiffness by feel, next to a built-in fabric you know.</p>
+             <div class="fabric-end-actions">
+               <button type="button" class="btn" data-action="copy">Make a copy</button>
+               <button type="button" class="btn danger" data-action="delete">Delete fabric</button>
+             </div>`
+      }`;
   }
 
-  private handleTextureFile(input: HTMLInputElement): void {
-    const file = input.files?.[0];
-    if (!file) return;
+  private photoMarkup(fabric: FabricPreset): string {
+    return `<div class="field"><span>Photo</span>
+        <span class="fabric-photo">
+          ${fabric.textureUrl ? `<span class="fabric-chip" style="${escapeHtml(chipStyle(fabric))}"></span>` : ''}
+          <input class="fabric-file" id="fabric-photo" data-prop="photo" type="file" accept="image/*" aria-label="Fabric photo" />
+          <label class="btn" for="fabric-photo">${fabric.textureUrl ? 'Change' : 'Add photo'}</label>
+          ${fabric.textureUrl ? '<button type="button" class="btn quiet" data-action="remove-photo">Remove</button>' : ''}
+        </span></div>
+      <p class="fabric-hint">Shown in the list only. The garment uses the colour.</p>`;
+  }
 
-    const fabric = this.getActiveFabric();
-    if (!fabric) return;
+  private syncUseRow(): void {
+    const row = this.container.querySelector<HTMLElement>('[data-role="use-row"]');
+    if (!row) return;
+    const target = this.targetText();
+    // With several fabrics worn, "every piece" still has pieces left to change.
+    const done = this.worn.size === 1 && this.worn.has(this.openId!);
+    const html = !target
+      ? ''
+      : done
+        ? `<svg class="fabric-check"><use href="#i-check" /></svg><span>Used on ${escapeHtml(target)}</span>`
+        : `<button type="button" class="btn" data-action="use">Use on ${escapeHtml(target)}</button>`;
+    if (row.dataset.shown === html) return;
+    row.dataset.shown = html;
+    row.innerHTML = html;
+  }
 
-    const reader = new FileReader();
-    reader.onload = () => {
-      const result = reader.result;
-      if (typeof result !== 'string') return;
+  private handleClick(e: Event): void {
+    const button = (e.target as HTMLElement).closest<HTMLElement>('[data-action]');
+    if (!button) return;
+    const id = button.closest<HTMLElement>('[data-id]')?.dataset.id ?? this.openId;
+    const fabric = this.fabrics.find((f) => f.id === id);
+    switch (button.dataset.action) {
+      case 'new':
+        this.show(this.callbacks.onCreate(null));
+        break;
+      case 'back':
+        this.show(null);
+        break;
+      case 'open':
+        if (fabric) this.show(fabric.id);
+        break;
+      case 'use':
+        if (fabric) this.callbacks.onUse(fabric.id);
+        break;
+      case 'copy':
+        if (fabric) this.show(this.callbacks.onCreate(fabric));
+        break;
+      case 'delete':
+        if (fabric) this.callbacks.onDelete(fabric);
+        break;
+      case 'remove-photo':
+        if (fabric) this.setPhoto(fabric, undefined);
+        break;
+    }
+  }
 
-      fabric.textureUrl = result;
-      this.activeFabricId = fabric.id;
-      this.build();
-      this.callbacks.onUpdateFabric(fabric);
-    };
-    reader.onerror = () => {
+  /** Live changes while a slider or the colour picker moves. */
+  private handleInput(e: Event): void {
+    const input = e.target as HTMLInputElement;
+    const fabric = this.openFabric();
+    if (!fabric || isBuiltInFabric(fabric.id)) return;
+
+    const spec = FEEL.find((f) => f.key === input.dataset.feel);
+    if (spec) {
+      spec.set(fabric, Number(input.value));
+      this.container.querySelector(`[data-out="${spec.key}"]`)!.textContent = input.value;
+      this.callbacks.onEdit(fabric, spec.physical);
+    } else if (input.dataset.prop === 'color') {
+      fabric.color = hexToRgb(input.value);
+      this.callbacks.onEdit(fabric, false);
+    } else if (input.dataset.prop === 'weight-range') {
+      this.setWeight(fabric, Number(input.value));
+    }
+  }
+
+  /** Changes that wait until typing or picking a file is finished. */
+  private handleChange(e: Event): void {
+    const input = e.target as HTMLInputElement;
+    const fabric = this.openFabric();
+    if (!fabric || isBuiltInFabric(fabric.id)) return;
+
+    if (input.dataset.prop === 'name') {
+      const name = input.value.trim();
+      if (name && name !== fabric.name) {
+        fabric.name = name;
+        this.container.querySelector('[data-role="title"]')!.textContent = name;
+        this.callbacks.onEdit(fabric, false);
+      }
+      input.value = fabric.name;
+    } else if (input.dataset.prop === 'weight') {
+      this.setWeight(fabric, input.valueAsNumber);
+    } else if (input.dataset.prop === 'photo' && input.files?.[0]) {
+      shrinkPhoto(input.files[0]).then(
+        (url) => this.setPhoto(fabric, url),
+        () => this.callbacks.onError('That file could not be read as a picture.'),
+      );
       input.value = '';
-    };
-    reader.readAsDataURL(file);
+    }
   }
 
-  private sync(): void {
-    const active = this.getActiveFabric();
-    if (!active) {
-      this.build();
-      return;
+  private setWeight(fabric: FabricPreset, typed: number): void {
+    const weight = Number.isFinite(typed) ? Math.min(WEIGHT_MAX, Math.max(WEIGHT_MIN, typed)) : weightOf(fabric);
+    const changed = weight !== weightOf(fabric);
+    fabric.density = weight / 1000;
+    this.container.querySelector<HTMLInputElement>('[data-prop="weight"]')!.value = String(weight);
+    this.container.querySelector<HTMLInputElement>('[data-prop="weight-range"]')!.value = String(weight);
+    this.container.querySelector('[data-role="weight-note"]')!.textContent =
+      Number.isFinite(typed) && weight !== typed
+        ? `The simulation handles ${WEIGHT_MIN} to ${WEIGHT_MAX} g/m², so ${weight} is used.`
+        : '';
+    if (changed) this.callbacks.onEdit(fabric, true);
+  }
+
+  private setPhoto(fabric: FabricPreset, url: string | undefined): void {
+    fabric.textureUrl = url;
+    if (this.openId === fabric.id) {
+      this.container.querySelector('[data-role="photo"]')!.innerHTML = this.photoMarkup(fabric);
     }
-
-    if (Boolean(active.textureUrl) !== this.renderedHasTexture) {
-      this.build();
-      return;
-    }
-
-    const panelName = this.normalizedPanelName();
-    const panelNameEl = this.container.querySelector<HTMLElement>('[data-role="selected-panel"]');
-    if (panelNameEl) {
-      panelNameEl.textContent = panelName ?? 'None selected';
-      panelNameEl.classList.toggle('is-empty', panelName === null);
-    }
-
-    const hint = this.container.querySelector<HTMLElement>('[data-role="no-panel-hint"]');
-    if (hint) hint.style.display = panelName ? 'none' : '';
-
-    this.container.querySelectorAll<HTMLButtonElement>('[data-fabric-id]').forEach((button) => {
-      const fabric = this.fabrics.find((item) => item.id === button.dataset.fabricId);
-      if (!fabric) return;
-
-      const isActive = fabric.id === active.id;
-      button.classList.toggle('is-active', isActive);
-      button.setAttribute('aria-pressed', String(isActive));
-      button.setAttribute('aria-label', `Assign ${fabric.name}`);
-      button.style.backgroundColor = rgbToHex(fabric.color);
-
-      const swatchName = button.querySelector<HTMLElement>('.a3d-fabric-swatch__name');
-      if (swatchName) swatchName.textContent = fabric.name;
-
-      const swatchSub = button.querySelector<HTMLElement>('.a3d-fabric-swatch__sub');
-      if (swatchSub) swatchSub.textContent = `${fabric.category} · ${fabric.density.toFixed(2)} kg/m²`;
-
-      if (fabric.textureUrl) {
-        button.style.backgroundImage = `linear-gradient(rgba(8,8,10,0.12),rgba(8,8,10,0.12)),url("${escapeCssUrl(fabric.textureUrl)}")`;
-        button.style.backgroundSize = 'cover';
-        button.style.backgroundPosition = 'center';
-      } else {
-        button.style.backgroundImage = '';
-      }
-    });
-
-    const nameEl = this.container.querySelector<HTMLElement>('[data-role="active-name"]');
-    if (nameEl) nameEl.textContent = active.name;
-
-    const descEl = this.container.querySelector<HTMLElement>('[data-role="active-desc"]');
-    if (descEl) descEl.textContent = active.description;
-
-    const hex = rgbToHex(active.color);
-
-    const colorInput = this.container.querySelector<HTMLInputElement>('[data-role="color"]');
-    if (colorInput && document.activeElement !== colorInput) {
-      colorInput.value = hex;
-    }
-
-    for (const spec of SLIDERS) {
-      const value = active[spec.key];
-      const input = this.container.querySelector<HTMLInputElement>(`input[data-prop="${spec.key}"]`);
-      if (input && document.activeElement !== input) {
-        input.value = String(clampNumber(value, spec.min, spec.max));
-      }
-
-      const readout = this.container.querySelector<HTMLElement>(`[data-readout="${spec.key}"]`);
-      if (readout) readout.textContent = spec.format(value);
-    }
-
-    this.renderedKey = this.computeKey();
+    this.callbacks.onEdit(fabric, false);
   }
 }
