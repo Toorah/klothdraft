@@ -3,9 +3,10 @@
 // hints moved out of the canvas; finger and pen rules; selectable edges; public actions for ActionBar.ts;
 // reference sheet behind the pieces, sized with a reference line; rotating, scaling and choosing several pieces;
 // pieces made from outlines in the reference; point types that link the two curve handles;
-// edges turned into curves through sampled points; seam allowance, darts, notches and grainlines; lines inside pieces.
+// edges turned into curves through sampled points; seam allowance, darts, notches and grainlines; lines, holes and darts inside pieces.
 import type { EdgeMarks, FabricPreset, InnerLine, PatternPanel, PatternPoint, PlacementZone, Seam, SheetReference, Vec2 } from '../types';
 import { allEdges, allPoints, edgeEnd, flipPoints, mapLines, minPoints, placeOf, setLines } from '../pattern/innerLines';
+import { canSewShut, dartSize, dartTips, newDart, openHoles, resizeDart } from '../pattern/holes';
 import { placementRotation, rotate } from '../pattern/placement';
 import { placeOnLines } from '../pattern/patch';
 import { findTwin, mirrorEdge, mirrorPoints, placeTwin, syncTwin } from '../pattern/mirrorLink';
@@ -15,6 +16,7 @@ import { closestCurve, curvesThrough, largestMiss, MISS_WARNING, replaceEdge, sa
 import type { Cubic } from '../pattern/curveFit';
 import { outlinePoints, type Outline } from '../pattern/outlines';
 import { polygonCentroid } from '../pattern/curve';
+import { samplePanelOutline } from '../pattern/triangulate';
 import {
   allowanceOf,
   balanceMarks,
@@ -72,6 +74,8 @@ export interface EditorContext {
   point: { type: PointType; canDelete: boolean; inner: boolean; end: boolean } | null;
   /** `inner` if it is a line inside the piece; `sewn` is the length once the darts are closed; `canMatch` if it has notches and is sewn to another edge. */
   edge: { inner: boolean; curved: boolean; length: string; level: boolean; sewn: string | null; canMatch: boolean } | null;
+  /** The picked edge is on this closed line. `blocked` if it should be cut out but is not clear of an edge or hole. */
+  shape: { cut: InnerLine['cut'] | null; canSew: boolean; blocked: boolean; width: string; length: string } | null;
   /** The picked notch or dart. `distance` is measured from the nearer end of its edge; `legs` are the sides of a dart. */
   mark: { kind: MarkRef['kind']; distance: string; width: string; legs: [string, string] } | null;
   shownMarks: MarkKind[];
@@ -291,6 +295,7 @@ const SCALE_MIN = 0.1;
 const SCALE_MAX = 10;
 /** Size of a new dart, and the snapping step of marks (cm). */
 const NEW_DART = { width: 2, length: 8 };
+const NEW_INNER_DART = { width: 3, length: 24 };
 const MARK_STEP = 0.5;
 const MAX_ALLOWANCE = 10;
 /** Gap between the two pieces of a new mirrored pair (cm). */
@@ -1523,7 +1528,7 @@ export class PatternEditor2D {
         place
           ? {
               type: pointType(place.points[place.index]!),
-              canDelete: place.points.length > minPoints(place),
+              canDelete: this.canChangePoints(panel!, this.selectedPointIndex!) && place.points.length > minPoints(place),
               inner: !!place.line,
               end: !!place.line && !place.line.closed && (place.index === 0 || place.index === place.points.length - 1),
             }
@@ -1541,6 +1546,7 @@ export class PatternEditor2D {
               canMatch: !!marks?.notches?.length && !!sewnTo && sewnTo.edge < sewnTo.panel.points.length,
             }
           : null,
+      shape: this.shapeContext(),
       mark: this.markContext(),
       shownMarks: [...this.shownMarks],
       seam: {
@@ -1969,7 +1975,22 @@ export class PatternEditor2D {
     if (!this.buildPanelPath(ctx, panel)) return;
 
     ctx.fillStyle = rgba(rgb, selected ? 0.27 : 0.16);
-    ctx.fill();
+    const open = this.openHoles(panel);
+    if ([...open.keys()].some((line) => line.cut === 'hole')) {
+      ctx.save();
+      const outline = this.flattenPanel(panel).map((p) => this.screenOf(p));
+      const holes = [...open].flatMap(([line, polygon]) =>
+        line.cut === 'hole' ? [polygon.map((p) => this.screenOfPoint(panel, p))] : [],
+      );
+      ctx.beginPath();
+      for (const polygon of [outline, ...holes]) {
+        polygon.forEach((p, i) => (i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y)));
+        ctx.closePath();
+      }
+      ctx.fill('evenodd');
+      ctx.restore();
+      this.buildPanelPath(ctx, panel);
+    } else ctx.fill();
 
     ctx.save();
     ctx.lineJoin = 'round';
@@ -1985,9 +2006,15 @@ export class PatternEditor2D {
       : themeValue('draft-outline');
     ctx.lineWidth = selected ? 1.8 : 1.2;
     ctx.stroke();
-    ctx.setLineDash([7, 4]);
     for (const edge of allEdges(panel).slice(panel.points.length)) {
+      ctx.setLineDash(open.has(placeOf(panel, edge)!.line!) ? [] : [7, 4]);
       tracePolyline(ctx, this.sampleEdgeScreen(panel, edge, 36), false);
+      ctx.stroke();
+    }
+    ctx.setLineDash([7, 4]);
+    for (const { cut, points } of open.keys()) {
+      if (cut !== 'dart') continue;
+      tracePolyline(ctx, dartTips(points).map((i) => this.screenOfPoint(panel, points[i]!)), false);
       ctx.stroke();
     }
     ctx.setLineDash([]);
@@ -4001,13 +4028,18 @@ export class PatternEditor2D {
     this.requestRender();
   }
 
-  /** Add the drawn line to the piece, with symmetry on also to its other half. */
   private finishInnerLine(closed: boolean): void {
     const panel = this.getSelectedPanel();
     if (!panel) return;
     const { x, y } = panel.canvasOffset;
     const line: InnerLine = { points: this.draftPoints.map((p) => ({ x: p.x - x, y: p.y - y })) };
     if (closed) line.closed = true;
+    this.draftPoints = [];
+    this.addInnerLine(panel, line);
+  }
+
+  /** Add a line to the piece and select it; with symmetry on, the other half gets one too. */
+  private addInnerLine(panel: PatternPanel, line: InnerLine): void {
     const added = [line];
     const axisX = this.panelSymmetryAxisX(panel);
     const sides = line.points.map((p) => p.x - axisX);
@@ -4016,12 +4048,86 @@ export class PatternEditor2D {
     }
     const edgeIndex = allPoints(panel).length;
     setLines(panel, [...(panel.lines ?? []), ...added]);
-    this.draftPoints = [];
     this.emitChange(true);
     this.callbacks.onToolDone();
     this.selectedPointIndex = null;
     this.selectedEdge = { panelId: panel.id, edgeIndex, t: 0.5, distance: 0, count: allPoints(panel).length };
     this.requestRender();
+  }
+
+  /** The lines of a piece that are really cut out, with their shape. */
+  private openHoles(panel: PatternPanel): Map<InnerLine, Vec2[]> {
+    if (!panel.lines?.some((line) => line.cut)) return new Map();
+    return openHoles(panel, samplePanelOutline({ ...panel, lines: undefined }, 1).pts);
+  }
+
+  /** Both sides of a dart need the same points, so none can be added or deleted. */
+  private canChangePoints(panel: PatternPanel, point: number): boolean {
+    return placeOf(panel, point)?.line?.cut !== 'dart';
+  }
+
+  /** The closed line that the selected edge is on, and with symmetry on its mirror image. */
+  private pickedShapes(): InnerLine[] {
+    const panel = this.getSelectedPanel();
+    const edge = this.pickedEdge();
+    const place = panel && edge && placeOf(panel, edge.edgeIndex);
+    if (!panel || !place?.line?.closed) return [];
+    const mirror = this.symmetryMode ? this.findMirrorEdgeIndex(panel, edge!.edgeIndex) : null;
+    const other = mirror === null ? undefined : placeOf(panel, mirror)?.line;
+    return other && other !== place.line && other.points.length === place.points.length ? [place.line, other] : [place.line];
+  }
+
+  private shapeContext(): EditorContext['shape'] {
+    const [line] = this.pickedShapes();
+    if (!line) return null;
+    const { width, length } = canSewShut(line) ? dartSize(line.points) : { width: 0, length: 0 };
+    return {
+      cut: line.cut ?? null,
+      canSew: canSewShut(line),
+      blocked: !!line.cut && !this.openHoles(this.getSelectedPanel()!).has(line),
+      width: width.toFixed(1),
+      length: length.toFixed(1),
+    };
+  }
+
+  /** Cut the selected shape out, as a hole or a dart, or make it a plain line again. */
+  public setShapeCut(cut: InnerLine['cut'] | null): void {
+    for (const line of this.pickedShapes()) {
+      if (cut) line.cut = cut;
+      else delete line.cut;
+    }
+    this.emitChange(true);
+    this.requestRender();
+  }
+
+  /** Add an upright dart with a point at both ends in the middle of the piece, or with symmetry on one in each half. */
+  public addInnerDart(): void {
+    const panel = this.getSelectedPanel();
+    if (!panel) return;
+    const world = this.panelCentroidWorld(panel);
+    const { minX, maxX, minY, maxY } = this.boundsOf(panel.points);
+    const middle = { x: world.x - panel.canvasOffset.x, y: world.y - panel.canvasOffset.y };
+    if (this.symmetryMode) middle.x = this.panelSymmetryAxisX(panel) + (maxX - minX) / 4;
+    const { width, length } = NEW_INNER_DART;
+    const dart = newDart(middle, Math.min(width, (maxX - minX) / 8), Math.min(length, (maxY - minY) / 2));
+    this.addInnerLine(panel, dart);
+  }
+
+  public editInnerDart(part: 'width' | 'length'): void {
+    const panel = this.getSelectedPanel();
+    const shapes = this.pickedShapes();
+    if (!panel || !shapes[0]) return;
+    this.openNumberInput(
+      this.screenOfPoint(panel, polygonCentroid(shapes[0].points)),
+      dartSize(shapes[0].points)[part].toFixed(1),
+      part === 'width' ? 'Widest part of the dart in cm' : 'Length of the dart in cm, from tip to tip',
+      (value) => {
+        if (value < 0.1 || value > 200) return;
+        for (const line of shapes) line.points = resizeDart(line.points, { [part]: value });
+        this.emitChange(true);
+        this.requestRender();
+      },
+    );
   }
 
   /** Delete the whole inner line that the selected point or edge is on. */
@@ -4887,7 +4993,7 @@ export class PatternEditor2D {
 
   private deletePoint(panel: PatternPanel, pointIndex: number): boolean {
     const place = placeOf(panel, pointIndex);
-    if (!place || place.points.length <= minPoints(place)) return false;
+    if (!place || place.points.length <= minPoints(place) || !this.canChangePoints(panel, pointIndex)) return false;
     const { points, index } = place;
     const count = panel.points.length;
     // The edge from this point goes, or the one to it if this is the end of an open line.
@@ -4921,7 +5027,7 @@ export class PatternEditor2D {
     const clampedT = clamp(t, 0.001, 0.999);
     const segment = this.segment(panel, edgeIndex);
     const [a, b] = this.edgeEnds(panel, edgeIndex) ?? [];
-    if (!place || !a || !b) return false;
+    if (!place || !a || !b || !this.canChangePoints(panel, edgeIndex)) return false;
 
     const split = cubicPoint(segment, clampedT);
     const newPoint: PatternPoint = {

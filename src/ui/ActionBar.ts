@@ -233,7 +233,7 @@ export class ActionBar {
     input.select();
   }
 
-  private renderSelection({ piece, point, edge, mark, shownMarks, group }: EditorContext): void {
+  private renderSelection({ piece, point, edge, shape, mark, shownMarks, group }: EditorContext): void {
     const { editor } = this;
     const shown = (kind: MarkKind) => shownMarks.includes(kind);
     if (group !== null) {
@@ -274,8 +274,29 @@ export class ActionBar {
         title: 'Backspace',
       });
     } else if (edge?.inner) {
-      this.text(`Line, ${edge.length} cm. Drag it to move it.`, true);
-      this.edgeButtons(edge);
+      if (shape?.cut === 'dart') this.text(`Dart, ${shape.width} cm wide, ${shape.length} cm long. Drag it to move it.`, true);
+      else this.text(`${shape?.cut ? 'Hole, edge' : 'Line,'} ${edge.length} cm. Drag it to move it.`, true);
+      if (shape?.blocked) {
+        this.text('Not cut out: it must be 0.5 cm clear of the edge of the piece and of other holes, and not cross itself.', true);
+      }
+      if (shape) {
+        this.button('Cut out', () => editor.setShapeCut(shape.cut === 'hole' ? null : 'hole'), {
+          pressed: shape.cut === 'hole',
+          title: 'Make this shape a hole in the piece',
+        });
+        this.button('Dart', () => editor.setShapeCut(shape.cut === 'dart' ? null : 'dart'), {
+          pressed: shape.cut === 'dart',
+          disabled: !shape.canSew,
+          title: shape.canSew
+            ? 'Cut this shape out and sew its two sides together'
+            : 'A dart needs an even number of points, at least four',
+        });
+      }
+      if (shape?.cut === 'dart') {
+        this.button('Set width', () => editor.editInnerDart('width'));
+        this.button('Set length', () => editor.editInnerDart('length'));
+        this.curveButton(edge);
+      } else this.edgeButtons(edge);
       this.deleteLineButton();
     } else if (edge) {
       this.text(`Edge, ${edge.length} cm${edge.sewn ? `, ${edge.sewn} cm with darts closed` : ''}`, true);
@@ -313,6 +334,9 @@ export class ActionBar {
       if (shown('grain')) {
         this.button('Set grain', () => editor.editGrain(), { title: 'Enter the direction of the grainline' });
       }
+      if (shown('darts')) {
+        this.button('Add waist dart', () => editor.addInnerDart(), { title: 'Add a dart with a point at both ends' });
+      }
       this.button('Duplicate', () => this.callbacks.onDuplicate(), { title: 'Separate copy, not linked' });
       this.transformButtons();
       this.button('Flip', () => editor.mirrorSelectedPanel(), { title: 'Turn this piece over, left to right' });
@@ -337,11 +361,15 @@ export class ActionBar {
       title: 'Move one end of this edge; the other points stay where they are',
     });
     this.button('Add point', () => editor.addPointToSelectedEdge(), { title: 'Double-click the edge' });
-    this.button(curved ? 'Straighten' : 'Make curve', () => editor.toggleSelectedCurve(), {
-      title: 'Right-click the edge',
-    });
+    this.curveButton({ curved });
     this.button('Fit curve', () => this.callbacks.onFitCurve(editor.selectedEdgeIndex!), {
       title: 'Make this edge follow a curve by tapping points along it',
+    });
+  }
+
+  private curveButton({ curved }: { curved: boolean }): void {
+    this.button(curved ? 'Straighten' : 'Make curve', () => this.editor.toggleSelectedCurve(), {
+      title: 'Right-click the edge',
     });
   }
 

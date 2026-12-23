@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_FABRICS } from '../src/fabric/presets';
+import { dartSize, resizeDart } from '../src/pattern/holes';
 import { allEdges, allPoints, edgeEnd, placeOf } from '../src/pattern/innerLines';
 import { syncTwin } from '../src/pattern/mirrorLink';
 import { placeOnLines } from '../src/pattern/patch';
@@ -88,6 +89,70 @@ describe('mesh of a piece with inner lines', () => {
   });
 });
 
+describe('holes and double-pointed darts', () => {
+  const shape = (cut: InnerLine['cut'], ...xy: [number, number][]): InnerLine => ({ ...line(...xy), closed: true, cut });
+  const dart = (width: number, length: number, x = 20): InnerLine =>
+    shape('dart', [x, 25 + length / 2], [x - width / 2, 25], [x, 25 - length / 2], [x + width / 2, 25]);
+  const mesh = (step: number, ...lines: InnerLine[]) => buildGarmentMesh([rectangle(...lines)], [], DEFAULT_FABRICS, step);
+  const area = (m: ReturnType<typeof mesh>) => m.faceArea.reduce((a, b) => a + b, 0) * 1e4;
+
+  it.each<[string, number, InnerLine[]]>([
+    ['a square', 100, [shape('hole', [10, 10], [20, 10], [20, 20], [10, 20])]],
+    ['one drawn clockwise', 100, [shape('hole', [10, 20], [20, 20], [20, 10], [10, 10])]],
+    ['an L', 75, [shape('hole', [10, 10], [20, 10], [20, 15], [15, 15], [15, 20], [10, 20])]],
+    ['a buttonhole', 0.8, [shape('hole', [10, 10], [14, 10], [14, 10.2], [10, 10.2])]],
+    ['two side by side', 50, [shape('hole', [5, 5], [10, 5], [10, 10], [5, 10]), shape('hole', [11, 5], [16, 5], [16, 10], [11, 10])]],
+    ['one 0.6 cm from the edge', 24, [shape('hole', [0.6, 10], [2.6, 10], [2.6, 22], [0.6, 22])]],
+    ['one crossed by a line', 100, [line([5, 15], [25, 16]), shape('hole', [10, 10], [20, 10], [20, 20], [10, 20])]],
+    ['a wide dart', 36, [dart(3, 24)]],
+    ['a thin dart', 10, [dart(1, 20)]],
+    ['two darts', 57, [dart(3, 24, 10), dart(2.1, 20, 30)]],
+  ])('leaves %s out of the mesh', (_, missing, lines) => {
+    for (const step of STEPS) {
+      const m = mesh(step, ...lines);
+      expect(area(m)).toBeCloseTo(2000 - missing, 1);
+      expect(Math.min(...m.vertexMass)).toBeGreaterThan(0); // no loose corners in the hole
+    }
+  });
+
+  it('sews the two sides of a dart together at equal height', () => {
+    for (const step of STEPS) {
+      const m = mesh(step, dart(3, 24));
+      expect(m.numStitches).toBe(2 * Math.ceil(Math.hypot(1.5, 12) / step) - 1);
+      const at = (v: number, k: number) => m.positions[v * 4 + k]! * 100;
+      for (let s = 0; s < m.numStitches; s += 1) {
+        const [a, b] = [m.stitchesU32[s * 2]!, m.stitchesU32[s * 2 + 1]!];
+        expect(at(a, 1)).toBeCloseTo(at(b, 1), 3);
+        expect(at(a, 0) + at(b, 0)).toBeCloseTo(40, 3);
+      }
+    }
+  });
+
+  it.each<[string, InnerLine[], number]>([
+    ['sticks out', [shape('hole', [35, 10], [45, 10], [45, 20], [35, 20])], 0],
+    ['touches the edge', [shape('hole', [0.2, 10], [5, 10], [5, 20], [0.2, 20])], 0],
+    ['crosses itself', [shape('hole', [10, 10], [20, 20], [20, 10], [10, 20])], 0],
+    ['overlaps an earlier one', [shape('hole', [10, 10], [20, 10], [20, 20], [10, 20]), shape('hole', [15, 15], [25, 15], [25, 25], [15, 25])], 100],
+    ['lies in an earlier one', [shape('hole', [10, 10], [20, 10], [20, 20], [10, 20]), shape('hole', [14, 14], [16, 14], [16, 16], [14, 16])], 100],
+  ])('does not cut a shape that %s', (_, lines, missing) => {
+    for (const step of STEPS) {
+      const m = mesh(step, ...lines);
+      expect(area(m)).toBeCloseTo(2000 - missing, 1);
+      expect(Math.min(...m.vertexMass)).toBeGreaterThan(0);
+    }
+  });
+
+  it('gives a slanted dart another size around the same middle', () => {
+    const { points } = shape('dart', [10, 10], [15, 13], [22, 19], [17, 16]);
+    const before = dartSize(points);
+    const after = dartSize(resizeDart(points, { width: 4, length: 20 }));
+    expect(before.length).toBeCloseTo(15);
+    expect(after).toEqual({ width: expect.closeTo(4), length: expect.closeTo(20) });
+    const middle = (p: Vec2[]) => [p[0]!.x + p[2]!.x, p[0]!.y + p[2]!.y];
+    expect(middle(resizeDart(points, { length: 20 }))).toEqual(middle(points).map((v) => expect.closeTo(v)));
+  });
+});
+
 describe('a piece sewn onto a line', () => {
   const sew = (edgeA: number, panelB: string, edgeB: number, reversed = false): Seam =>
     ({ id: `${edgeA}`, panelA: 'a', edgeA, panelB, edgeB, reversed });
@@ -133,7 +198,7 @@ describe('inner lines follow their piece', () => {
   });
 
   it('are saved, and exported without being read back as pieces', () => {
-    const panel = rectangle(POCKET, { ...line([1, 1], [5, 1], [3, 5]), closed: true });
+    const panel = rectangle(POCKET, { ...line([1, 1], [5, 1], [3, 5]), closed: true, cut: 'hole' });
     const project = { name: 'x', panels: [panel], seams: [], fabrics: DEFAULT_FABRICS, selectedPanelId: null };
     expect(parseProjectJson(serializeProject(project))!.panels[0]!.lines).toEqual(panel.lines);
     expect(importSvgToPanels(exportPanelsToSvg([panel]))).toHaveLength(1);

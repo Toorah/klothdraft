@@ -1,5 +1,5 @@
 // Changed from upstream Atelier 3D: emits coloured seam lines and connectors; tilted placements;
-// darts are cut out and sewn shut; the mesh follows inner lines; the print follows the grainline; stacked start layers.
+// darts are cut out and sewn shut; the mesh follows inner lines and leaves out holes; the print follows the grainline; stacked start layers.
 // Pattern outline sampling, constrained Delaunay triangulation and garment
 // mesh assembly for the Atelier 3D solver.
 //
@@ -9,7 +9,8 @@
 //   * `dmInv` is the inverse of the 2x2 rest-shape matrix, packed column-major
 //     as [dm00, dm10, dm01, dm11] (matching ModelBuilder._build_geometry).
 
-import { allPoints, edgeEnd } from './innerLines';
+import { dartSides, openHoles } from './holes';
+import { allPoints, edgeEnd, placeOf } from './innerLines';
 import { placementRotation, rotate } from './placement';
 import { curvePoint, edgeCurve, type EdgeCurve } from './curve';
 import { edgePath, grainOf, pointOn, sewnDarts, toSewn, type DartShape, type EdgePath } from './marks';
@@ -36,8 +37,10 @@ interface EdgeRange {
 export interface SampledOutline {
   pts: Vec2[];
   edgeRanges: EdgeRange[];
-  /** Outline points on the two sides of a dart that are sewn together. */
+  /** Points on the two sides of a dart that are sewn together. */
   dartPairs: Array<[number, number]>;
+  /** The holes, as point numbers in order. */
+  holes: number[][];
   /** Points along the inner lines, numbered on from the outline points. */
   inner: Vec2[];
 }
@@ -139,7 +142,7 @@ export function samplePanelOutline(panel: PatternPanel, stepCm: number): Sampled
   const pts: Vec2[] = [];
   const edgeRanges: EdgeRange[] = [];
   const dartPairs: Array<[number, number]> = [];
-  if (n < 3) return { pts, edgeRanges, dartPairs, inner: [] };
+  if (n < 3) return { pts, edgeRanges, dartPairs, inner: [], holes: [] };
 
   const step = Math.max(Number.isFinite(stepCm) ? stepCm : 3, 0.05);
 
@@ -168,21 +171,23 @@ export function samplePanelOutline(panel: PatternPanel, stepCm: number): Sampled
   // The end of the last edge is the first point.
   for (const { sewn } of edgeRanges) for (const s of sewn ?? []) s.local %= pts.length;
 
-  return { pts, edgeRanges, dartPairs, inner: panel.lines ? sampleInnerLines(panel, step, pts, edgeRanges, dartPairs) : [] };
+  const { inner, holes } = sampleInnerLines(panel, step, pts, edgeRanges, dartPairs);
+  return { pts, edgeRanges, dartPairs, inner, holes };
 }
 
 /** Closer than this share of the mesh spacing, a point of an inner line shares a corner with what is there. */
 const SHARE_CORNER = 0.2;
 
-/** Sample the inner lines and add their edges to `edgeRanges`. Returns the points that are not on the outline. */
+/** Sample the inner lines and add their edges to `edgeRanges` and `dartPairs`. */
 function sampleInnerLines(
   panel: PatternPanel,
   step: number,
   pts: Vec2[],
   edgeRanges: EdgeRange[],
   dartPairs: Array<[number, number]>,
-): Vec2[] {
+): Pick<SampledOutline, 'inner' | 'holes'> {
   const inner: Vec2[] = [];
+  const open = openHoles(panel, pts);
   const near = SHARE_CORNER * step;
   // Outline points that must stay: corners and everything on an edge with darts.
   const fixed = new Set([...edgeRanges.flatMap((r) => [r.start, ...(r.sewn ?? []).map((s) => s.local)]), ...dartPairs.flat()]);
@@ -208,24 +213,63 @@ function sampleInnerLines(
     if (distanceToPolygonBoundary(p, pts) < near) return onOutline(p);
     if (!pointInPolygon(p, pts)) return null;
     const known = inner.findIndex((q) => Math.hypot(p.x - q.x, p.y - q.y) < near);
-    return pts.length + (known >= 0 ? known : inner.push(p) - 1);
+    if (known >= 0) return pts.length + known;
+    if ([...open.values()].some((hole) => pointInPolygon(p, hole))) return null;
+    return pts.length + inner.push(p) - 1;
   };
 
   const all = allPoints(panel);
+  const countOn = (edge: number): number =>
+    Math.max(1, Math.ceil(approximateEdgeLength(edgeCurve(all[edge]!, all[edgeEnd(panel, edge)!]!)) / step));
+
+  // Holes come first and keep their exact shape; other lines then join up with them.
+  const holes: number[][] = [];
+  let start = panel.points.length;
+  for (const line of panel.lines ?? []) {
+    const { points } = line;
+    if (open.has(line)) {
+      const sides = line.cut === 'dart' ? dartSides(line) : [];
+      const counts = points.map((_, i) => countOn(start + i));
+      // Both sides of a dart get the same number of points, so that each point has its partner.
+      for (const [a, b] of sides) counts[a] = counts[b] = Math.max(counts[a]!, counts[b]!);
+      const first = pts.length + inner.length;
+      const total = counts.reduce((sum, n) => sum + n, 0);
+      let reached = 0;
+      const ranges = points.map((point, i) => {
+        const curve = edgeCurve(point, points[(i + 1) % points.length]!);
+        const count = counts[i]!;
+        for (let j = 0; j < count; j += 1) inner.push(curvePoint(curve, j / count));
+        const sewn = Array.from({ length: count + 1 }, (_, j) => ({ local: first + ((reached + j) % total), at: j / count }));
+        reached += count;
+        return { edgeIdx: start + i, start: sewn[0]!.local, count, sewn };
+      });
+      for (const range of ranges) edgeRanges[range.edgeIdx] = range;
+      for (const [a, b] of sides) {
+        ranges[a]!.sewn.forEach(({ local }, j) => {
+          const partner = ranges[b]!.sewn[counts[b]! - j]!.local;
+          if (local !== partner) dartPairs.push([local, partner]);
+        });
+      }
+      holes.push(Array.from({ length: total }, (_, k) => first + k));
+    }
+    start += points.length;
+  }
+
   for (let edgeIdx = panel.points.length; edgeIdx < all.length; edgeIdx += 1) {
+    if (open.has(placeOf(panel, edgeIdx)!.line!)) continue;
     const sewn: NonNullable<EdgeRange['sewn']> = [];
     const end = edgeEnd(panel, edgeIdx);
     if (end !== null) {
       const curve = edgeCurve(all[edgeIdx]!, all[end]!);
-      const count = Math.max(1, Math.ceil(approximateEdgeLength(curve) / step));
+      const count = countOn(edgeIdx);
       for (let j = 0; j <= count; j += 1) {
         const local = cornerAt(curvePoint(curve, j / count));
         if (local !== null && local !== sewn.at(-1)?.local) sewn.push({ local, at: j / count });
       }
     }
-    edgeRanges.push({ edgeIdx, start: sewn[0]?.local ?? 0, count: Math.max(0, sewn.length - 1), sewn });
+    edgeRanges[edgeIdx] = { edgeIdx, start: sewn[0]?.local ?? 0, count: Math.max(0, sewn.length - 1), sewn };
   }
-  return inner;
+  return { inner, holes };
 }
 
 /** Outline points along an edge, from corner to corner and without the sides of its darts. */
@@ -312,7 +356,7 @@ function distanceToPolygonBoundary(p: Vec2, poly: Vec2[]): number {
 /* Interior Steiner grid                                               */
 /* ------------------------------------------------------------------ */
 
-function generateInteriorPoints(poly: Vec2[], step: number, lines: Array<[Vec2, Vec2]>): Vec2[] {
+function generateInteriorPoints(poly: Vec2[], step: number, lines: Array<[Vec2, Vec2]>, holes: Vec2[][]): Vec2[] {
   if (poly.length < 3) return [];
   let minX = Infinity;
   let minY = Infinity;
@@ -338,6 +382,7 @@ function generateInteriorPoints(poly: Vec2[], step: number, lines: Array<[Vec2, 
       if (!pointInPolygon(p, poly)) continue;
       if (distanceToPolygonBoundary(p, poly) < margin) continue;
       // Room along inner lines, so that triangle edges run along them.
+      if (holes.some((hole) => pointInPolygon(p, hole))) continue;
       if (lines.some(([a, b]) => distanceToSegment(p, a, b) < margin)) continue;
       out.push(p);
     }
@@ -458,6 +503,32 @@ function delaunay(points: Vec2[]): Triangle[] {
   }
 
   return triangles.filter((t) => t.a < n && t.b < n && t.c < n);
+}
+
+/** Make `u`-`v` an edge of the triangulation by flipping the edges that cross it. */
+function forceEdge(points: Vec2[], triangles: Triangle[], u: number, v: number): void {
+  const crosses = (a: number, b: number, c: number, d: number): boolean => {
+    const [p, q, r, s] = [points[a]!, points[b]!, points[c]!, points[d]!];
+    return orient2D(p, q, r) * orient2D(p, q, s) < 0 && orient2D(r, s, p) * orient2D(r, s, q) < 0;
+  };
+  const queue: Array<[number, number]> = [];
+  for (const { a, b, c } of triangles) {
+    for (const [p, q] of [[a, b], [b, c], [c, a]] as const) if (crosses(u, v, p, q)) queue.push([p, q]);
+  }
+  // Two triangles that do not form a convex shape cannot be flipped yet, so they are tried again after the others.
+  for (let tries = queue.length ** 2 + queue.length; queue.length > 0 && tries > 0; tries -= 1) {
+    const [p, q] = queue.shift()!;
+    const beside = triangles.filter((t) => [t.a, t.b, t.c].includes(p) && [t.a, t.b, t.c].includes(q));
+    const [r, s] = beside.map((t) => t.a + t.b + t.c - p - q);
+    if (r === undefined || s === undefined) continue;
+    if (!crosses(p, q, r, s)) {
+      queue.push([p, q]);
+      continue;
+    }
+    Object.assign(beside[0]!, { a: r, b: s, c: p });
+    Object.assign(beside[1]!, { a: s, b: r, c: q });
+    if (crosses(u, v, r, s)) queue.push([Math.min(r, s), Math.max(r, s)]);
+  }
 }
 
 /* ------------------------------------------------------------------ */
@@ -632,10 +703,14 @@ export function buildGarmentMesh(
     const innerEdges = sampled.edgeRanges.slice(panel.points.length).flatMap(({ sewn = [] }) =>
       sewn.slice(1).map((s, k): [Vec2, Vec2] => [localPoints[sewn[k]!.local]!, localPoints[s.local]!]),
     );
-    localPoints.push(...generateInteriorPoints(boundary, step, innerEdges));
+    const holes = sampled.holes.map((hole) => hole.map((local) => localPoints[local]!));
+    localPoints.push(...generateInteriorPoints(boundary, step, innerEdges, holes));
     for (const p of localPoints.slice(boundaryCount)) addVertex(p);
 
     const rawTriangles = delaunay(localPoints);
+    for (const hole of sampled.holes) {
+      hole.forEach((local, k) => forceEdge(localPoints, rawTriangles, local, hole[(k + 1) % hole.length]!));
+    }
     const firstFace = faceValues.length;
 
     for (const raw of rawTriangles) {
@@ -652,7 +727,7 @@ export function buildGarmentMesh(
         x: (pa.x + pb.x + pc.x) / 3,
         y: (pa.y + pb.y + pc.y) / 3,
       };
-      if (!pointInPolygon(centroid, boundary)) continue;
+      if (!pointInPolygon(centroid, boundary) || holes.some((hole) => pointInPolygon(centroid, hole))) continue;
 
       // CCW winding in plan view.
       if (orient2D(pa, pb, pc) < 0) {

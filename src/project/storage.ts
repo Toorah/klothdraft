@@ -8,6 +8,7 @@
 // Parsing is intentionally defensive: autosave data can be corrupted
 // by quota errors, older builds or manual edits, and a malformed document must
 // never crash the editor.
+import { canSewShut } from '../pattern/holes';
 import type {
   AvatarMeasurements,
   FabricPreset,
@@ -130,7 +131,10 @@ function parsePoints(value: unknown): PatternPoint[] | null {
 function parseInnerLine(value: unknown): InnerLine | null {
   const points = isRecord(value) ? parsePoints(value.points) : null;
   if (!isRecord(value) || !points || points.length < 2) return null;
-  return value.closed === true ? { points, closed: true } : { points };
+  const line: InnerLine = { points };
+  if (value.closed === true && points.length >= 3) line.closed = true;
+  if (line.closed && (value.cut === 'hole' || (value.cut === 'dart' && canSewShut(line)))) line.cut = value.cut;
+  return line;
 }
 
 function parsePlacement(value: unknown): PanelPlacement | null {

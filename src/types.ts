@@ -51,6 +51,8 @@ export interface InnerLine {
   points: PatternPoint[];
   /** The last point is joined to the first. */
   closed?: boolean;
+  /** Cut out of the piece; a dart is then sewn shut. Only on a closed line. See pattern/holes.ts. */
+  cut?: 'hole' | 'dart';
 }
 
 export type PlacementZone = 'front' | 'back' | 'left' | 'right' | 'flat';
