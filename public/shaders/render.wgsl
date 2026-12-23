@@ -349,9 +349,13 @@ fn cloth_fs(in: ClothVSOut, @builtin(front_facing) is_front: bool) -> @location(
 // Seam lines: sewn edges, and connectors between them, in the 2D editor's colours
 // ---------------------------------------------------------------------------
 
+// Closer than this (m), a closed button and the place where it is sewn on are not shown apart.
+const TOUCHING = 0.03;
+
 struct SeamLineOut {
     @builtin(position) clip_pos: vec4<f32>,
     @location(0) color: vec4<f32>,
+    @location(1) dash_at: f32, // in dashes with their gaps; 0 all along a solid line
 };
 
 @vertex
@@ -373,7 +377,13 @@ fn seam_line_vs(
 
     // Width scales with distance, so lines keep the same on-screen thickness.
     let half_width = eye_dist * 0.0016 * color.a;
+    // Lines thinner than the ones between seams are dashed. They leave the buttons at their ends clear,
+    // and go away once these touch.
+    let dashed = color.a < 0.42;
+    let span = length(b - a);
+    let trim = select(0.0, select(0.009, span * 0.5, span < TOUCHING), dashed);
     let wp = p
+        + along * select(trim, -trim, at_b)
         + side * select(-half_width, half_width, vid >= 2u)
         + along * select(-half_width, half_width, at_b) * 0.5 // close gaps on curves
         + view * 0.005; // sit just in front of the cloth
@@ -381,12 +391,14 @@ fn seam_line_vs(
     var out: SeamLineOut;
     out.clip_pos = cam.view_proj * vec4<f32>(wp, 1.0);
     out.color = color;
+    out.dash_at = select(0.0, select(0.0, span, at_b) / (eye_dist * 0.012), dashed);
     return out;
 }
 
 @fragment
 fn seam_line_fs(in: SeamLineOut) -> @location(0) vec4<f32> {
-    return vec4<f32>(in.color.rgb, 1.0);
+    // Dashes in two colours, to show on light and dark cloth.
+    return vec4<f32>(select(in.color.rgb, vec3<f32>(0.93, 0.90, 0.84), fract(in.dash_at) > 0.5), 1.0);
 }
 
 // ---------------------------------------------------------------------------
@@ -405,10 +417,11 @@ struct ButtonOut {
 @vertex
 fn button_vs(
     @builtin(vertex_index) vid: u32,
-    @location(0) vertex_kind: vec2<u32>, // kind: 0 button, 1 hole across, 2 hole along, 3 slider
+    @location(0) vertex_kind: vec2<u32>, // kind: 0 button, 1 hole across, 2 hole along, 3 slider, 4 where a closed button is sewn on, plus 8 times the vertex of the button
     @location(1) size: f32,
 ) -> ButtonOut {
-    let kind = vertex_kind.y;
+    let kind = vertex_kind.y & 7u;
+    let joined = kind == 4u && distance(positions[vertex_kind.x].xyz, positions[vertex_kind.y >> 3u].xyz) < TOUCHING;
     let ns = vert_normals[vertex_kind.x].xyz;
     var n = select(vec3<f32>(0.0, 0.0, 1.0), ns / max(length(ns), 1e-6), length(ns) > 1e-6);
     let to_eye = cam.eye_pos.xyz - positions[vertex_kind.x].xyz;
@@ -417,12 +430,12 @@ fn button_vs(
     let up = select(vec3<f32>(0.0, 1.0, 0.0), vec3<f32>(0.0, 0.0, -1.0), abs(n.y) > 0.9);
     let right = normalize(cross(up, n));
     let at = vec2<f32>(f32(vid & 1u), f32(vid >> 1u)) * 2.0 - 1.0;
-    var reach = vec2<f32>(size * 0.5);
+    var reach = vec2<f32>(select(size * 0.5, 0.0, joined));
     let edge = max(0.0025, length(to_eye) * 0.0015); // half the width of the slit with its stitching
     if (kind == 1u) { reach = vec2<f32>(size * 0.5 + edge, edge); }
     if (kind == 2u) { reach = vec2<f32>(edge, size * 0.5 + edge); }
     if (kind == 3u) { reach.x = size * 0.35; }
-    let lift = select(0.004, 0.0035, is_hole);
+    let lift = select(0.004, 0.0035, is_hole || kind == 4u);
 
     var out: ButtonOut;
     let wp = positions[vertex_kind.x].xyz + n * lift + right * at.x * reach.x + cross(n, right) * at.y * reach.y;
@@ -447,6 +460,10 @@ fn button_fs(in: ButtonOut) -> @location(0) vec4<f32> {
     if (in.kind == 3u) { return vec4<f32>(vec3<f32>(0.80, 0.81, 0.84) * light, 1.0); }
     let r = length(in.at);
     if (r > 1.0) { discard; }
+    if (in.kind == 4u) {
+        if (r < 0.5) { discard; }
+        return vec4<f32>(select(vec3<f32>(0.93, 0.90, 0.84) * light, vec3<f32>(0.08, 0.08, 0.09), r < 0.75), 1.0);
+    }
     let in_thread_hole = length(abs(in.at) - vec2<f32>(0.24)) < 0.12;
     let rim = select(1.0, 0.72, r > 0.8);
     return vec4<f32>(vec3<f32>(0.93, 0.90, 0.84) * light * rim * select(1.0, 0.3, in_thread_hole), 1.0);

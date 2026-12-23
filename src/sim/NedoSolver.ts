@@ -43,9 +43,9 @@ export class NedoSolver {
   readonly normalBuf: GPUBuffer; // aliases inertialBuf (holds smooth normals post-step)
   readonly indexBuf: GPUBuffer;
   readonly seamLineBuf: GPUBuffer | null;
-  readonly zipLineBuf: GPUBuffer | null;
+  readonly closureLineBuf: GPUBuffer | null;
   readonly buttonBuf: GPUBuffer | null;
-  readonly numZipLines: number;
+  readonly numClosureLines: number;
   readonly numButtons: number;
   private readonly seamLines: Uint32Array;
   readonly numSeamLines: number;
@@ -184,8 +184,8 @@ export class NedoSolver {
     this.seamLines = mesh.seamLines;
     this.numSeamLines = mesh.seamLines.length / 3;
     this.seamLineBuf = this.numSeamLines > 0 ? this._buf(mesh.seamLines, GPUBufferUsage.VERTEX) : null;
-    this.numZipLines = mesh.zipLines.length / 3;
-    this.zipLineBuf = this.numZipLines > 0 ? this._buf(mesh.zipLines, GPUBufferUsage.VERTEX) : null;
+    this.numClosureLines = mesh.closureLines.length / 3;
+    this.closureLineBuf = this.numClosureLines > 0 ? this._buf(mesh.closureLines, GPUBufferUsage.VERTEX) : null;
     this.numButtons = mesh.buttons.length / 3;
     this.buttonBuf = this.numButtons > 0 ? this._buf(mesh.buttons, GPUBufferUsage.VERTEX) : null;
 

@@ -1,5 +1,5 @@
 // Changed from upstream Atelier 3D: handleType in PatternPoint; seamLines in GarmentMeshData; mirrorId and mirrorTurn in PatternPanel; rotationX, rotationZ, moved, turn and shift in PanelPlacement; SheetReference;
-// sewing marks (Dart, EdgeMarks) and grain; InnerLine; closures (ButtonMark, zip and open in Seam, buttons and zipLines in GarmentMeshData).
+// sewing marks (Dart, EdgeMarks) and grain; InnerLine; closures (ButtonMark, zip and open in Seam, buttons and closureLines in GarmentMeshData).
 // Shared domain contracts for Atelier 3D (OSS CLO 3D alternative powered by NeDO WebGPU)
 
 export interface Vec2 {
@@ -169,9 +169,9 @@ export interface GarmentMeshData {
   vertElemSlots: Uint32Array;    // combined face + hinge + stitch gradient CSR
   stitchesU32: Uint32Array;      // max(numStitches,1) * 2 (vA, vB)
   seamLines: Uint32Array;        // (sewn edge segments + edge-to-edge connectors) * 3 (vA, vB, seamColorRgba8)
-  /** Zipper edges, as in seamLines. */
-  zipLines: Uint32Array;
-  /** Buttons, buttonholes and zipper sliders to draw: vertex, kind (see button_vs in render.wgsl), size in m as float bits. */
+  /** Zipper edges, and dashed lines from where closed buttons are sewn on to their buttonholes; packed as seamLines. */
+  closureLines: Uint32Array;
+  /** Buttons, buttonholes and zipper sliders to draw: vertex, kind and more (see button_vs in render.wgsl), size in m as float bits. */
   buttons: Uint32Array;
   // Per-face material params (so different panels can have different fabrics!)
   faceMu: Float32Array;          // numFaces

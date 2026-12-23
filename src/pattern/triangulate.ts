@@ -65,9 +65,10 @@ interface PanelInfo {
 /** Stitches that hold one button, which carries what a seam spreads over many corners. */
 const BUTTON_STITCHES = 4;
 /** Kinds of `GarmentMeshData.buttons`. */
-const DRAWN = { button: 0, across: 1, along: 2, slider: 3 };
+const DRAWN = { button: 0, across: 1, along: 2, slider: 3, sewnOn: 4 };
 const SLIDER_SIZE = 0.8; // cm
 const ZIP_COLOR = 0x8c969696; // grey, a little over half as wide as a seam line
+const BUTTON_LINE_COLOR = 0x66000000; // so thin that seam_line_vs dashes it
 
 const FALLBACK_FABRIC: FabricPreset = {
   id: '__default-fabric',
@@ -619,7 +620,7 @@ function emptyMesh(): GarmentMeshData {
     vertElemSlots: new Uint32Array(0),
     stitchesU32: new Uint32Array(2),
     seamLines: new Uint32Array(0),
-    zipLines: new Uint32Array(0),
+    closureLines: new Uint32Array(0),
     buttons: new Uint32Array(0),
     faceMu: new Float32Array(0),
     faceBulk: new Float32Array(0),
@@ -824,7 +825,7 @@ export function buildGarmentMesh(
   const seenStitches = new Set<string>();
 
   const seamLineValues: number[] = [];
-  const zipLineValues: number[] = [];
+  const closureLineValues: number[] = [];
   const buttonValues: number[] = [];
   const drawButton = (vertex: number, kind: number, sizeCm: number): void => {
     buttonValues.push(vertex, kind, new Uint32Array(new Float32Array([sizeCm * 0.01]).buffer)[0]!);
@@ -855,7 +856,7 @@ export function buildGarmentMesh(
         if (k === 0) return;
         const ends = [info.globalStart + locals[k - 1]!, info.globalStart + local] as const;
         seamLineValues.push(...ends, color);
-        if (seam.zip) zipLineValues.push(...ends, ZIP_COLOR);
+        if (seam.zip) closureLineValues.push(...ends, ZIP_COLOR);
       });
     }
 
@@ -887,16 +888,20 @@ export function buildGarmentMesh(
   }
 
   // A closed button is drawn on top of its buttonhole, which shows past its sides.
+  // A line joins it to the place where it is sewn on.
   const closed = new Map<string, number>();
   for (const { button, hole, open, id } of buttonPairs) {
     if (open || button === hole) continue;
     for (let k = 0; k < BUTTON_STITCHES; k += 1) stitchValues.push(button, hole);
     closed.set(id, hole);
+    closureLineValues.push(button, hole, BUTTON_LINE_COLOR);
   }
   for (const panel of panels) {
     for (const { id, kind, along, size } of panel.buttons ?? []) {
-      const vertex = closed.get(id) ?? cornerOf(panel, id);
-      if (vertex === undefined) continue;
+      const own = cornerOf(panel, id);
+      if (own === undefined) continue;
+      const vertex = closed.get(id) ?? own;
+      if (vertex !== own) drawButton(own, DRAWN.sewnOn + vertex * 8, size); // with the corner its button is at
       drawButton(vertex, kind === 'button' ? DRAWN.button : along ? DRAWN.along : DRAWN.across, size);
     }
   }
@@ -1183,7 +1188,7 @@ export function buildGarmentMesh(
     vertElemSlots,
     stitchesU32,
     seamLines: new Uint32Array(seamLineValues),
-    zipLines: new Uint32Array(zipLineValues),
+    closureLines: new Uint32Array(closureLineValues),
     buttons: new Uint32Array(buttonValues),
     faceMu,
     faceBulk,

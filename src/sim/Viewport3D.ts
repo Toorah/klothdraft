@@ -958,10 +958,10 @@ export class Viewport3D {
         rpass.setVertexBuffer(0, solver.seamLineBuf);
         rpass.draw(4, solver.numSeamLines);
       }
-      if (solver.zipLineBuf) {
+      if (solver.closureLineBuf) {
         rpass.setPipeline(this.seamLinePipeline);
-        rpass.setVertexBuffer(0, solver.zipLineBuf);
-        rpass.draw(4, solver.numZipLines);
+        rpass.setVertexBuffer(0, solver.closureLineBuf);
+        rpass.draw(4, solver.numClosureLines);
       }
       if (solver.buttonBuf) {
         rpass.setPipeline(this.buttonPipeline);
