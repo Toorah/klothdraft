@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- Changed from upstream Atelier 3D: separate Pattern, Fit, Mannequin and Fabrics modes; Duplicate piece; Seam colours toggle; snapping and linked mirrored pieces; back icon; reference files; curve tool; inner line tool; sewing marks; choice of design and light or dark; actions menu and shortcut list; link preview tags. -->
+<!-- Changed from upstream Atelier 3D: separate Pattern, Fit, Mannequin and Fabrics modes; Duplicate piece; Seam colours toggle; snapping and linked mirrored pieces; back icon; reference files; curve tool; inner line tool; sewing marks; choice of design and light or dark; actions menu and shortcut list; link preview tags; build number and list of changes. -->
 <html lang="en">
 <head>
   <meta charset="utf-8" />
@@ -125,6 +125,8 @@
                 <option value="desktop">Desktop</option>
               </select>
             </div>
+            <div class="menu-sep"></div>
+            <button class="menu-item" id="mi-changes">What’s new<span class="build-name" id="build-name"></span></button>
           </div>
         </div>
       </div>
@@ -307,6 +309,17 @@
       </div>
       <div class="shortcut-list" id="shortcut-list" tabindex="0"></div>
       <p class="modal-note">Keys for seam allowance, darts, notches and grain work while that mark is switched on under Marks. Double-click an edge to add a point. Right-click an edge to curve or straighten it, or a point to delete it.</p>
+    </div>
+  </div>
+
+  <div id="changes-modal" class="modal-backdrop" hidden>
+    <div class="modal-card changes-card" role="dialog" aria-modal="true" aria-labelledby="changes-title">
+      <div class="modal-header">
+        <span id="changes-title">What’s new</span>
+        <button id="btn-changes-close" class="btn quiet icon" aria-label="Close"><svg><use href="#i-close" /></svg></button>
+      </div>
+      <div class="change-list" id="change-list" tabindex="0"></div>
+      <p class="modal-note" id="build-details"></p>
     </div>
   </div>
 

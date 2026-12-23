@@ -1,4 +1,5 @@
-// Changed from upstream Atelier 3D: writes the licences of everything bundled to licenses.txt.
+// Changed from upstream Atelier 3D: writes the licences of everything bundled to licenses.txt; build number.
+import { execSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { defineConfig, type Plugin } from 'vite';
 
@@ -29,9 +30,17 @@ const licenses: Plugin = {
   },
 };
 
+// Shown in the app under Preferences. deploy.yml sets the number; other builds are test builds.
+const build = {
+  number: process.env.BUILD_NUMBER || null,
+  commit: execSync("git describe --always --dirty --exclude '*'", { encoding: 'utf8' }).trim(),
+  date: new Date().toISOString(),
+};
+
 // A relative base keeps every asset URL valid both on localhost and when the
 // build is served from a GitHub Pages project sub-path (e.g. /atelier-3d/).
 export default defineConfig({
   base: './',
+  define: { __BUILD__: JSON.stringify(build) },
   plugins: [licenses],
 });
