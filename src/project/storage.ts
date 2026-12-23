@@ -1,3 +1,4 @@
+// Changed from upstream Atelier 3D: reads the mirrorId of linked mirrored pieces.
 // Local autosave persistence for Atelier 3D garment projects.
 //
 // The on-disk format is a plain GarmentProject with a top-level `version`
@@ -144,6 +145,8 @@ function parsePanel(value: unknown): PatternPanel | null {
     }
     panel.pinnedEdges = pinnedEdges;
   }
+
+  if (typeof value.mirrorId === 'string') panel.mirrorId = value.mirrorId;
 
   return panel;
 }
