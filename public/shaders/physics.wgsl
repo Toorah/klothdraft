@@ -1,5 +1,6 @@
 // Atelier 3D — Analytical cloth incremental potential + stitch energy
 // + Skeletal Animated MakeHuman 3D SDF (torso) + 8 World-Space Limb Capsules
+// Changed from upstream Atelier 3D: hard body projection moved to collision.wgsl, which is appended to this file.
 // + Bounded 3D Grab + Hard SDF Projection + Velocity Clamp + Smooth Normals & Fit Strain
 
 struct SimParams {
@@ -363,7 +364,7 @@ fn finish_step(@builtin(global_invocation_id) gid: vec3<u32>) {
         let min_clear = params.body_radius * 0.85;
         if (gap < min_clear) {
             let n = avatar_normal(c);
-            c += (min_clear - gap) * n;
+            // The position was already put outside the body in collision.wgsl; moving it here could push it through a layer.
             let vn = dot(v, n);
             if (vn < 0.0) {
                 v -= vn * n;

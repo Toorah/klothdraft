@@ -1,20 +1,30 @@
-// Changed from upstream Atelier 3D: seam line vertex buffer; pieces can be turned as well as moved; position reads are shared.
+// Changed from upstream Atelier 3D: seam line vertex buffer; pieces can be turned as well as moved; position reads are shared; cloth layers collide.
 // Atelier 3D — Multi-Panel Garment + Stitch + 3D SDF Texture WebGPU NeDO Solver
 import { movePoint, type PieceMove } from '../pattern/placement';
 import type { GarmentMeshData } from '../types';
 import type { LoadedAvatarSdf } from './avatarLoader';
+import { buildCollisionMesh, type CollisionMesh } from './clothCollision';
 
 const MAX_PARTS = 128;
 const INITIAL_SCALE = 1e-4;
+const COLLISION_ROUNDS = 10;
+const CLOTH_FRICTION = 0.4;
 
 export interface NedoShaderBundle {
   physics: string;
+  collision: string;
   common: string;
   reduce: string;
   encode: string;
   update: string;
   scale: string;
   apply: string;
+}
+
+interface CollisionPass {
+  pipeline: GPUComputePipeline;
+  groups: [number, GPUBindGroup][];
+  workgroups: number;
 }
 
 export class NedoSolver {
@@ -72,6 +82,11 @@ export class NedoSolver {
   private pFinish!: GPUComputePipeline;
   private pFaceNormals!: GPUComputePipeline;
   private pSmoothNormals!: GPUComputePipeline;
+  /** Finding the pairs, the two passes of each solving round, and stopping what would still cross. */
+  private contactsBuf!: GPUBuffer;
+  private collisionSearch: CollisionPass[] = [];
+  private collisionRound: CollisionPass[] = [];
+  private collisionLimit: CollisionPass[] = [];
   private pReduce1!: GPUComputePipeline;
   private pReduce2!: GPUComputePipeline;
   private pEncode!: GPUComputePipeline;
@@ -163,7 +178,8 @@ export class NedoSolver {
     this.seamLineBuf = this.numSeamLines > 0 ? this._buf(mesh.seamLines, GPUBufferUsage.VERTEX) : null;
 
     this.massBuf = this._buf(mesh.vertexMass, S);
-    this.facesBuf = this._buf(mesh.facesU32, S);
+    const collision = buildCollisionMesh(mesh);
+    this.facesBuf = this._buf(collision.faces, S);
     this.dmInvBuf = this._buf(mesh.dmInv, S);
     this.faceAreaBuf = this._buf(mesh.faceArea, S);
 
@@ -218,6 +234,7 @@ export class NedoSolver {
     this._createPipelines(shaders);
     this._createBindGroups();
     this.setAvatarSdf(avatarSdf);
+    this._createCollisionPasses(shaders, collision);
   }
 
   setAvatarSdf(sdf: LoadedAvatarSdf): void {
@@ -237,18 +254,15 @@ export class NedoSolver {
       { offset: sdf.dataF16.byteOffset, bytesPerRow: sdf.nx * 2, rowsPerImage: sdf.ny },
       [sdf.nx, sdf.ny, sdf.nz],
     );
-    this.bgVertGrad1 = this.device.createBindGroup({
-      layout: this.pVertGrad.getBindGroupLayout(1),
+    this.bgVertGrad1 = this._bodyGroup(this.pVertGrad);
+    this.bgFinish1 = this._bodyGroup(this.pFinish);
+  }
+
+  private _bodyGroup(pipeline: GPUComputePipeline): GPUBindGroup {
+    return this.device.createBindGroup({
+      layout: pipeline.getBindGroupLayout(1),
       entries: [
-        { binding: 5, resource: this.sdfTex.createView() },
-        { binding: 6, resource: this.sdfSampler },
-        { binding: 7, resource: { buffer: this.limbCapsulesBuf } },
-      ],
-    });
-    this.bgFinish1 = this.device.createBindGroup({
-      layout: this.pFinish.getBindGroupLayout(1),
-      entries: [
-        { binding: 5, resource: this.sdfTex.createView() },
+        { binding: 5, resource: this.sdfTex!.createView() },
         { binding: 6, resource: this.sdfSampler },
         { binding: 7, resource: { buffer: this.limbCapsulesBuf } },
       ],
@@ -464,6 +478,69 @@ export class NedoSolver {
 
   updateColors(vertexColors: Float32Array): void {
     this.device.queue.writeBuffer(this.colorBuf, 0, vertexColors.buffer, vertexColors.byteOffset, vertexColors.byteLength);
+  }
+
+  private _createCollisionPasses(shaders: NedoShaderBundle, mesh: CollisionMesh): void {
+    const S = GPUBufferUsage.STORAGE;
+    const tableSize = 2 ** Math.ceil(Math.log2(this.numFaces * 2 + 64));
+    const maxContacts = this.numVerts * 24;
+    const settings = new ArrayBuffer(32);
+    new Uint32Array(settings).set([mesh.numEdges, tableSize - 1, maxContacts]);
+    new Float32Array(settings).set(
+      [mesh.cellSize, mesh.thickness, mesh.margin, mesh.margin / 2, CLOTH_FRICTION], 3,
+    );
+    const group0 = [
+      this.simParamsBuf, this.posBuf, this.velBuf, this.inertialBuf,
+      this.candidateBuf, this.pinTargetsBuf, this.massBuf, this.gradBuf,
+    ];
+    const group3 = [
+      this._buf(new Uint8Array(settings), GPUBufferUsage.UNIFORM),
+      this._buf(mesh.edges, S),
+      this._buf(mesh.weld, S),
+      this._emptyBuf((tableSize + this.numFaces) * 4, S),
+      this.contactsBuf = this._emptyBuf(16 + maxContacts * 64, S | GPUBufferUsage.COPY_SRC),
+      this._emptyBuf(this.numVerts * 16, S),
+      this._emptyBuf(this.numVerts * 4, S),
+      this._emptyBuf(this.numVerts * 4, S),
+    ];
+    const module = this.device.createShaderModule({
+      label: 'collision',
+      code: shaders.physics + '\n' + shaders.collision,
+    });
+    const pass = (entryPoint: string, count: number, bindings0: number[], bindings3: number[], bindsFaces = false): CollisionPass => {
+      const pipeline = this.device.createComputePipeline({ label: entryPoint, layout: 'auto', compute: { module, entryPoint } });
+      const groups: [number, GPUBindGroup][] = [];
+      if (bindings0.length > 0) groups.push([0, this._bg(pipeline, 0, bindings0.map((b) => [b, group0[b]!]))]);
+      if (bindsFaces) groups.push([1, this._bg(pipeline, 1, [[0, this.facesBuf]])]);
+      if (bindings3.length > 0) groups.push([3, this._bg(pipeline, 3, bindings3.map((b) => [b, group3[b]!]))]);
+      return { pipeline, groups, workgroups: Math.ceil(count / 64) };
+    };
+    const withBody = (p: CollisionPass): CollisionPass => ({ ...p, groups: [...p.groups, [1, this._bodyGroup(p.pipeline)]] });
+    this.collisionSearch = [
+      pass('collide_clear_grid', tableSize, [], [0, 3, 4]),
+      withBody(pass('collide_prepare', this.numVerts, [0, 1, 4], [0, 6, 7])),
+      pass('collide_fill_grid', this.numFaces, [0, 1], [0, 3], true),
+      pass('collide_find_cuts', mesh.numEdges, [1], [0, 1, 2, 3, 4, 6], true),
+      pass('collide_find_vertex_pairs', this.numVerts, [0, 1, 4], [0, 2, 3, 4, 6], true),
+      pass('collide_find_edge_pairs', mesh.numEdges, [1, 4], [0, 1, 2, 3, 4, 6], true),
+    ];
+    this.collisionRound = [
+      pass('collide_solve', maxContacts, [1, 4, 5, 6], [0, 4, 5]),
+      withBody(pass('collide_apply', this.numVerts, [0, 4], [5])),
+    ];
+    this.collisionLimit = [
+      pass('collide_limit', maxContacts, [1, 4], [0, 4, 7]),
+      pass('collide_shorten', this.numVerts, [0, 1, 4], [7]),
+    ];
+  }
+
+  private _encodeCollision(pass: GPUComputePassEncoder): void {
+    const rounds = Array.from({ length: COLLISION_ROUNDS }, () => this.collisionRound).flat();
+    for (const { pipeline, groups, workgroups } of [...this.collisionSearch, ...rounds, ...this.collisionLimit]) {
+      pass.setPipeline(pipeline);
+      for (const [index, group] of groups) pass.setBindGroup(index, group);
+      pass.dispatchWorkgroups(workgroups);
+    }
   }
 
   /** Current cloth positions. Overlapping calls share one read, because the buffer can only be mapped once. */
@@ -696,6 +773,8 @@ export class NedoSolver {
       pass.setBindGroup(1, this.bgApply1);
       pass.dispatchWorkgroups(wgVerts);
     }
+
+    this._encodeCollision(pass);
 
     pass.setPipeline(this.pFinish);
     pass.setBindGroup(0, this.bgFinish);
