@@ -33,7 +33,7 @@ export function isLightTheme(): boolean {
 }
 
 /** A colour from src/theme.css, resolved because a canvas does not understand light-dark(). */
-export function themeColor(name: string): string {
+export function themeValue(name: string): string {
   let value = cache.get(name);
   if (value === undefined) {
     probe.style.color = `var(--${name})`;
