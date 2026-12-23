@@ -1,4 +1,5 @@
-/* Changed from upstream Atelier 3D: layout per mode, larger targets, colours moved to theme.css. */
+/* Changed from upstream Atelier 3D: layout per mode, larger targets, colours moved to theme.css;
+   compact desktop layout. */
 * { box-sizing: border-box; margin: 0; padding: 0; }
 [hidden] { display: none !important; }
 
@@ -122,6 +123,10 @@ input[type="number"], .length-input { width: 84px; padding: 0 8px; text-align: r
 .menu-item:disabled { opacity: 0.45; cursor: default; }
 .menu-toggle .check { visibility: hidden; color: var(--accent); }
 .menu-toggle.active .check { visibility: visible; }
+kbd { color: var(--muted); font: inherit; white-space: nowrap; }
+.menu-item kbd { margin-left: auto; }
+#action-menu .active { background: var(--accent-bg); }
+.dropdown.drop-up .dropdown-menu { top: auto; bottom: calc(100% + 4px); }
 .menu-field, .field {
   display: flex;
   align-items: center;
@@ -201,21 +206,27 @@ input[type="number"], .length-input { width: 84px; padding: 0 8px; text-align: r
   align-items: center;
   gap: 6px;
   height: calc(var(--control) + 13px); /* fixed, so the canvas never resizes with the selection */
-  overflow-x: auto;
   padding: 6px 12px;
   background: var(--surface);
   border-top: 1px solid var(--border);
   color: var(--muted);
 }
-
-.action-bar > * { flex: none; }
+/* Fills the bar, so that a long row scrolls right to the edge. */
+.action-items {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 1;
+  min-width: 0;
+  margin: -6px -12px;
+  padding: 6px 12px;
+  overflow-x: auto;
+}
+.action-items > * { flex: none; }
 .action-label { max-width: 14em; margin-right: 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .action-label:only-child { max-width: none; }
 .action-label.hint { max-width: none; }
 .view-controls { position: absolute; right: 12px; bottom: 12px; z-index: 5; display: flex; gap: 4px; }
-@media not all and (any-pointer: coarse) {
-  .touch-only { display: none; }
-}
 
 .pane-toolbar {
   display: flex;
@@ -305,3 +316,32 @@ input[type="number"], .length-input { width: 84px; padding: 0 8px; text-align: r
 .modal-marks label { display: flex; align-items: center; gap: 8px; min-height: var(--control); }
 .modal-note { color: var(--muted); line-height: 1.45; }
 .modal-footer { display: flex; justify-content: flex-end; gap: 8px; }
+
+/* Shortcut list */
+.shortcuts-card { width: 880px; max-height: calc(100vh - 48px); grid-template-rows: auto minmax(0, 1fr) auto; }
+.shortcut-list { outline: none; columns: 3 220px; column-gap: 32px; overflow-y: auto; }
+.shortcut-list section { break-inside: avoid; margin-bottom: 20px; }
+.shortcut-list h3 { margin-bottom: 4px; font-size: var(--text-m); font-weight: 600; }
+.shortcut-row { display: flex; justify-content: space-between; gap: 16px; padding: 4px 0; }
+
+/* Tablet: touch and pen need buttons, not keys. */
+@media (any-pointer: coarse) {
+  .desktop-only, .menu-item kbd { display: none; }
+}
+
+/* Desktop: smaller controls; keys, tooltips and menus stand in for some buttons and labels. */
+@media not all and (any-pointer: coarse) {
+  .touch-only, #btn-zoom-in, #btn-zoom-out { display: none; }
+  .topbar { padding: 4px 8px; }
+  .tool-rail { padding: 4px; }
+  .tool { width: 36px; min-height: 36px; padding: 0; font-size: 0; } /* the name stays for screen readers */
+  .action-bar, .pane-toolbar { padding-block: 4px; }
+  .action-bar { height: calc(var(--control) + 9px); }
+  .action-items { margin-block: -4px; padding-block: 4px; }
+  .side-panel { gap: 12px; padding: 12px; }
+  [data-mode="mannequin"] { grid-template-columns: 1fr 280px; }
+  [data-mode="fabrics"] { grid-template-columns: 1fr 1fr 300px; }
+  @media (max-width: 1100px) {
+    [data-mode="fabrics"] { grid-template-columns: 1fr 300px; }
+  }
+}

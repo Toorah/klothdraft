@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- Changed from upstream Atelier 3D: separate Pattern, Fit, Mannequin and Fabrics modes; Duplicate piece; Seam colours toggle; snapping and linked mirrored pieces; back icon; reference files; curve tool; sewing marks; choice of design and light or dark. -->
+<!-- Changed from upstream Atelier 3D: separate Pattern, Fit, Mannequin and Fabrics modes; Duplicate piece; Seam colours toggle; snapping and linked mirrored pieces; back icon; reference files; curve tool; sewing marks; choice of design and light or dark; actions menu and shortcut list. -->
 <html lang="en">
 <head>
   <meta charset="utf-8" />
@@ -59,16 +59,17 @@
       </div>
 
       <nav class="segmented" id="mode-switch" aria-label="Workspace">
-        <button class="btn" data-mode="pattern" title="Draft pattern pieces (1)">Pattern</button>
-        <button class="btn" data-mode="fit" title="Sew the pieces and see them on the body (2)">Fit</button>
-        <button class="btn" data-mode="mannequin" title="Set the body measurements (3)">Mannequin</button>
-        <button class="btn" data-mode="fabrics" title="Choose fabric for each piece (4)">Fabrics</button>
+        <button class="btn" data-mode="pattern" title="Draft pattern pieces">Pattern</button>
+        <button class="btn" data-mode="fit" title="Sew the pieces and see them on the body">Fit</button>
+        <button class="btn" data-mode="mannequin" title="Set the body measurements">Mannequin</button>
+        <button class="btn" data-mode="fabrics" title="Choose fabric for each piece">Fabrics</button>
       </nav>
 
       <div class="topbar-end">
         <button class="btn touch-only" id="btn-finger" aria-pressed="false" title="Let a finger draw and edit like the pen. Two fingers always move and zoom.">Finger editing</button>
-        <button class="btn quiet icon" id="mi-undo" aria-label="Undo" title="Undo (Ctrl+Z)"><svg><use href="#i-undo" /></svg></button>
-        <button class="btn quiet icon" id="mi-redo" aria-label="Redo" title="Redo (Ctrl+Shift+Z)"><svg><use href="#i-redo" /></svg></button>
+        <button class="btn quiet icon" id="mi-undo" aria-label="Undo" title="Undo"><svg><use href="#i-undo" /></svg></button>
+        <button class="btn quiet icon" id="mi-redo" aria-label="Redo" title="Redo"><svg><use href="#i-redo" /></svg></button>
+        <button class="btn quiet desktop-only" id="btn-shortcuts">Shortcuts</button>
         <div class="dropdown align-end">
           <button class="btn quiet menu-trigger" aria-expanded="false">Appearance</button>
           <div class="dropdown-menu">
@@ -106,15 +107,15 @@
       <section class="pane pane-2d" aria-label="Pattern">
         <div class="tool-rail" id="tool-rail">
           <div id="tool-group">
-            <button class="btn quiet tool" data-tool="select" title="Select and edit (V)"><svg><use href="#i-select" /></svg>Select</button>
-            <button class="btn quiet tool" data-tool="draw" title="Draw a new piece (P)"><svg><use href="#i-draw" /></svg>Draw</button>
-            <button class="btn quiet tool" data-tool="seam" title="Join two edges with a seam (S)"><svg><use href="#i-seam" /></svg>Sew</button>
-            <button class="btn quiet tool" data-tool="curve" title="Make an edge follow a curve (C)"><svg><use href="#i-curve" /></svg>Curve</button>
-            <button class="btn quiet tool" id="btn-sheet" data-tool="sheet" title="Set the size of the reference (R)" hidden><svg><use href="#i-sheet" /></svg>Reference</button>
+            <button class="btn quiet tool" data-tool="select" title="Select and edit"><svg><use href="#i-select" /></svg>Select</button>
+            <button class="btn quiet tool" data-tool="draw" title="Draw a new piece"><svg><use href="#i-draw" /></svg>Draw</button>
+            <button class="btn quiet tool" data-tool="seam" title="Join two edges with a seam"><svg><use href="#i-seam" /></svg>Sew</button>
+            <button class="btn quiet tool" data-tool="curve" title="Make an edge follow a curve"><svg><use href="#i-curve" /></svg>Curve</button>
+            <button class="btn quiet tool" id="btn-sheet" data-tool="sheet" title="Set the size of the reference" hidden><svg><use href="#i-sheet" /></svg>Reference</button>
           </div>
-          <button class="btn quiet tool" id="btn-symmetry" aria-pressed="false" title="Edit both halves of a piece together (M)"><svg><use href="#i-symmetry" /></svg>Symmetry</button>
-          <button class="btn quiet tool" id="btn-mirror-pair" aria-pressed="false" title="Draw a piece together with its linked mirror image (L)"><svg><use href="#i-pair" /></svg>Mirror pair</button>
-          <button class="btn quiet tool" id="btn-snap" aria-pressed="false" title="Snap to the grid, points and alignment lines (N)"><svg><use href="#i-snap" /></svg>Snap</button>
+          <button class="btn quiet tool" id="btn-symmetry" aria-pressed="false" title="Edit both halves of a piece together"><svg><use href="#i-symmetry" /></svg>Symmetry</button>
+          <button class="btn quiet tool" id="btn-mirror-pair" aria-pressed="false" title="Draw a piece together with its linked mirror image"><svg><use href="#i-pair" /></svg>Mirror pair</button>
+          <button class="btn quiet tool" id="btn-snap" aria-pressed="false" title="Snap to the grid, points and alignment lines"><svg><use href="#i-snap" /></svg>Snap</button>
         </div>
         <div class="pane-main">
           <div id="pattern-editor-host" class="pane-body">
@@ -133,14 +134,20 @@
               <button class="btn icon" id="mi-fit2d" aria-label="Show all pieces" title="Show all pieces"><svg><use href="#i-fit" /></svg></button>
             </div>
           </div>
-          <div class="action-bar" id="action-bar" role="toolbar" aria-label="Actions for the current selection"></div>
+          <div class="action-bar" role="toolbar" aria-label="Actions for the current selection">
+            <div class="action-items" id="action-bar"></div>
+            <div class="dropdown align-end drop-up desktop-only">
+              <button class="btn menu-trigger" aria-expanded="false">Actions</button>
+              <div class="dropdown-menu" id="action-menu"></div>
+            </div>
+          </div>
         </div>
       </section>
 
       <section class="pane pane-3d" aria-label="3D view">
         <div class="pane-toolbar" id="sim-toolbar">
           <button id="btn-sim-reset" class="btn primary" title="Place the pieces around the body and sew them">Sew and fit</button>
-          <button id="btn-sim-toggle" class="btn" title="Pause or continue the cloth (Space)">Pause</button>
+          <button id="btn-sim-toggle" class="btn" title="Pause or continue the cloth">Pause</button>
           <button id="btn-sim-arrange" class="btn" aria-pressed="false" title="Hold the pieces still around the body so they can be moved and turned">Arrange pieces</button>
           <button id="btn-grab3d" class="btn" aria-pressed="false" title="Drag the sewn cloth on the body">Pull cloth</button>
           <div class="dropdown align-end">
@@ -250,6 +257,17 @@
         <button id="btn-print-cancel" class="btn">Cancel</button>
         <button id="btn-print-download" class="btn primary">Download PDF</button>
       </div>
+    </div>
+  </div>
+
+  <div id="shortcuts-modal" class="modal-backdrop" hidden>
+    <div class="modal-card shortcuts-card" role="dialog" aria-modal="true" aria-labelledby="shortcuts-title">
+      <div class="modal-header">
+        <span id="shortcuts-title">Keyboard shortcuts</span>
+        <button id="btn-shortcuts-close" class="btn quiet icon" aria-label="Close"><svg><use href="#i-close" /></svg></button>
+      </div>
+      <div class="shortcut-list" id="shortcut-list" tabindex="0"></div>
+      <p class="modal-note">Keys for seam allowance, darts, notches and grain work while that mark is switched on under Marks. Double-click an edge to add a point. Right-click an edge to curve or straighten it, or a point to delete it.</p>
     </div>
   </div>
 
