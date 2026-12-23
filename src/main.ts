@@ -1,11 +1,13 @@
 // Changed from upstream Atelier 3D: Duplicate Selected Panel menu item; copies are placed clear of other panels.
 // Atelier 3D — Multi-tab studio wiring 2D Pattern Editor, Avatar Measurements, Fabric Inspector,
 // Dropdown Menus, Project Storage, and 3D WebGPU NeDO Solver
-// Changed from upstream Atelier 3D: Seam Colours toggle; separate workspace modes; messages shown in any mode.
+// Changed from upstream Atelier 3D: Seam Colours toggle; snapping and linked mirrored pieces; separate workspace modes;
+// messages shown in any mode.
 import type { AvatarMeasurements, FabricPreset, GarmentProject, PatternPanel, PlacementZone } from './types';
 import { createBodiceALineDress, createSimpleTop } from './pattern/presets';
 import { exportPanelsToSvg, importSvgToPanels } from './pattern/svgIO';
 import { exportPanelsToPdf, planPdfTiles, type PaperFormat } from './pattern/pdfExport';
+import { findTwin, placeTwin } from './pattern/mirrorLink';
 import { buildGarmentMesh } from './pattern/triangulate';
 import { DEFAULT_FABRICS } from './fabric/presets';
 import { FabricPanel } from './ui/FabricPanel';
@@ -393,6 +395,8 @@ async function main(): Promise<void> {
 
   const avatarSelect = document.getElementById('avatar-select') as HTMLSelectElement;
   const placementSelect = document.getElementById('placement-select') as HTMLSelectElement;
+  const linkMirrorBtn = document.getElementById('mi-link-mirror') as HTMLButtonElement;
+  const breakLinkBtn = document.getElementById('mi-break-link') as HTMLButtonElement;
 
   function renderTabs(): void {
     tabsListEl.innerHTML = '';
@@ -430,6 +434,9 @@ async function main(): Promise<void> {
     avatarPanel.render(avatarGender, measurements);
     fabricPanel.render(project.fabrics, getActiveFabricId(), sel?.name ?? null);
     placementSelect.disabled = !sel;
+    const linked = Boolean(sel && findTwin(project.panels, sel));
+    linkMirrorBtn.disabled = !sel || linked;
+    breakLinkBtn.disabled = !linked;
     if (sel) {
       const z = sel.placement.zone;
       placementSelect.value = z === 'back' || z === 'left' || z === 'right' ? z : 'front';
@@ -737,19 +744,37 @@ async function main(): Promise<void> {
     } else {
       sel.placement = { zone: 'front', position: { x: 0, y, z: 0.22 }, rotationY: 0, curvature: 0.18 };
     }
+    const twin = findTwin(project.panels, sel);
+    if (twin) placeTwin(sel, twin);
     syncUI();
     scheduleAutosave();
     rebuildSimulation();
   });
 
   const symBtn = document.getElementById('btn-symmetry')!;
-  const toggleSymmetry = () => {
-    const next = !editor2d.isSymmetryEnabled();
-    editor2d.setSymmetry(next);
-    setToggle(symBtn, next);
+  const pairBtn = document.getElementById('btn-mirror-pair')!;
+  const snapBtn = document.getElementById('btn-snap')!;
+  const syncEditorToggles = () => {
+    setToggle(symBtn, editor2d.isSymmetryEnabled());
+    setToggle(pairBtn, editor2d.isMirrorPairEnabled());
+    setToggle(snapBtn, editor2d.isSnappingEnabled());
     updateHint();
   };
+  const toggleSymmetry = () => {
+    editor2d.setSymmetry(!editor2d.isSymmetryEnabled());
+    syncEditorToggles();
+  };
+  const toggleMirrorPair = () => {
+    editor2d.setMirrorPair(!editor2d.isMirrorPairEnabled());
+    syncEditorToggles();
+  };
+  const toggleSnapping = () => {
+    editor2d.setSnapping(!editor2d.isSnappingEnabled());
+    syncEditorToggles();
+  };
   symBtn.addEventListener('click', toggleSymmetry);
+  pairBtn.addEventListener('click', toggleMirrorPair);
+  snapBtn.addEventListener('click', toggleSnapping);
 
   document.getElementById('mi-undo')!.addEventListener('click', () => {
     closeMenus();
@@ -762,6 +787,14 @@ async function main(): Promise<void> {
   document.getElementById('mi-mirror')!.addEventListener('click', () => {
     closeMenus();
     editor2d.mirrorSelectedPanel();
+  });
+  linkMirrorBtn.addEventListener('click', () => {
+    closeMenus();
+    editor2d.addLinkedMirror();
+  });
+  breakLinkBtn.addEventListener('click', () => {
+    closeMenus();
+    editor2d.breakMirrorLink();
   });
   document.getElementById('mi-duplicate')!.addEventListener('click', () => {
     closeMenus();
@@ -846,6 +879,7 @@ async function main(): Promise<void> {
     pushUndoState();
     const clone = JSON.parse(JSON.stringify(source)) as PatternPanel;
     clone.id = `panel-copy-${Date.now()}-${pasteSerial++}`;
+    delete clone.mirrorId;
     clone.name = `${source.name.replace(/\s+Copy(\s+\d+)?$/, '')} Copy`;
 
     // Place the copy to the right of every panel so it never lands on a neighbour.
@@ -919,6 +953,8 @@ async function main(): Promise<void> {
     else if (e.key === 'p' || e.key === 'P') setTool('draw');
     else if (e.key === 's' || e.key === 'S') setTool('seam');
     else if (e.key === 'm' || e.key === 'M') toggleSymmetry();
+    else if (e.key === 'l' || e.key === 'L') toggleMirrorPair();
+    else if (e.key === 'n' || e.key === 'N') toggleSnapping();
     else if (e.key === ' ') {
       e.preventDefault();
       setSimPaused(!simPaused);

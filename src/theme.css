@@ -1,4 +1,5 @@
-/* All colours, fonts and sizes of the interface. Rebranding means editing this file only.
+/* All colours, fonts and sizes of the interface. Rebranding means editing this file only,
+   plus src/pattern/seamColors.ts if the background becomes light (its colours are too pale for that).
    The --draft-* values colour the 2D canvas and are read by src/ui/theme.ts. */
 :root {
   color-scheme: dark;

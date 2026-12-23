@@ -1,6 +1,8 @@
 // Changed from upstream Atelier 3D: two-finger pan/pinch; touch taps act on release; seam colours moved to seamColors.ts;
-// reverse button for sewn edges; colours and font come from theme.css; hints moved out of the canvas.
+// reverse button for sewn edges; optional snapping; linked mirrored pieces; colours and font come from theme.css;
+// hints moved out of the canvas.
 import type { FabricPreset, PatternPanel, PatternPoint, Seam, Vec2 } from '../types';
+import { findTwin, mirrorEdge, mirrorPoints, placeTwin, syncTwin } from '../pattern/mirrorLink';
 import { seamColor } from '../pattern/seamColors';
 import { themeValue } from './theme';
 import { TouchPinch, type ClientPoint } from './touchPinch';
@@ -96,6 +98,20 @@ interface TapDrag {
   label?: EdgeLabelHit;
 }
 
+/** A snapped position; guides are the points it lines up with vertically (x) or horizontally (y). */
+interface Snap extends Vec2 {
+  onPoint: boolean;
+  guideX?: Vec2;
+  guideY?: Vec2;
+}
+
+interface Bounds {
+  minX: number;
+  maxX: number;
+  minY: number;
+  maxY: number;
+}
+
 type DragState = NoDrag | TapDrag | PanDrag | VertexDrag | HandleDrag | PanelDrag;
 
 const RULER_TOP = 24;
@@ -103,6 +119,11 @@ const RULER_LEFT = 40;
 const HANDLE_HIT_RADIUS = 8;
 const VERTEX_HIT_RADIUS = 8;
 const EDGE_HIT_RADIUS = 10;
+/** Snap distances in screen pixels, so zooming in gives finer control. */
+const SNAP_POINT_RADIUS = 10;
+const SNAP_LINE_RADIUS = 7;
+/** Gap between the two pieces of a new mirrored pair (cm). */
+const PAIR_GAP = 4;
 
 const DEFAULT_FABRIC_COLOR: [number, number, number] = [0.55, 0.67, 0.82];
 
@@ -318,6 +339,7 @@ function clonePanel(panel: PatternPanel): PatternPanel {
     },
   };
   if (panel.pinnedEdges) out.pinnedEdges = panel.pinnedEdges.slice();
+  if (panel.mirrorId) out.mirrorId = panel.mirrorId;
   return out;
 }
 
@@ -395,6 +417,10 @@ export class PatternEditor2D {
   private destroyed = false;
   private selectedPointIndex: number | null = null;
   private symmetryMode = false;
+  /** Draw tool creates two linked mirrored pieces instead of one. */
+  private mirrorPairMode = false;
+  private snapping = false;
+  private snap: Snap | null = null;
   private edgeLabelHits: EdgeLabelHit[] = [];
   private reverseButton: { x: number; y: number; width: number; height: number } | null = null;
   private activeLengthInput: HTMLInputElement | null = null;
@@ -547,37 +573,23 @@ export class PatternEditor2D {
     const localCenterX = centroid.x - panel.canvasOffset.x;
     const count = panel.points.length;
 
-    const mirrored: PatternPoint[] = [];
-    for (let i = count - 1; i >= 0; i -= 1) {
-      const source = panel.points[i];
-      if (!source) continue;
-      const point: PatternPoint = {
-        x: 2 * localCenterX - source.x,
-        y: source.y,
-      };
-      if (source.inHandle) {
-        point.outHandle = { x: -source.inHandle.x, y: source.inHandle.y };
-      }
-      if (source.outHandle) {
-        point.inHandle = { x: -source.outHandle.x, y: source.outHandle.y };
-      }
-      mirrored.push(point);
-    }
-    panel.points = mirrored;
+    panel.points = mirrorPoints(panel.points, localCenterX);
 
     if (panel.pinnedEdges) {
-      panel.pinnedEdges = panel.pinnedEdges.map((edge) => modIndex(count - 2 - edge, count));
+      panel.pinnedEdges = panel.pinnedEdges.map((edge) => mirrorEdge(edge, count));
     }
 
-    // Mirroring reverses the point order, so edge indices and seam direction flip.
-    for (const seam of this.seams) {
-      if (seam.panelA === panel.id) {
-        seam.edgeA = modIndex(count - 2 - seam.edgeA, count);
-        seam.reversed = !seam.reversed;
-      }
-      if (seam.panelB === panel.id) {
-        seam.edgeB = modIndex(count - 2 - seam.edgeB, count);
-        seam.reversed = !seam.reversed;
+    // Mirroring reverses the point order, so edge indices and seam direction flip (on a linked twin too).
+    for (const id of [panel.id, findTwin(this.panels, panel)?.id]) {
+      for (const seam of this.seams) {
+        if (seam.panelA === id) {
+          seam.edgeA = mirrorEdge(seam.edgeA, count);
+          seam.reversed = !seam.reversed;
+        }
+        if (seam.panelB === id) {
+          seam.edgeB = mirrorEdge(seam.edgeB, count);
+          seam.reversed = !seam.reversed;
+        }
       }
     }
 
@@ -588,7 +600,82 @@ export class PatternEditor2D {
 
   public setSymmetry(enabled: boolean): void {
     this.symmetryMode = enabled;
+    if (enabled) this.mirrorPairMode = false;
     this.requestRender();
+  }
+
+  /** Symmetry draws one symmetric piece, a mirrored pair draws two pieces, so only one can be on. */
+  public setMirrorPair(enabled: boolean): void {
+    this.mirrorPairMode = enabled;
+    if (enabled) this.symmetryMode = false;
+    this.requestRender();
+  }
+
+  public isMirrorPairEnabled(): boolean {
+    return this.mirrorPairMode;
+  }
+
+  public setSnapping(enabled: boolean): void {
+    this.snapping = enabled;
+    this.requestRender();
+  }
+
+  public isSnappingEnabled(): boolean {
+    return this.snapping;
+  }
+
+  /** Add a mirrored piece that stays linked to the selected one, sewn the mirrored way. */
+  public addLinkedMirror(): void {
+    const panel = this.getSelectedPanel();
+    if (!panel || panel.points.length < 3 || findTwin(this.panels, panel)) return;
+    this.createTwin(panel);
+    this.emitChange(true);
+    this.fitToView();
+  }
+
+  public breakMirrorLink(): void {
+    const panel = this.getSelectedPanel();
+    const twin = findTwin(this.panels, panel);
+    if (!panel || !twin) return;
+    delete panel.mirrorId;
+    delete twin.mirrorId;
+    this.emitChange(false);
+    this.requestRender();
+  }
+
+  private createTwin(panel: PatternPanel): void {
+    const twin = clonePanel(panel);
+    twin.id = makeId('panel');
+    twin.name = `${panel.name} (Mirrored)`;
+    twin.mirrorId = panel.id;
+    panel.mirrorId = twin.id;
+    syncTwin(panel, twin);
+    placeTwin(panel, twin);
+    const axisX = this.pairAxisX(this.boundsOf(this.flattenPanel(panel)));
+    twin.canvasOffset.x = roundCm(2 * axisX - panel.canvasOffset.x);
+    this.panels.push(twin);
+    for (const seam of this.seams.filter((s) => s.panelA === panel.id || s.panelB === panel.id)) {
+      this.addMirroredSeam(seam);
+    }
+  }
+
+  private boundsOf(points: Vec2[]): Bounds {
+    const xs = points.map((p) => p.x);
+    const ys = points.map((p) => p.y);
+    return { minX: Math.min(...xs), maxX: Math.max(...xs), minY: Math.min(...ys), maxY: Math.max(...ys) };
+  }
+
+  /** Mirror line that puts the twin right beside its piece, or right of all pieces if that spot is taken. */
+  private pairAxisX(box: Bounds): number {
+    const width = box.maxX - box.minX;
+    const others = this.panels
+      .map((p) => this.boundsOf(this.flattenPanel(p)))
+      .filter((o) => o.maxY > box.minY && o.minY < box.maxY);
+    let left = box.maxX + PAIR_GAP;
+    if (others.some((o) => o.maxX > left && o.minX < left + width)) {
+      left = Math.max(...others.map((o) => o.maxX)) + PAIR_GAP;
+    }
+    return (box.maxX + left) / 2;
   }
 
   public isSymmetryEnabled(): boolean {
@@ -609,6 +696,8 @@ export class PatternEditor2D {
     const index = this.panels.findIndex((panel) => panel.id === selectedId);
     if (index < 0) return;
 
+    const twin = findTwin(this.panels, this.panels[index]);
+    if (twin) delete twin.mirrorId;
     this.panels.splice(index, 1);
     this.seams = this.seams.filter(
       (seam) => seam.panelA !== selectedId && seam.panelB !== selectedId,
@@ -736,7 +825,10 @@ export class PatternEditor2D {
     this.drawPanelLabels(ctx);
     this.drawSelectedPanelOverlay(ctx);
     this.drawPendingAndHover(ctx);
+    if (this.tool === 'draw') this.snap = this.pointerScreen && this.snapDraft(this.pointerScreen);
+    else if (this.drag.kind === 'none') this.snap = null;
     this.drawDraft(ctx);
+    this.drawSnap(ctx);
     this.drawRulers(ctx, width, height);
     this.drawHud(ctx, width, height);
   }
@@ -961,7 +1053,7 @@ export class PatternEditor2D {
       ctx.textAlign = 'right';
       ctx.textBaseline = 'alphabetic';
       if (this.pointerScreen) {
-        const world = this.screenToWorld(this.pointerScreen.x, this.pointerScreen.y);
+        const world = this.snap ?? this.screenToWorld(this.pointerScreen.x, this.pointerScreen.y);
         ctx.font = this.uiFont(12, 500);
         ctx.fillStyle = themeValue('draft-ruler-text');
         ctx.fillText(
@@ -1029,6 +1121,11 @@ export class PatternEditor2D {
         ? themeValue('draft-outline-active')
         : themeValue('draft-outline');
       ctx.fillText(panel.name, center.x, center.y);
+      if (findTwin(this.panels, panel)) {
+        ctx.font = this.uiFont(12, 500);
+        ctx.fillStyle = themeValue('draft-symmetry');
+        ctx.fillText('linked mirror', center.x, center.y + 17);
+      }
     }
     ctx.restore();
   }
@@ -1495,7 +1592,7 @@ export class PatternEditor2D {
 
       const previewHalf = [...this.draftPoints];
       if (pointer) {
-        const w = this.screenToWorld(pointer.x, pointer.y);
+        const w = this.snap ?? this.screenToWorld(pointer.x, pointer.y);
         previewHalf.push({ x: nearAxisClose ? axisWorldX : roundCm(w.x), y: roundCm(w.y) });
       }
       const mirroredFull = this.buildMirroredDraft(previewHalf);
@@ -1516,6 +1613,20 @@ export class PatternEditor2D {
       ctx.fill();
     }
 
+    const cursor = this.snap ? this.screenOf(this.snap) : pointer;
+    if (this.mirrorPairMode) {
+      const outline = [...this.draftPoints];
+      if (cursor && !nearFirst) outline.push(this.screenToWorld(cursor.x, cursor.y));
+      const axisX = this.pairAxisX(this.boundsOf(outline));
+      tracePolyline(ctx, outline.map((p) => this.screenOf({ x: 2 * axisX - p.x, y: p.y })), true);
+      ctx.fillStyle = themeValue('draft-symmetry-fill');
+      ctx.fill();
+      ctx.strokeStyle = themeValue('draft-symmetry');
+      ctx.lineWidth = 1.4;
+      ctx.setLineDash([4, 4]);
+      ctx.stroke();
+    }
+
     ctx.strokeStyle = themeValue('draft-new');
     ctx.lineWidth = 1.7;
     ctx.lineCap = 'round';
@@ -1525,7 +1636,7 @@ export class PatternEditor2D {
     ctx.stroke();
     ctx.setLineDash([]);
 
-    if (pointer && last) {
+    if (pointer && cursor && last) {
       ctx.beginPath();
       ctx.moveTo(last.x, last.y);
       if (nearFirst && first) {
@@ -1533,11 +1644,11 @@ export class PatternEditor2D {
         ctx.lineTo(first.x, first.y);
       } else if (nearAxisClose) {
         ctx.strokeStyle = themeValue('draft-symmetry');
-        ctx.lineTo(axisScreenX, pointer.y);
+        ctx.lineTo(axisScreenX, cursor.y);
       } else {
         ctx.strokeStyle = themeValue('draft-new');
         ctx.setLineDash([3, 5]);
-        ctx.lineTo(pointer.x, pointer.y);
+        ctx.lineTo(cursor.x, cursor.y);
       }
       ctx.stroke();
       ctx.setLineDash([]);
@@ -1581,6 +1692,96 @@ export class PatternEditor2D {
       ctx.fillStyle = themeValue('draft-new-active');
       ctx.fillText('click to close', first.x + 11, first.y - 12);
     }
+    ctx.restore();
+  }
+
+  /* ------------------------------------------------------------------------ */
+  /*  Snapping                                                                */
+  /* ------------------------------------------------------------------------ */
+
+  /**
+   * Snap a world position to, in order: a point of another piece, an edge of another piece, or, per
+   * axis, the nearest of the visible grid and the `align` points (level or plumb with them).
+   * `skipIds` are pieces that move with the pointer. Returns null when nothing is close.
+   */
+  private snapWorld(world: Vec2, align: Vec2[], skipIds: (string | undefined)[]): Snap | null {
+    if (!this.snapping) return null;
+    const others = this.panels.filter((panel) => !skipIds.includes(panel.id));
+
+    let nearest: Vec2 | null = null;
+    let best = SNAP_POINT_RADIUS / this.scale;
+    for (const panel of others) {
+      for (const point of panel.points) {
+        const target = this.worldOfPoint(panel, point);
+        const d = distance(world, target);
+        if (d <= best) {
+          best = d;
+          nearest = target;
+        }
+      }
+    }
+    if (nearest) return { ...nearest, onPoint: true };
+
+    const screen = this.screenOf(world);
+    const edge = this.nearestEdgeAt(screen.x, screen.y, SNAP_LINE_RADIUS, others);
+    const edgePanel = edge && this.findPanel(edge.panelId);
+    if (edge && edgePanel) {
+      return { ...cubicPoint(this.segment(edgePanel, edge.edgeIndex), edge.t), onPoint: true };
+    }
+
+    return this.snapAxes(world, align, this.gridSteps().minor);
+  }
+
+  private snapAxes(world: Vec2, align: Vec2[], gridStep: number | null): Snap | null {
+    const radius = SNAP_LINE_RADIUS / this.scale;
+    const snapAxis = (axis: 'x' | 'y'): { value: number; guide?: Vec2 } | null => {
+      let found: { value: number; guide?: Vec2 } | null = null;
+      let best = radius;
+      for (const guide of align) {
+        const d = Math.abs(guide[axis] - world[axis]);
+        if (d <= best) {
+          best = d;
+          found = { value: guide[axis], guide };
+        }
+      }
+      if (gridStep !== null) {
+        const grid = Math.round(world[axis] / gridStep) * gridStep;
+        if (Math.abs(grid - world[axis]) < best - 1e-6) found = { value: grid };
+      }
+      return found;
+    };
+    const x = snapAxis('x');
+    const y = snapAxis('y');
+    if (!x && !y) return null;
+    const snap: Snap = { x: x?.value ?? world.x, y: y?.value ?? world.y, onPoint: false };
+    if (x?.guide) snap.guideX = x.guide;
+    if (y?.guide) snap.guideY = y.guide;
+    return snap;
+  }
+
+  private snapDraft(position: ScreenPoint): Snap | null {
+    return this.snapWorld(this.screenToWorld(position.x, position.y), this.draftPoints, []);
+  }
+
+  private drawSnap(ctx: CanvasRenderingContext2D): void {
+    if (!this.snap) return;
+    const p = this.screenOf(this.snap);
+    ctx.save();
+    ctx.strokeStyle = themeValue('draft-pick');
+    ctx.lineWidth = 1;
+    ctx.setLineDash([3, 3]);
+    ctx.beginPath();
+    for (const guide of [this.snap.guideX, this.snap.guideY]) {
+      if (!guide) continue;
+      const g = this.screenOf(guide);
+      ctx.moveTo(g.x, g.y);
+      ctx.lineTo(p.x, p.y);
+    }
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.lineWidth = 1.6;
+    const r = this.snap.onPoint ? 7 : 4;
+    ctx.strokeRect(p.x - r, p.y - r, r * 2, r * 2);
     ctx.restore();
   }
 
@@ -1868,10 +2069,15 @@ export class PatternEditor2D {
     return best;
   }
 
-  private nearestEdgeAt(sx: number, sy: number, maxDistance: number): EdgeHit | null {
+  private nearestEdgeAt(
+    sx: number,
+    sy: number,
+    maxDistance: number,
+    panels = this.panels,
+  ): EdgeHit | null {
     let best: EdgeHit | null = null;
     let bestDistance = maxDistance;
-    for (const panel of this.panels) {
+    for (const panel of panels) {
       const hit = this.nearestEdgeInPanel(panel, sx, sy, bestDistance);
       if (hit && hit.distance < bestDistance) {
         bestDistance = hit.distance;
@@ -2243,7 +2449,7 @@ export class PatternEditor2D {
   }
 
   private handleDrawClick(position: ScreenPoint): void {
-    const world = this.screenToWorld(position.x, position.y);
+    const world = this.snapDraft(position) ?? this.screenToWorld(position.x, position.y);
     const rounded: Vec2 = { x: roundCm(world.x), y: roundCm(world.y) };
     const first = this.draftPoints[0];
     const firstScreen = first ? this.screenOf(first) : null;
@@ -2339,6 +2545,7 @@ export class PatternEditor2D {
     const wasFirstPanel = this.panels.length === 0;
     this.nextPanelNumber += 1;
     this.panels.push(panel);
+    if (this.mirrorPairMode) this.createTwin(panel);
     this.hasData = true;
     this.selectedPanelId = panel.id;
     this.draftPoints = [];
@@ -2357,8 +2564,8 @@ export class PatternEditor2D {
     edgeA: number,
     panelBId: string,
     edgeB: number,
-  ): number {
-    return this.seams.findIndex(
+  ): Seam | undefined {
+    return this.seams.find(
       (seam) =>
         (seam.panelA === panelAId &&
           seam.edgeA === edgeA &&
@@ -2426,23 +2633,26 @@ export class PatternEditor2D {
 
     // Pair 1-to-1 up to the shorter list so mismatched counts never double-stitch a single edge
     const count = Math.min(edgesA.length, edgesB.length);
-    for (let k = 0; k < count; k += 1) {
-      const rawA = edgesA[k]!;
-      const rawB = edgesB[k]!;
-      const edgeA = modIndex(rawA, panelA.points.length);
-      const edgeB = modIndex(rawB, panelB.points.length);
-      const existingIndex = this.findSeamForEdgePair(panelAId, edgeA, panelBId, edgeB);
-      if (existingIndex >= 0) {
-        this.seams.splice(existingIndex, 1);
-      } else {
-        this.seams.push({
+    const pairs = Array.from({ length: count }, (_, k) => {
+      const edgeA = modIndex(edgesA[k]!, panelA.points.length);
+      const edgeB = modIndex(edgesB[k]!, panelB.points.length);
+      return { edgeA, edgeB, existing: this.findSeamForEdgePair(panelAId, edgeA, panelBId, edgeB) };
+    });
+    for (const { edgeA, edgeB, existing } of pairs) {
+      if (existing) {
+        const mirrored = this.findMirroredSeam(existing);
+        this.seams = this.seams.filter((seam) => seam !== existing && seam !== mirrored);
+      } else if (!this.findSeamForEdgePair(panelAId, edgeA, panelBId, edgeB)) {
+        const seam: Seam = {
           id: makeId('seam'),
           panelA: panelAId,
           edgeA,
           panelB: panelBId,
           edgeB,
           reversed: this.autoSeamReversed(panelA, edgeA, panelB, edgeB),
-        });
+        };
+        this.seams.push(seam);
+        this.addMirroredSeam(seam);
       }
     }
 
@@ -2450,6 +2660,41 @@ export class PatternEditor2D {
     this.pendingSeamB = null;
     this.emitChange(true);
     this.requestRender();
+  }
+
+  /**
+   * The same seam on the other side of a mirrored pair. A piece without a twin takes part through
+   * its own symmetry (e.g. two linked sleeves on one bodice). Null when there is no counterpart.
+   */
+  private mirroredSeamOf(seam: Seam): Omit<Seam, 'id'> | null {
+    const panelA = this.findPanel(seam.panelA);
+    const panelB = this.findPanel(seam.panelB);
+    if (!panelA || !panelB) return null;
+    const twinA = findTwin(this.panels, panelA);
+    const twinB = findTwin(this.panels, panelB);
+    if (!twinA && !twinB) return null;
+    const edgeA = twinA ? mirrorEdge(seam.edgeA, panelA.points.length) : this.findMirrorEdgeIndex(panelA, seam.edgeA);
+    const edgeB = twinB ? mirrorEdge(seam.edgeB, panelB.points.length) : this.findMirrorEdgeIndex(panelB, seam.edgeB);
+    if (edgeA === null || edgeB === null) return null;
+    // Both edges flip direction, so `reversed` stays the same.
+    return { panelA: (twinA ?? panelA).id, edgeA, panelB: (twinB ?? panelB).id, edgeB, reversed: seam.reversed };
+  }
+
+  private findMirroredSeam(seam: Seam): Seam | undefined {
+    const m = this.mirroredSeamOf(seam);
+    return m ? this.findSeamForEdgePair(m.panelA, m.edgeA, m.panelB, m.edgeB) : undefined;
+  }
+
+  /** Sew the mirrored counterpart too, unless one of its edges is already sewn. */
+  private addMirroredSeam(seam: Seam): void {
+    const mirrored = this.mirroredSeamOf(seam);
+    if (!mirrored) return;
+    const sewn = (panelId: string, edge: number): boolean =>
+      this.seams.some(
+        (s) => (s.panelA === panelId && s.edgeA === edge) || (s.panelB === panelId && s.edgeB === edge),
+      );
+    if (sewn(mirrored.panelA, mirrored.edgeA) || sewn(mirrored.panelB, mirrored.edgeB)) return;
+    this.seams.push({ id: makeId('seam'), ...mirrored });
   }
 
   /** Seams already sewn to the edge(s) picked with the Seam tool. */
@@ -2465,7 +2710,12 @@ export class PatternEditor2D {
 
   private reversePickedSeams(): void {
     const picked = this.pendingSeam;
-    for (const seam of this.pickedSeams()) seam.reversed = !seam.reversed;
+    const seams = new Set(this.pickedSeams());
+    for (const seam of [...seams]) {
+      const mirrored = this.findMirroredSeam(seam);
+      if (mirrored) seams.add(mirrored);
+    }
+    for (const seam of seams) seam.reversed = !seam.reversed;
     this.emitChange(true);
     this.pendingSeam = picked; // emitting clears it; keep the edge picked so it can be flipped back
     this.requestRender();
@@ -2597,8 +2847,14 @@ export class PatternEditor2D {
       const point = panel?.points[this.drag.pointIndex];
       if (panel && point) {
         const world = this.screenToWorld(position.x, position.y);
-        point.x = world.x - this.drag.grabDX - panel.canvasOffset.x;
-        point.y = world.y - this.drag.grabDY - panel.canvasOffset.y;
+        const target = { x: world.x - this.drag.grabDX, y: world.y - this.drag.grabDY };
+        const { pointIndex, mirrorPointIndex } = this.drag;
+        const align = panel.points
+          .filter((_, i) => i !== pointIndex && i !== mirrorPointIndex)
+          .map((p) => this.worldOfPoint(panel, p));
+        this.snap = this.snapWorld(target, align, [panel.id, panel.mirrorId]);
+        point.x = (this.snap ?? target).x - panel.canvasOffset.x;
+        point.y = (this.snap ?? target).y - panel.canvasOffset.y;
         if (this.drag.mirrorPointIndex !== null) {
           const mirror = panel.points[this.drag.mirrorPointIndex];
           if (mirror) {
@@ -2606,6 +2862,7 @@ export class PatternEditor2D {
             mirror.y = point.y;
           }
         }
+        this.syncSelectedTwin();
         this.drag.moved = true;
         this.requestRender();
       }
@@ -2617,11 +2874,14 @@ export class PatternEditor2D {
       const point = panel?.points[this.drag.pointIndex];
       if (panel && point) {
         const world = this.screenToWorld(position.x, position.y);
-        const handleWorld = {
+        const target = {
           x: world.x - this.drag.grabDX,
           y: world.y - this.drag.grabDY,
         };
         const pointWorld = this.worldOfPoint(panel, point);
+        // Curve handles only snap level or plumb with their own point.
+        this.snap = this.snapping ? this.snapAxes(target, [pointWorld], null) : null;
+        const handleWorld = this.snap ?? target;
         const handle = {
           x: handleWorld.x - pointWorld.x,
           y: handleWorld.y - pointWorld.y,
@@ -2642,6 +2902,7 @@ export class PatternEditor2D {
             }
           }
         }
+        this.syncSelectedTwin();
         this.drag.moved = true;
         this.requestRender();
       }
@@ -2941,23 +3202,44 @@ export class PatternEditor2D {
     b.inHandle = { x: roundCm(-dx / 3 + nx * bow), y: roundCm(-dy / 3 + ny * bow) };
   }
 
+  /**
+   * Renumber seams and pins after points were added to or removed from `panel`, which had `oldCount`
+   * points. A linked twin has the same edges in mirrored order, so its seams follow along.
+   */
+  private remapEdges(
+    panel: PatternPanel,
+    oldCount: number,
+    map: (edge: number) => number | null,
+  ): void {
+    const twinId = findTwin(this.panels, panel)?.id;
+    const remap = (panelId: string, edge: number): number | null => {
+      if (panelId === panel.id) return map(edge);
+      if (panelId !== twinId) return edge;
+      const mapped = map(mirrorEdge(edge, oldCount));
+      return mapped === null ? null : mirrorEdge(mapped, panel.points.length);
+    };
+    this.seams = this.seams.filter((seam) => {
+      const edgeA = remap(seam.panelA, seam.edgeA);
+      const edgeB = remap(seam.panelB, seam.edgeB);
+      if (edgeA === null || edgeB === null) return false;
+      seam.edgeA = edgeA;
+      seam.edgeB = edgeB;
+      return true;
+    });
+    if (panel.pinnedEdges) {
+      panel.pinnedEdges = panel.pinnedEdges.map(map).filter((edge) => edge !== null);
+    }
+  }
+
   private deletePoint(panel: PatternPanel, pointIndex: number): boolean {
     if (panel.points.length <= 3) return false;
     if (pointIndex < 0 || pointIndex >= panel.points.length) return false;
     panel.points.splice(pointIndex, 1);
 
-    // Update seams: remove seams attached to the removed edges, shift higher edge indices down
-    this.seams = this.seams.filter((seam) => {
-      if (seam.panelA === panel.id) {
-        if (seam.edgeA === pointIndex) return false;
-        if (seam.edgeA > pointIndex) seam.edgeA -= 1;
-      }
-      if (seam.panelB === panel.id) {
-        if (seam.edgeB === pointIndex) return false;
-        if (seam.edgeB > pointIndex) seam.edgeB -= 1;
-      }
-      return true;
-    });
+    // Drop seams on the removed edge, shift higher edge indices down
+    this.remapEdges(panel, panel.points.length + 1, (edge) =>
+      edge === pointIndex ? null : edge > pointIndex ? edge - 1 : edge,
+    );
     if (this.pendingSeam && this.pendingSeam.panelId === panel.id) {
       this.pendingSeam = null;
     }
@@ -3014,15 +3296,7 @@ export class PatternEditor2D {
     const insertAt = edgeIndex + 1;
     panel.points.splice(insertAt, 0, newPoint);
 
-    for (const seam of this.seams) {
-      if (seam.panelA === panel.id && seam.edgeA >= insertAt) seam.edgeA += 1;
-      if (seam.panelB === panel.id && seam.edgeB >= insertAt) seam.edgeB += 1;
-    }
-    if (panel.pinnedEdges) {
-      panel.pinnedEdges = panel.pinnedEdges.map((edge) =>
-        edge >= insertAt ? edge + 1 : edge,
-      );
-    }
+    this.remapEdges(panel, count, (edge) => (edge >= insertAt ? edge + 1 : edge));
     if (this.pendingSeam && this.pendingSeam.panelId === panel.id) {
       this.pendingSeam = null;
     }
@@ -3116,8 +3390,16 @@ export class PatternEditor2D {
     this.requestRender();
   }
 
+  /** Outline edits always happen on the selected piece; carry them over to its linked twin. */
+  private syncSelectedTwin(): void {
+    const panel = this.getSelectedPanel();
+    const twin = findTwin(this.panels, panel);
+    if (panel && twin) syncTwin(panel, twin);
+  }
+
   private emitChange(needsRemesh: boolean): void {
     if (this.destroyed) return;
+    this.syncSelectedTwin();
     this.touchStart = null;
     this.callbacks.onChange(
       this.panels.map(clonePanel),
