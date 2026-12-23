@@ -1,4 +1,4 @@
-// Changed from upstream Atelier 3D: seamLines in GarmentMeshData; mirrorId and mirrorTurn in PatternPanel; rotationX and rotationZ in PanelPlacement; SheetReference.
+// Changed from upstream Atelier 3D: seamLines in GarmentMeshData; mirrorId and mirrorTurn in PatternPanel; rotationX, rotationZ, moved, turn and shift in PanelPlacement; SheetReference.
 // Shared domain contracts for Atelier 3D (OSS CLO 3D alternative powered by NeDO WebGPU)
 
 export interface Vec2 {
@@ -33,6 +33,11 @@ export interface PanelPlacement {
   rotationX?: number;
   rotationZ?: number;
   curvature: number; // gentle cylindrical wrap radius (0 = flat, >0 = wrap around Y)
+  /** Placed by hand in 3D, so turning the piece in 2D no longer turns it on the body. */
+  moved?: boolean;
+  /** Outline to body: undo this turn (radians), then shift (cm). See bodyOutline in pattern/turn.ts. */
+  turn?: number;
+  shift?: Vec2;
 }
 
 /** A single 2D sewing pattern piece. */

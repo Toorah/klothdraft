@@ -101,7 +101,7 @@ function parsePlacement(value: unknown): PanelPlacement | null {
     return null;
   }
 
-  return {
+  const placement: PanelPlacement = {
     zone: value.zone,
     position,
     rotationY,
@@ -109,6 +109,13 @@ function parsePlacement(value: unknown): PanelPlacement | null {
     rotationZ: asFiniteNumber(value.rotationZ) ?? 0,
     curvature,
   };
+  // Projects saved before `moved` existed: only a piece turned by hand can be tilted.
+  if (value.moved === true || placement.rotationX || placement.rotationZ) placement.moved = true;
+  const turn = asFiniteNumber(value.turn);
+  if (turn) placement.turn = turn;
+  const shift = parseVec2(value.shift);
+  if (shift) placement.shift = shift;
+  return placement;
 }
 
 function parsePanel(value: unknown): PatternPanel | null {

@@ -1,11 +1,10 @@
-// Turning a piece on the 2D table. Its outline turns, and the grain (up on the table) stays where it is.
+// Turning and scaling pieces on the 2D table, and what the body sees of that.
 import type { PatternPanel, PatternPoint, Vec2 } from '../types';
-import { placementRotation, rotate } from './placement';
 
-/** Turn an outline around (0, 0); a positive angle (radians) is counter-clockwise. */
-export function turnPoints(points: PatternPoint[], angle: number): PatternPoint[] {
-  const c = Math.cos(angle);
-  const s = Math.sin(angle);
+/** Turn an outline around (0, 0) and scale it; a positive angle (radians) is counter-clockwise. */
+export function turnPoints(points: PatternPoint[], angle: number, scale = 1): PatternPoint[] {
+  const c = Math.cos(angle) * scale;
+  const s = Math.sin(angle) * scale;
   const turn = ({ x, y }: Vec2): Vec2 => ({ x: c * x - s * y, y: s * x + c * y });
   return points.map((source) => {
     const point: PatternPoint = turn(source);
@@ -15,16 +14,20 @@ export function turnPoints(points: PatternPoint[], angle: number): PatternPoint[
   });
 }
 
+/** The outline as it is put on the body: without the turns made in 2D after the piece was placed by hand. */
+export function bodyOutline({ points, placement }: PatternPanel): PatternPoint[] {
+  const { turn, shift } = placement;
+  const outline = turn ? turnPoints(points, -turn) : points;
+  return shift ? outline.map((p) => ({ ...p, x: p.x + shift.x, y: p.y + shift.y })) : outline;
+}
+
 /** Make `center` (in the piece's own coordinates) its (0, 0) without moving it on the table or the body. */
 export function recenterPanel(panel: PatternPanel, center: Vec2): void {
-  const { position } = panel.placement;
-  const shift = rotate(placementRotation(panel.placement), [center.x * 0.01, center.y * 0.01, 0]);
+  const { turn = 0, shift = { x: 0, y: 0 } } = panel.placement;
+  const [onBody] = turnPoints([center], -turn);
   panel.points = panel.points.map((p) => ({ ...p, x: p.x - center.x, y: p.y - center.y }));
   panel.canvasOffset = { x: panel.canvasOffset.x + center.x, y: panel.canvasOffset.y + center.y };
-  panel.placement = {
-    ...panel.placement,
-    position: { x: position.x + shift[0], y: position.y + shift[1], z: position.z + shift[2] },
-  };
+  panel.placement = { ...panel.placement, shift: { x: shift.x + onBody!.x, y: shift.y + onBody!.y } };
 }
 
 /** Smallest turn that makes a line from `a` to `b` level or upright. */

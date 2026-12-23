@@ -9,6 +9,7 @@
 //     as [dm00, dm10, dm01, dm11] (matching ModelBuilder._build_geometry).
 
 import { placementRotation, rotate } from './placement';
+import { bodyOutline } from './turn';
 import type {
   FabricPreset,
   GarmentMeshData,
@@ -469,8 +470,9 @@ export function buildGarmentMesh(
   const faceSlopeValues: number[] = [];
 
   for (let panelIndex = 0; panelIndex < panels.length; panelIndex += 1) {
-    const panel = panels[panelIndex];
-    if (!panel || panel.points.length < 3) continue;
+    const source = panels[panelIndex];
+    if (!source || source.points.length < 3) continue;
+    const panel = { ...source, points: bodyOutline(source) };
 
     const sampled = samplePanelOutline(panel, step);
     const boundary = sampled.pts;

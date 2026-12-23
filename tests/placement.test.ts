@@ -38,7 +38,7 @@ describe('moving a placed piece', () => {
 
   it('keeps the rotation when only shifting', () => {
     const moved = movePlacement(start, { rotation: NO_ROTATION, pivot: [0, 0, 0], offset: [0.1, 0, 0] });
-    expect(moved).toEqual({ ...start, position: { x: 0.36, y: 0.1, z: 0.02 } });
+    expect(moved).toEqual({ ...start, moved: true, position: { x: 0.36, y: 0.1, z: 0.02 } });
   });
 
   it('mirrors a tilted piece across the centre plane', () => {

@@ -3,7 +3,7 @@ import { createBodiceALineDress } from '../src/pattern/presets';
 import { DEFAULT_FABRICS } from '../src/fabric/presets';
 import { findTwin, mirrorEdge, mirrorPlacement, mirrorPoints, placeTwin, syncTwin } from '../src/pattern/mirrorLink';
 import { buildGarmentMesh } from '../src/pattern/triangulate';
-import { levelTurn, recenterPanel, turnPoints } from '../src/pattern/turn';
+import { bodyOutline, levelTurn, recenterPanel, turnPoints } from '../src/pattern/turn';
 import { parseProjectJson, serializeProject } from '../src/project/storage';
 import type { PatternPanel } from '../src/types';
 
@@ -107,5 +107,37 @@ describe('turning pieces', () => {
     panels[0].mirrorTurn = panels[1].mirrorTurn = 0.5;
     const json = serializeProject({ name: 'x', panels, seams: [], fabrics: DEFAULT_FABRICS, selectedPanelId: null });
     expect(parseProjectJson(json)!.panels.map((p) => p.mirrorTurn)).toEqual([0.5, 0.5]);
+  });
+});
+
+describe('2D turns and the body', () => {
+  const positions = (p: PatternPanel) => [...buildGarmentMesh([p], [], DEFAULT_FABRICS).positions].slice(0, 80);
+
+  it('keeps a turned piece where it is on the body once the turn is undone there', () => {
+    const [panel] = linkedPair();
+    const before = positions(panel);
+    recenterPanel(panel, { x: 4, y: 18 });
+    panel.points = turnPoints(panel.points, 0.8);
+    panel.placement.turn = 0.8;
+    recenterPanel(panel, { x: -2, y: 5 });
+    positions(panel).forEach((v, i) => expect(v).toBeCloseTo(before[i]!, 4));
+  });
+
+  it('mirrors the turn and shift of a placement', () => {
+    const [panel, twin] = linkedPair();
+    panel.placement = { ...panel.placement, turn: 0.5, shift: { x: 3, y: 7 } };
+    twin.placement = mirrorPlacement(panel.placement);
+    const mirrored = mirrorPoints(bodyOutline(panel));
+    bodyOutline(twin).forEach((p, i) => {
+      expect(p.x).toBeCloseTo(mirrored[i]!.x);
+      expect(p.y).toBeCloseTo(mirrored[i]!.y);
+    });
+  });
+
+  it('keeps moved, turn and shift through save and load', () => {
+    const [panel] = linkedPair();
+    panel.placement = { ...panel.placement, moved: true, turn: 0.5, shift: { x: 3, y: 7 } };
+    const json = serializeProject({ name: 'x', panels: [panel], seams: [], fabrics: DEFAULT_FABRICS, selectedPanelId: null });
+    expect(parseProjectJson(json)!.panels[0]!.placement).toMatchObject({ moved: true, turn: 0.5, shift: { x: 3, y: 7 } });
   });
 });
