@@ -187,7 +187,7 @@ export function solveLinear(rows: number[][]): number[] | null {
 }
 
 /** One Newton step from `t` towards the point of the curve nearest to `p`. */
-function nearestParam(curve: Cubic, p: Vec2, t: number): number {
+export function nearestParam(curve: Cubic, p: Vec2, t: number): number {
   const [a, b, c, d] = curve;
   const u = 1 - t;
   const q = cubicAt(curve, t);

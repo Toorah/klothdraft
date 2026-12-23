@@ -1,62 +1,45 @@
-// The curve tool: a curve with as few points as possible through a handful of guide points,
-// and putting it into an outline in place of the edges between two lines.
+// The curve tool: turning an edge into a curve that follows points sampled from another one.
 import type { EdgeMarks, PatternPoint, Vec2 } from '../types';
-import { cubicAt, fitOne, solveLinear, splitCubic, type Cubic } from './curveFit';
-import { dartShape, edgePath, nearestFraction, pointOn, sewnDarts, type EdgePath } from './marks';
+import { cubicAt, fitOne, nearestParam, solveLinear, type Cubic } from './curveFit';
+import { edgePath, splitMarks } from './marks';
 import { linkAlignedHandles } from './pointType';
 
-/** How far the curve may pass from a guide point (cm). */
-const TOLERANCE = 0.1;
-/** How far one curve may stray from the spline through all guides, as a share of its length. */
+/** The user is warned when one curve misses a sample by more than this (cm). Taps by hand are off by about 1 mm. */
+export const MISS_WARNING = 0.2;
+/** Where an edge is split, each curve passes its samples within this (cm). */
+const CURVE_TOLERANCE = 0.1;
+/** How far one curve may stray from the spline through all samples, as a share of its length. */
 const STRAY = 0.05;
-/** With few guides the handles settle slowly. */
-const ROUNDS = 40;
-/** Up to this turn (degrees) a line runs on into the curve; a sharper one makes a corner. */
-const SMOOTH_TURN = 60;
+/** A curve this much longer than the way along its samples has loops. */
+const MAX_DETOUR = 1.15;
+/** With few samples the handles settle slowly. Splitting tries many stretches, so it gets fewer rounds. */
+const ROUNDS = 400;
+const SPLIT_ROUNDS = 40;
 
 const sub = (a: Vec2, b: Vec2): Vec2 => ({ x: a.x - b.x, y: a.y - b.y });
 const size = (v: Vec2): number => Math.hypot(v.x, v.y);
-const cosBetween = (a: Vec2, b: Vec2): number => (a.x * b.x + a.y * b.y) / (size(a) * size(b) || 1);
+const lengthOf = (row: Vec2[]): number => row.reduce((sum, p, i) => sum + (i ? size(sub(p, row[i - 1]!)) : 0), 0);
 
-export function runsOn(line: Vec2, chord: Vec2): boolean {
-  return cosBetween(line, chord) >= Math.cos((SMOOTH_TURN * Math.PI) / 180) - 1e-9;
+/** The single curve from the first to the last of `points` that comes closest to the ones between. */
+export function closestCurve(points: Vec2[]): Cubic {
+  const fit = fitter(points, ROUNDS);
+  const last = points.length - 1;
+  const { curve, detour } = fit(0, last);
+  // Samples that one curve cannot follow can make it loop to reach them; then keep to the overall shape.
+  return detour > MAX_DETOUR ? fit(0, last, true).curve : curve;
 }
 
-/**
- * Curves from the first to the last of `points`, passing the ones between. `start` and `end` are the
- * directions of travel at the ends; without one, the end is free.
- */
-export function curveThrough(points: Vec2[], start?: Vec2, end?: Vec2): Cubic[] {
-  const { spans, tangents } = splineThrough(points, start, end);
+/** As few curves as it takes to pass all `points`, joined smoothly at some of them. */
+export function curvesThrough(points: Vec2[]): Cubic[] {
   const last = points.length - 1;
-  // Points taken from the spline between two guides; many guides need fewer to hold the shape.
-  const samples = Math.min(8, Math.max(2, Math.round(24 / last)));
-
-  const fit = (from: number, to: number): { curve: Cubic; error: number } => {
-    if (to === from + 1) return { curve: spans[from]!, error: 0 };
-    const row = [points[from]!];
-    const guides = [true];
-    for (let i = from; i < to; i += 1) {
-      for (let k = 1; k <= samples; k += 1) {
-        row.push(k === samples ? points[i + 1]! : cubicAt(spans[i]!, k / samples));
-        guides.push(k === samples);
-      }
-    }
-    let length = 0;
-    for (let i = 1; i < row.length; i += 1) length += size(sub(row[i]!, row[i - 1]!));
-    const light = Math.min(1, TOLERANCE / (STRAY * length));
-    const startTangent = from === 0 ? start : tangents[from];
-    const endTangent = to === last ? end : tangents[to];
-    return fitOne(row, startTangent, endTangent, guides.map((guide) => (guide ? 1 : light)), ROUNDS);
-  };
-
-  // The fewest curves that reach each guide, and among those the closest fit.
+  const fit = fitter(points, SPLIT_ROUNDS);
+  // The fewest curves that reach each sample, and among those the closest fit.
   const best: { count: number; error: number; curves: Cubic[] }[] = [{ count: 0, error: 0, curves: [] }];
   for (let from = 0; from < last; from += 1) {
     const before = best[from]!;
     for (let to = from + 1, misses = 0; to <= last && misses < 2; to += 1) {
       const { curve, error } = fit(from, to);
-      if (error > TOLERANCE) {
+      if (error > CURVE_TOLERANCE) {
         misses += 1; // a longer stretch would hardly do better
         continue;
       }
@@ -70,34 +53,57 @@ export function curveThrough(points: Vec2[], start?: Vec2, end?: Vec2): Cubic[] 
   return best[last]!.curves;
 }
 
+interface Fit {
+  curve: Cubic;
+  error: number;
+  /** Length of the curve as a share of the spline through the same points. */
+  detour: number;
+}
+
+/** Fits one curve to the stretch of `points` between two of them; `hold` keeps it to the shape of the spline. */
+function fitter(points: Vec2[], rounds: number): (from: number, to: number, hold?: boolean) => Fit {
+  const { spans, tangents } = splineThrough(points);
+  const last = points.length - 1;
+  // Points taken from the spline between two samples; many samples need fewer to hold the shape.
+  const samples = Math.min(8, Math.max(2, Math.round(24 / last)));
+
+  return (from, to, hold) => {
+    if (to === from + 1) return { curve: spans[from]!, error: 0, detour: 1 };
+    const row = [points[from]!];
+    const sampled = [true];
+    for (let i = from; i < to; i += 1) {
+      for (let k = 1; k <= samples; k += 1) {
+        row.push(k === samples ? points[i + 1]! : cubicAt(spans[i]!, k / samples));
+        sampled.push(k === samples);
+      }
+    }
+    const length = lengthOf(row);
+    const light = hold ? 1 : Math.min(1, CURVE_TOLERANCE / (STRAY * length));
+    const startTangent = from === 0 ? undefined : tangents[from];
+    const endTangent = to === last ? undefined : tangents[to];
+    const fitted = fitOne(row, startTangent, endTangent, sampled.map((given) => (given ? 1 : light)), hold ? 1 : rounds);
+    const drawn = Array.from({ length: 41 }, (_, i) => cubicAt(fitted.curve, i / 40));
+    return { ...fitted, detour: lengthOf(drawn) / length };
+  };
+}
+
 /** A spline with even curvature through all `points`: one curve per gap, and the direction at each point. */
-function splineThrough(points: Vec2[], start?: Vec2, end?: Vec2): { spans: Cubic[]; tangents: Vec2[] } {
+function splineThrough(points: Vec2[]): { spans: Cubic[]; tangents: Vec2[] } {
   const last = points.length - 1;
   const chords = points.slice(1).map((p, i) => sub(p, points[i]!));
   // Centripetal spacing, which keeps unevenly spaced points from making loops.
   const h = chords.map((chord) => Math.sqrt(size(chord)) || 1e-3);
-  if (last === 1 && !start && !end) {
+  if (last === 1) {
     const third = { x: chords[0]!.x / 3, y: chords[0]!.y / 3 };
     const [a, d] = [points[0]!, points[1]!];
     const straight: Cubic = [a, { x: a.x + third.x, y: a.y + third.y }, sub(d, third), d];
     return { spans: [straight], tangents: [chords[0]!, chords[0]!] };
   }
 
-  // A given direction gets the speed that makes a circle out of an evenly turning end.
-  const speed = (direction: Vec2, gap: number): Vec2 => {
-    const chord = chords[gap]!;
-    const factor = ((2 / Math.max(0.5, 1 + cosBetween(direction, chord))) * size(chord)) / h[gap]!;
-    const unit = factor / (size(direction) || 1);
-    return { x: direction.x * unit, y: direction.y * unit };
-  };
   const solve = (axis: 'x' | 'y'): number[] => {
     const rows = points.map((_, i) => {
       const row = new Array<number>(last + 2).fill(0);
-      const given = i === 0 ? start && speed(start, 0) : i === last ? end && speed(end, last - 1) : undefined;
-      if (given) {
-        row[i] = 1;
-        row[last + 1] = given[axis];
-      } else if (i === 0 || i === last) {
+      if (i === 0 || i === last) {
         const gap = i === 0 ? 0 : last - 1;
         row[gap] = 1;
         row[gap + 1] = 1;
@@ -124,13 +130,13 @@ function splineThrough(points: Vec2[], start?: Vec2, end?: Vec2): { spans: Cubic
   return { spans, tangents };
 }
 
-/** Where a new guide belongs in `points`, which start and end with the ends of the curve: the smallest detour. */
-export function guideIndex(points: Vec2[], guide: Vec2): number {
+/** Where a new sample belongs in `points`, which start and end with the ends of the curve: the smallest detour. */
+export function sampleIndex(points: Vec2[], sample: Vec2): number {
   let best = 1;
   let least = Infinity;
   for (let i = 1; i < points.length; i += 1) {
     const [a, b] = [points[i - 1]!, points[i]!];
-    const detour = size(sub(guide, a)) + size(sub(b, guide)) - size(sub(b, a));
+    const detour = size(sub(sample, a)) + size(sub(b, sample)) - size(sub(b, a));
     if (detour < least) {
       least = detour;
       best = i;
@@ -139,125 +145,52 @@ export function guideIndex(points: Vec2[], guide: Vec2): number {
   return best;
 }
 
+/** The largest distance from one of the `samples` to the curves. */
+export function largestMiss(curves: Cubic[], samples: Vec2[]): number {
+  const gap = (curve: Cubic, p: Vec2): number => {
+    const away = (t: number) => size(sub(cubicAt(curve, t), p));
+    let t = 0;
+    for (let i = 1; i <= 50; i += 1) if (away(i / 50) < away(t)) t = i / 50;
+    const coarse = away(t);
+    for (let i = 0; i < 4; i += 1) t = nearestParam(curve, p, t);
+    return Math.min(coarse, away(t));
+  };
+  return Math.max(0, ...samples.map((p) => Math.min(...curves.map((curve) => gap(curve, p)))));
+}
+
 /**
- * Replace the edges from point `from` on to point `to` with `curves`. Returns the new outline, which starts
- * at `from`, the new number of each old edge (null for replaced edges, unless their count is unchanged), and how
- * many notches and darts of the replaced edges found no place on the curves.
+ * Turn the edge from point `edge` to the next one into `curves`, which start and end at those two points. The marks
+ * keep their place along the edge. Returns the new outline and the new number of each old edge; with one curve
+ * nothing is renumbered, with more the replaced edge has no single successor (null).
  */
-export function replaceEdges(
+export function replaceEdge(
   points: PatternPoint[],
-  from: number,
-  to: number,
-  fitted: Cubic[],
-): { points: PatternPoint[]; edgeMap: (edge: number) => number | null; dropped: number } {
-  const count = points.length;
-  const replaced = (to - from + count) % count;
-  const curves = fitted.slice();
-  // A piece needs at least three points.
-  while (count - replaced + curves.length < 3) curves.splice(0, 1, ...splitCubic(curves[0]!, 0.5));
-  const rest = Array.from({ length: count - replaced + 1 }, (_, i) => ({ ...points[(to + i) % count]! }));
-  // `from` is the last of the rest, seen from `to`.
-  const first = rest.pop() as PatternPoint;
-  const outline = [first];
+  edge: number,
+  curves: Cubic[],
+): { points: PatternPoint[]; edgeMap: (edge: number) => number | null } {
+  const outline = points.map((p) => ({ ...p }));
+  const added = curves.slice(1).map(([a]): PatternPoint => ({ x: a.x, y: a.y }));
+  const row = [outline[edge]!, ...added, outline[(edge + 1) % points.length]!];
   curves.forEach(([a, b, c, d], i) => {
-    const straight = curves.length === 1 && isStraight([a, b, c, d]);
-    const before = outline[i]!;
-    const after: PatternPoint = i < curves.length - 1 ? { x: d.x, y: d.y } : (rest[0] ?? first);
-    if (straight) {
-      delete before.outHandle;
-      delete after.inHandle;
-    } else {
-      before.outHandle = sub(b, a);
-      after.inHandle = sub(c, d);
-    }
-    if (i < curves.length - 1) outline.push(after);
+    row[i]!.outHandle = sub(b, a);
+    row[i + 1]!.inHandle = sub(c, d);
   });
-  outline.push(...rest);
-  for (const point of [first, ...outline.slice(1, curves.length + 1)]) linkAlignedHandles(point);
-  const edgeMap = (edge: number): number | null => {
-    const steps = (edge - from + count) % count;
-    if (steps < replaced) return replaced === curves.length ? steps : null;
-    return steps - replaced + curves.length;
-  };
-  const old = Array.from({ length: replaced }, (_, i) => (from + i) % count);
-  return { points: outline, edgeMap, dropped: moveMarks(points, old, outline, curves.length) };
-}
+  row.forEach(linkAlignedHandles);
+  outline.splice(edge + 1, 0, ...added);
 
-/**
- * Put the marks of the `old` edges of `points` on the first `count` edges of `outline`: each notch and dart at the
- * nearest place, with the tip of a dart staying where it is. Returns how many had no place.
- */
-function moveMarks(points: PatternPoint[], old: number[], outline: PatternPoint[], count: number): number {
-  const paths = Array.from({ length: count }, (_, i) => edgePath(outline, i));
-  const oldPaths = old.map((edge) => edgePath(points, edge));
-  const marks = paths.map((): EdgeMarks => ({}));
-
-  const nearest = (p: Vec2): { edge: number; at: number } | null => {
-    let best = { edge: 0, at: 0, gap: Infinity };
-    paths.forEach((path, edge) => {
-      const at = nearestFraction(path, p);
-      const gap = size(sub(pointOn(path, at).point, p));
-      if (gap < best.gap) best = { edge, at, gap };
+  let rest: EdgeMarks | undefined = row[0]!.edge;
+  if (rest) {
+    const lengths = curves.map((_, i) => edgePath(outline, edge + i).length);
+    let left = lengths.reduce((sum, length) => sum + length, 0);
+    added.forEach((point, i) => {
+      [row[i]!.edge, rest] = splitMarks(rest!, lengths[i]! / left);
+      left -= lengths[i]!;
+      point.edge = rest;
     });
-    // Marks beyond the ends of the curve would pile up there.
-    const beyond = (best.edge === 0 && best.at === 0) || (best.edge === count - 1 && best.at === 1);
-    return beyond && best.gap > TOLERANCE ? null : best;
+  }
+  const extra = added.length;
+  return {
+    points: outline,
+    edgeMap: (e) => (e < edge ? e : e > edge ? e + extra : extra === 0 ? e : null),
   };
-
-  let dropped = 0;
-  old.forEach((edge, i) => {
-    const { notches = [], darts = [] } = points[edge]!.edge ?? {};
-    for (const at of notches) {
-      const place = nearest(pointOn(oldPaths[i]!, at).point);
-      if (place) (marks[place.edge]!.notches ??= []).push(place.at);
-      else dropped += 1;
-    }
-    darts.forEach((dart, index) => {
-      const { middle, tip } = dartShape(oldPaths[i]!, dart, index);
-      const place = nearest(middle);
-      const path = place && paths[place.edge]!;
-      if (!place || !path || path.length <= dart.width) {
-        dropped += 1;
-        return;
-      }
-      const moved = { ...dart, at: place.at };
-      moved.tip = sub(tip, dartShape(path, moved, 0).middle);
-      const { inward } = pointOn(path, place.at);
-      if (moved.tip.x * inward.x + moved.tip.y * inward.y <= 0) dropped += 1; // the curve passes beyond the tip
-      else (marks[place.edge]!.darts ??= []).push(moved);
-    });
-  });
-
-  const total = oldPaths.reduce((sum, path) => sum + path.length, 0);
-  const newTotal = paths.reduce((sum, path) => sum + path.length, 0);
-  let before = 0;
-  marks.forEach((mark, i) => {
-    const path = paths[i]!;
-    if (mark.darts) {
-      // Darts pushed into each other cannot both be sewn.
-      const fits = sewnDarts(path, mark).map(({ index }) => mark.darts![index]!);
-      dropped += mark.darts.length - fits.length;
-      mark.darts = fits;
-    }
-    const middle = ((before + path.length / 2) / newTotal) * total;
-    const allowance = points[old[edgeAt(oldPaths, middle)]!]!.edge?.allowance;
-    if (allowance !== undefined) mark.allowance = allowance;
-    before += path.length;
-    if (Object.keys(mark).length > 0) outline[i]!.edge = mark;
-    else delete outline[i]!.edge;
-  });
-  return dropped;
-}
-
-/** Which of the `paths`, laid end to end, holds the point `distance` along. */
-function edgeAt(paths: EdgePath[], distance: number): number {
-  let reached = 0;
-  const found = paths.findIndex((path) => (reached += path.length) >= distance);
-  return found < 0 ? paths.length - 1 : found;
-}
-
-function isStraight([a, b, c, d]: Cubic): boolean {
-  const chord = sub(d, a);
-  const off = (p: Vec2) => Math.abs(chord.x * (p.y - a.y) - chord.y * (p.x - a.x)) / (size(chord) || 1);
-  return off(b) < 1e-4 && off(c) < 1e-4;
 }

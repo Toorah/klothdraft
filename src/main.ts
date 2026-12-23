@@ -578,7 +578,7 @@ async function main(): Promise<void> {
   const editor2d = new PatternEditor2D(editorHost, {
     onContext(context) {
       actionBar.render(context);
-      undoBtn.disabled = getActiveTab().undoStack.length === 0 && context.draftPoints === 0 && context.curve.lines === 0;
+      undoBtn.disabled = getActiveTab().undoStack.length === 0 && context.draftPoints === 0 && !context.curve;
       redoBtn.disabled = getActiveTab().redoStack.length === 0;
     },
     onIgnoredTap: showFingerTip,
@@ -596,12 +596,6 @@ async function main(): Promise<void> {
     onNoOutlines: () =>
       showNotice('This page has no closed outlines to make pieces from. It may be a scan. Draw over it instead.'),
     onToolDone: () => setTool('select'),
-    onMarksDropped: (count) =>
-      showNotice(
-        count === 1
-          ? 'One notch or dart had no place on the new curve and was removed. Undo brings it back.'
-          : `${count} notches or darts had no place on the new curve and were removed. Undo brings them back.`,
-      ),
     onSelectPanel(panelId) {
       getProject().selectedPanelId = panelId;
       syncUI();
@@ -627,7 +621,7 @@ async function main(): Promise<void> {
     },
     onFitCurve(edgeIndex) {
       setTool('curve');
-      editor2d.startCurveAt(edgeIndex);
+      editor2d.startCurve(edgeIndex);
     },
     onSheetPage: (page) => void showSheetPage(page),
     onSheetHidden: (hidden) => changeSheet({ ...getProject().reference!, hidden }),

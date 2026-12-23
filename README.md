@@ -48,7 +48,7 @@ All colours, fonts and sizes are in `src/theme.css`.
 
 **Make pieces**, in the same tool, turns closed outlines in a PDF into pieces: tap the outlines, then **Make pieces**. They lie on top of the reference and follow its lines to within 0.5 mm. It needs a PDF that stores lines, not a scan; set the size first. For SVG files, use **Import SVG as pieces**.
 
-**Curve** (`C`) fits a curve between two lines of a piece: choose both lines, then tap where the curve should pass. It stays within 1 mm of those points with as few curve points as the shape allows. Lines that share a corner are cut where you tapped them, which rounds the corner. For one edge, select it and choose **Fit curve**. The curve takes over the seam allowance, notches and darts of the edges it replaces.
+**Curve** (`C`) makes an edge follow a curve, such as one in the reference: choose the edge, then tap points along the curve. The edge becomes the single curve closest to those points; its ends, seam and marks stay. If it is more than 2 mm away from a point, the bar warns and offers to split the edge. **Fit curve** on a selected edge does the same.
 
 ## Local Development
 

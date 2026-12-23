@@ -8,7 +8,7 @@ import type { EditorContext, PatternEditor2D } from './PatternEditor2D';
 export interface ActionBarCallbacks {
   onPlace(zone: PlacementZone): void;
   onDuplicate(): void;
-  /** Replace the picked edge with the Curve tool. */
+  /** Turn the picked edge into a curve with the Curve tool. */
   onFitCurve(edgeIndex: number): void;
   onSheetPage(page: number): void;
   onSheetHidden(hidden: boolean): void;
@@ -108,28 +108,32 @@ export class ActionBar {
 
   private renderCurve({ curve }: EditorContext): void {
     const { editor } = this;
-    if (curve.lines < 2) {
-      this.text(curve.lines === 0 ? 'Choose the two lines to join with a curve.' : 'Now choose the other line.', true);
-      if (curve.lines === 1) this.button('Cancel', () => editor.cancel(), { title: 'Choose nothing (Esc)' });
+    if (!curve) {
+      this.text('Choose the edge to turn into a curve.', true);
       return;
     }
-    if (curve.losesSeam) this.text('Finishing removes the seam on this part. Sew it again afterwards.', true);
-    else if (curve.guides === 0) this.text('Tap where the curve should pass.', true);
-    this.text(`Curve, ${curve.length} cm`);
-    this.button('Finish curve', () => editor.finishCurve(), { primary: true, title: 'Enter' });
-    this.button('Delete point', () => editor.deleteGuide(), {
-      disabled: !curve.guidePicked,
+    if (curve.samples === 0) this.text('Tap points along the curve it should follow.', true);
+    else {
+      this.text(`Curve, ${curve.length} cm`);
+      if (curve.missed) this.text(`Warning: up to ${curve.miss} mm away from your points.`, true);
+      else this.text(`Within ${curve.miss} mm of your points`);
+    }
+    if (curve.losesSeam) this.text('Splitting removes the seam on this edge.', true);
+    this.button('Finish curve', () => editor.finishCurve(), {
+      primary: true,
+      disabled: curve.samples === 0,
+      title: 'Enter',
+    });
+    this.button('Delete point', () => editor.deleteSample(), {
+      disabled: !curve.samplePicked,
       title: 'Remove the chosen point (Backspace)',
     });
-    ([0, 1] as const).forEach((end) => {
-      this.button(`Smooth at ${end + 1}`, () => editor.toggleCurveSmooth(end), {
-        pressed: curve.smooth[end],
-        title: 'Run on from the line without a corner',
+    if (curve.split || curve.parts > 1) {
+      this.button(curve.parts > 1 ? `Split into ${curve.parts}` : 'Split', () => editor.setCurveSplit(!curve.split), {
+        pressed: curve.split,
+        title: 'Follow the points more closely by dividing the edge',
       });
-    });
-    this.button('Other side', () => editor.takeOtherSide(), {
-      title: 'Replace the other part of the outline between these lines',
-    });
+    }
     this.button('Cancel', () => editor.cancel(), { title: 'Discard this curve (Esc)' });
   }
 
@@ -280,7 +284,7 @@ export class ActionBar {
         title: 'Right-click the edge',
       });
       this.button('Fit curve', () => this.callbacks.onFitCurve(editor.selectedEdgeIndex!), {
-        title: 'Replace this edge with a curve through points you choose',
+        title: 'Make this edge follow a curve by tapping points along it',
       });
     } else {
       this.text(piece.name);

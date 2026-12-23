@@ -1,163 +1,108 @@
 import { describe, expect, it } from 'vitest';
 import { cubicAt, type Cubic } from '../src/pattern/curveFit';
-import { curveThrough, guideIndex, replaceEdges, runsOn } from '../src/pattern/curveThrough';
-import { dartShape, edgePath } from '../src/pattern/marks';
+import { closestCurve, curvesThrough, largestMiss, MISS_WARNING, replaceEdge, sampleIndex } from '../src/pattern/curveThrough';
 import type { PatternPoint, Vec2 } from '../src/types';
 
-const gap = (curves: Cubic[], p: Vec2): number => {
-  let best = Infinity;
-  for (const curve of curves) {
-    for (let i = 0; i <= 500; i += 1) {
-      const q = cubicAt(curve, i / 500);
-      best = Math.min(best, Math.hypot(q.x - p.x, q.y - p.y));
-    }
-  }
-  return best;
-};
-const arc = (guides: number, degrees: number, radius: number): Vec2[] =>
-  Array.from({ length: guides + 2 }, (_, i) => {
-    const a = ((i / (guides + 1)) * degrees * Math.PI) / 180;
-    return { x: radius * Math.sin(a), y: radius * (1 - Math.cos(a)) };
-  });
-const square = (): PatternPoint[] => [
+const along = (curve: Cubic, count: number): Vec2[] =>
+  Array.from({ length: count }, (_, i) => cubicAt(curve, (i + 1) / (count + 1)));
+const ends = (curve: Cubic, samples: Vec2[]): Vec2[] => [curve[0], ...samples, curve[3]];
+const square = (edge?: PatternPoint['edge']): PatternPoint[] => [
   { x: 0, y: 0 },
-  { x: 20, y: 0 },
+  edge ? { x: 20, y: 0, edge } : { x: 20, y: 0 },
   { x: 20, y: 30 },
   { x: 0, y: 30 },
 ];
 const cross = (a: Vec2, b: Vec2) => (a.x * b.y - a.y * b.x) / (Math.hypot(a.x, a.y) * Math.hypot(b.x, b.y));
 
-describe('curve through guide points', () => {
-  it('rounds a square corner as a circle with one curve, with or without guides', () => {
-    for (const guides of [0, 1, 2, 4]) {
-      const curves = curveThrough(arc(guides, 90, 10), { x: 1, y: 0 }, { x: 0, y: 1 });
-      expect(curves).toHaveLength(1);
-      for (const p of arc(40, 90, 10)) expect(gap(curves, p)).toBeLessThan(0.05);
-    }
-  });
+/** Curves as they occur in patterns, sampled from A to B. */
+const shapes: Record<string, Cubic> = {
+  armhole: [{ x: 0, y: 24 }, { x: -6, y: 18 }, { x: -6, y: 0 }, { x: 8, y: 0 }],
+  neckline: [{ x: 0, y: 0 }, { x: 0, y: -5 }, { x: 3, y: -8 }, { x: 8, y: -8 }],
+  hip: [{ x: 0, y: 0 }, { x: 2, y: 5 }, { x: 4, y: 12 }, { x: 4, y: 20 }],
+  'half sleeve cap': [{ x: 0, y: 0 }, { x: 10, y: 0 }, { x: 9, y: 15 }, { x: 17, y: 15 }],
+};
+const wave = [0, 5, -5, 5, -5, 0].map((y, i) => ({ x: i * 8, y }));
 
-  it('passes every guide within 1 mm and joins its curves smoothly', () => {
-    const shapes: [Vec2[], Vec2?, Vec2?][] = [
-      [[{ x: 0, y: 24 }, { x: -3.5, y: 14 }, { x: -3, y: 6 }, { x: 2, y: 1.5 }, { x: 8, y: 0 }], undefined, { x: 1, y: 0 }],
-      [[{ x: 0, y: 0 }, { x: 6, y: 3 }, { x: 11, y: 11 }, { x: 17, y: 15 }, { x: 23, y: 11 }, { x: 28, y: 3 }, { x: 34, y: 0 }]],
-      [arc(12, 300, 20)],
-    ];
-    for (const [points, start, end] of shapes) {
-      const curves = curveThrough(points, start, end);
-      for (const p of points) expect(gap(curves, p)).toBeLessThan(0.11);
-      expect(curves.length).toBeLessThanOrEqual(2);
-      for (let i = 1; i < curves.length; i += 1) {
-        const [, , before, join] = curves[i - 1]!;
-        const after = curves[i]![1];
-        expect(cross({ x: join.x - before.x, y: join.y - before.y }, { x: after.x - join.x, y: after.y - join.y })).toBeCloseTo(0);
+describe('curve through samples', () => {
+  for (const [name, curve] of Object.entries(shapes)) {
+    it(`finds the ${name} from a few samples`, () => {
+      for (const count of [4, 6, 10]) {
+        const fitted = closestCurve(ends(curve, along(curve, count)));
+        expect(fitted[0]).toEqual(curve[0]);
+        expect(fitted[3]).toEqual(curve[3]);
+        expect(largestMiss([fitted], along(curve, 100))).toBeLessThan(0.1);
       }
+    });
+  }
+
+  it('passes a single sample', () => {
+    const sample = { x: 6, y: 4 };
+    const fitted = closestCurve([{ x: 0, y: 0 }, sample, { x: 20, y: 0 }]);
+    expect(largestMiss([fitted], [sample])).toBeLessThan(0.01);
+  });
+
+  it('misses a wave that one curve cannot follow, which several can', () => {
+    expect(largestMiss([closestCurve(wave)], wave)).toBeGreaterThan(MISS_WARNING);
+    const curves = curvesThrough(wave);
+    expect(curves.length).toBeGreaterThan(1);
+    expect(largestMiss(curves, wave)).toBeLessThan(0.11);
+    for (let i = 1; i < curves.length; i += 1) {
+      const [, , before, join] = curves[i - 1]!;
+      const after = curves[i]![1];
+      expect(cross({ x: join.x - before.x, y: join.y - before.y }, { x: after.x - join.x, y: after.y - join.y })).toBeCloseTo(0);
     }
   });
 
-  it('starts and ends in the given directions', () => {
-    const [curve] = curveThrough([{ x: 0, y: 0 }, { x: 3, y: 8 }, { x: 12, y: 12 }], { x: 0, y: 1 }, { x: 1, y: 0 });
-    expect(curve![1].x).toBeCloseTo(0);
-    expect(curve![2].y).toBeCloseTo(12);
+  it('does not make loops to reach samples on both sides', () => {
+    const zigzag = [[0, 0], [7, 6], [15, -6], [23, 6], [31, -6], [38, 0]].map(([x, y]) => ({ x: x!, y: y! }));
+    const curve = closestCurve(zigzag);
+    const row = [curve[0], ...along(curve, 100), curve[3]];
+    const length = row.slice(1).reduce((sum, p, i) => sum + Math.hypot(p.x - row[i]!.x, p.y - row[i]!.y), 0);
+    expect(length).toBeLessThan(70);
+    expect(largestMiss([curve], zigzag)).toBeGreaterThan(MISS_WARNING);
   });
 
-  it('puts a new guide where it makes the smallest detour', () => {
+  it('puts a new sample where it makes the smallest detour', () => {
     const points = [{ x: 0, y: 0 }, { x: 10, y: 5 }, { x: 20, y: 0 }];
-    expect(guideIndex(points, { x: 4, y: 3 })).toBe(1);
-    expect(guideIndex(points, { x: 16, y: 3 })).toBe(2);
-  });
-
-  it('runs on from a line at a gentle turn only', () => {
-    expect(runsOn({ x: 1, y: 0 }, { x: 1, y: 1 })).toBe(true);
-    expect(runsOn({ x: 1, y: 0 }, { x: 0, y: 1 })).toBe(false);
+    expect(sampleIndex(points, { x: 4, y: 3 })).toBe(1);
+    expect(sampleIndex(points, { x: 16, y: 3 })).toBe(2);
   });
 });
 
-describe('replacing edges by a curve', () => {
-  const two = (a: Vec2, d: Vec2): Cubic[] => curveThrough([a, { x: 26, y: 10 }, { x: 17, y: 20 }, { x: 26, y: 25 }, d]);
+describe('turning an edge into a curve', () => {
+  const marks = { allowance: 2.5, notches: [0.25, 0.75], darts: [{ at: 0.5, width: 2, tip: { x: -8, y: 0 } }] };
 
-  it('renumbers the edges after the curve and drops the replaced one', () => {
-    const points = square();
-    const curves = two(points[1]!, points[2]!);
-    expect(curves.length).toBeGreaterThan(1);
-    const { points: outline, edgeMap } = replaceEdges(points, 1, 2, curves);
-    expect(outline).toHaveLength(3 + curves.length);
-    expect(edgeMap(1)).toBeNull();
-    for (const edge of [0, 2, 3]) expect(outline[edgeMap(edge)!]).toMatchObject({ x: points[edge]!.x, y: points[edge]!.y });
-    expect(outline[1]!.handleType).toBe('smooth');
-    expect(outline[0]!.handleType).toBeUndefined();
-    expect(points).toEqual(square());
+  it('keeps the edge, its number and its marks with one curve', () => {
+    const points = square(marks);
+    const { points: outline, edgeMap } = replaceEdge(points, 1, [closestCurve([points[1]!, { x: 24, y: 15 }, points[2]!])]);
+    expect(outline.map(({ x, y }) => [x, y])).toEqual(points.map(({ x, y }) => [x, y]));
+    expect([0, 1, 2, 3].map(edgeMap)).toEqual([0, 1, 2, 3]);
+    expect(outline[1]!.edge).toEqual(marks);
+    expect(outline[1]!.outHandle).toBeDefined();
+    expect(outline[2]!.inHandle).toBeDefined();
+    expect(points).toEqual(square(marks));
   });
 
-  it('works across the first point and keeps the number of an edge replaced one for one', () => {
+  it('works on the edge that closes the outline', () => {
     const points = square();
-    const curves = curveThrough([points[3]!, { x: -4, y: 15 }, points[0]!]);
-    const { points: outline, edgeMap } = replaceEdges(points, 3, 0, curves);
+    const { points: outline } = replaceEdge(points, 3, [closestCurve([points[3]!, { x: -4, y: 15 }, points[0]!])]);
     expect(outline).toHaveLength(4);
-    expect(edgeMap(3)).toBe(0);
-    expect(outline[0]!.outHandle).toBeDefined();
-    expect(outline[1]).toMatchObject({ x: 0, y: 0 });
-    expect(outline[1]!.inHandle).toBeDefined();
+    expect(outline[3]!.outHandle).toBeDefined();
+    expect(outline[0]!.inHandle).toBeDefined();
   });
 
-  it('merges several edges, but leaves the piece at least three points', () => {
-    const points = square();
-    const { points: outline } = replaceEdges(points, 0, 3, curveThrough([points[0]!, { x: 14, y: 15 }, points[3]!]));
-    expect(outline).toHaveLength(3);
-    expect(outline[1]!.handleType).toBe('smooth');
-    expect(outline[2]).toMatchObject({ x: 0, y: 30 });
-  });
-
-  it('leaves a straight result without handles', () => {
-    const points = square();
-    const { points: outline } = replaceEdges(points, 0, 1, curveThrough([points[0]!, points[1]!]));
-    expect(outline).toEqual(square());
-  });
-
-  // The right side of the square, replaced by a curve bulging outwards.
-  const marked = (edge: PatternPoint['edge']): PatternPoint[] => square().map((p, i) => (i === 1 ? { ...p, edge } : p));
-  const bulge = (points: PatternPoint[]) =>
-    replaceEdges(points, 1, 2, curveThrough([points[1]!, { x: 23, y: 15 }, points[2]!]));
-
-  it('gives every new curve the seam allowance', () => {
-    const points = marked({ allowance: 2.5 });
-    const curves = two(points[1]!, points[2]!);
-    const { points: outline, dropped } = replaceEdges(points, 1, 2, curves);
-    expect(outline.map((p) => p.edge?.allowance)).toEqual([...curves.map(() => 2.5), undefined, undefined, undefined]);
-    expect(dropped).toBe(0);
-  });
-
-  it('keeps notches at the nearest place and the tip of a dart where it was', () => {
-    const points = marked({ notches: [0.5], darts: [{ at: 0.5, width: 2, tip: { x: -8, y: 0 } }] });
-    const { points: outline, dropped } = bulge(points);
-    const { notches, darts } = outline[0]!.edge!;
-    expect(notches![0]).toBeCloseTo(0.5, 2);
-    const { middle, tip } = dartShape(edgePath(outline, 0), darts![0]!, 0);
-    expect(middle.x).toBeCloseTo(23, 0);
-    expect(tip.x).toBeCloseTo(12);
-    expect(tip.y).toBeCloseTo(15);
-    expect(dropped).toBe(0);
-    expect(points[1]!.edge!.darts![0]!.tip.x).toBe(-8);
-  });
-
-  it('drops a dart when the curve passes beyond its tip', () => {
-    const points = marked({ notches: [0.5], darts: [{ at: 0.5, width: 2, tip: { x: -4, y: 0 } }] });
-    const { points: outline, dropped } = replaceEdges(points, 1, 2, curveThrough([points[1]!, { x: 12, y: 15 }, points[2]!]));
-    expect(outline[0]!.edge!.darts).toBeUndefined();
-    expect(outline[0]!.edge!.notches).toHaveLength(1);
-    expect(dropped).toBe(1);
-  });
-
-  it('drops a notch that lies beyond the ends of the curve', () => {
-    // A bump from (0, 0) out to y = -20 and back is cut off by a line across its foot.
-    const points: PatternPoint[] = [
-      { x: 0, y: 0, edge: { notches: [0.5] } },
-      { x: -10, y: -20, edge: { notches: [0.9] } },
-      { x: 20, y: 0 },
-      { x: 20, y: 30 },
-      { x: 0, y: 30 },
-    ];
-    const { points: outline, dropped } = replaceEdges(points, 0, 2, curveThrough([points[0]!, points[2]!]));
-    expect(outline[0]!.edge!.notches).toHaveLength(1);
-    expect(dropped).toBe(1);
+  it('shares out the marks when the edge is split', () => {
+    const points = square(marks);
+    const samples = [{ x: 26, y: 6 }, { x: 15, y: 12 }, { x: 26, y: 18 }, { x: 15, y: 24 }];
+    const curves = curvesThrough([points[1]!, ...samples, points[2]!]);
+    expect(curves.length).toBeGreaterThan(1);
+    const { points: outline, edgeMap } = replaceEdge(points, 1, curves);
+    expect(outline).toHaveLength(3 + curves.length);
+    expect([0, 1, 2, 3].map(edgeMap)).toEqual([0, null, 1 + curves.length, 2 + curves.length]);
+    const parts = outline.slice(1, 1 + curves.length);
+    expect(parts.every((p) => p.edge?.allowance === 2.5)).toBe(true);
+    expect(parts.flatMap((p) => p.edge!.notches!)).toHaveLength(2);
+    expect(parts.flatMap((p) => p.edge!.darts!)).toHaveLength(1);
+    expect(outline.slice(2, 1 + curves.length).every((p) => p.handleType === 'smooth')).toBe(true);
   });
 });
