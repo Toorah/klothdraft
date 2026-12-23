@@ -1,4 +1,5 @@
 // Opens the files that can lie behind the pieces: PDFs, and any image or SVG the browser can show.
+import type { LinePath } from '../pattern/outlines';
 import { blobToDataUrl } from '../project/referenceStore';
 
 /** Sizes and positions are in points, 72 to the inch, from the top-left corner. */
@@ -7,6 +8,8 @@ export interface ReferencePage {
   height: number;
   /** Draw the page onto `canvas` at `zoom` pixels per point, starting from (x, y). */
   render(canvas: HTMLCanvasElement, x: number, y: number, zoom: number): { promise: Promise<void>; cancel(): void };
+  /** The visible lines drawn on the page, as far as the file stores lines. */
+  readLines?(): Promise<LinePath[]>;
 }
 
 export interface ReferenceSource {

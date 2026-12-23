@@ -3,13 +3,17 @@
 // Dropdown Menus, Project Storage, and 3D WebGPU NeDO Solver
 // Changed from upstream Atelier 3D: Seam Colours toggle; snapping and linked mirrored pieces; separate workspace modes;
 // messages shown in any mode; pen and finger controls; piece actions in ActionBar.ts; fabric library shared by all
-// open projects; reference file behind the pieces; move and turn handles in 3D.
+// open projects; reference file behind the pieces, and pieces made from it; move and turn handles in 3D;
+// switches for the sewing marks, also when printing; all open tabs return after a reload;
+// choice of design and light or dark.
 import type { AvatarMeasurements, FabricPreset, GarmentProject, PatternPanel, PlacementZone, SheetReference } from './types';
 import { createBodiceALineDress, createSimpleTop } from './pattern/presets';
 import { exportPanelsToSvg, importSvgToPanels } from './pattern/svgIO';
 import { exportPanelsToPdf, planPdfTiles, type PaperFormat } from './pattern/pdfExport';
+import { MARK_KINDS, type MarkKind } from './pattern/marks';
 import { CM_PER_POINT } from './pattern/reference';
 import { movePlacement } from './pattern/placement';
+import { useLightSeamColors } from './pattern/seamColors';
 import { buildGarmentMesh } from './pattern/triangulate';
 import { isBuiltInFabric } from './fabric/presets';
 import {
@@ -24,6 +28,7 @@ import { ActionBar } from './ui/ActionBar';
 import { AvatarPanel } from './ui/AvatarPanel';
 import { openReference } from './ui/referenceSource';
 import { PatternEditor2D, type EditorTool } from './ui/PatternEditor2D';
+import { isLightTheme, onThemeChange, setThemeOption } from './ui/theme';
 import { getDefaultMeasurements, measurementScales, type AvatarGender } from './sim/avatar';
 import { loadAvatar, type LoadedAvatar } from './sim/avatarLoader';
 import { computeSkinMatrices, evaluateSkeletalClip } from './sim/skeleton';
@@ -171,7 +176,7 @@ async function main(): Promise<void> {
     if (e.key === 'Escape') closeMenus();
   });
 
-  // Initialize first tab (restore autosave if present)
+  // Initialize tabs (restore autosave if present)
   let nextTabNum = 1;
   const makeTabId = () => `tab-${nextTabNum++}`;
   const library = loadLibrary();
@@ -183,22 +188,18 @@ async function main(): Promise<void> {
   };
   const saved = loadAutosave();
   // Files of projects that were closed or replaced before this visit.
-  pruneReferenceFiles(saved?.reference?.fileId).catch((err) => console.error('Reference storage:', err));
-  let initialProject: GarmentProject;
+  pruneReferenceFiles(new Set(saved?.projects.map((p) => p.reference?.fileId))).catch((err) => console.error('Reference storage:', err));
   if (saved) {
     const known = library.length;
-    adoptProjectFabrics(saved, library);
+    for (const project of saved.projects) {
+      adoptProjectFabrics(project, library);
+      normalizePanelFabrics(project.panels, project.fabrics);
+    }
     if (library.length > known) persistLibrary();
-    normalizePanelFabrics(saved.panels, saved.fabrics);
-    initialProject = saved;
-  } else {
-    initialProject = createPresetProject('dress', library);
   }
-
-  const tabs: GarmentTab[] = [
-    { id: makeTabId(), project: initialProject, undoStack: [], redoStack: [] },
-  ];
-  let activeTabId = tabs[0]!.id;
+  const initialProjects = saved?.projects ?? [createPresetProject('dress', library)];
+  const tabs: GarmentTab[] = initialProjects.map((project) => ({ id: makeTabId(), project, undoStack: [], redoStack: [] }));
+  let activeTabId = tabs[saved?.activeIndex ?? 0]!.id;
 
   const getActiveTab = (): GarmentTab => {
     return tabs.find((t) => t.id === activeTabId) ?? tabs[0]!;
@@ -215,6 +216,7 @@ async function main(): Promise<void> {
     tab.redoStack.length = 0;
   }
 
+  const initialProject = getProject();
   let avatarGender: AvatarGender = initialProject.avatarGender ?? 'female';
   const measurementsByGender: Record<AvatarGender, AvatarMeasurements> = {
     female: getDefaultMeasurements('female'),
@@ -301,6 +303,7 @@ async function main(): Promise<void> {
 
   let remeshTimer: number | null = null;
   let autosaveTimer: number | null = null;
+  let autosaveFailed = false;
 
   function scheduleAutosave(): void {
     if (autosaveTimer !== null) window.clearTimeout(autosaveTimer);
@@ -309,7 +312,11 @@ async function main(): Promise<void> {
       const proj = getProject();
       proj.avatarGender = avatarGender;
       proj.measurements = measurements;
-      saveAutosave(proj);
+      const stored = saveAutosave({ projects: tabs.map((t) => t.project), activeIndex: tabs.indexOf(getActiveTab()) });
+      if (!stored && !autosaveFailed) {
+        showNotice('This device could not store your open patterns, so a reload would lose recent changes. Use Save project in the File menu.');
+      }
+      autosaveFailed = !stored;
     }, 350);
   }
 
@@ -576,7 +583,7 @@ async function main(): Promise<void> {
   const editor2d = new PatternEditor2D(editorHost, {
     onContext(context) {
       actionBar.render(context);
-      undoBtn.disabled = getActiveTab().undoStack.length === 0 && context.draftPoints === 0;
+      undoBtn.disabled = getActiveTab().undoStack.length === 0 && context.draftPoints === 0 && !context.curve;
       redoBtn.disabled = getActiveTab().redoStack.length === 0;
     },
     onIgnoredTap: showFingerTip,
@@ -591,6 +598,9 @@ async function main(): Promise<void> {
       console.error('Reference:', error);
       showNotice('The reference of this project could not be shown. Import the file again.');
     },
+    onNoOutlines: () =>
+      showNotice('This page has no closed outlines to make pieces from. It may be a scan. Draw over it instead.'),
+    onToolDone: () => setTool('select'),
     onSelectPanel(panelId) {
       getProject().selectedPanelId = panelId;
       syncUI();
@@ -607,12 +617,31 @@ async function main(): Promise<void> {
     },
   });
 
+  // Design and light or dark
+  for (const option of ['design', 'appearance'] as const) {
+    const select = document.getElementById(`${option}-select`) as HTMLSelectElement;
+    const saved = document.documentElement.dataset[option];
+    if (Array.from(select.options).some((o) => o.value === saved)) select.value = saved!;
+    select.addEventListener('change', () => setThemeOption(option, select.value));
+  }
+  const applyTheme = () => {
+    useLightSeamColors(isLightTheme());
+    solver?.recolorSeams();
+    editor2d.themeChanged();
+  };
+  onThemeChange(applyTheme);
+  applyTheme();
+
   const actionBar = new ActionBar(document.getElementById('action-bar')!, editor2d, {
     onPlace: placeSelectedPanel,
     onDuplicate() {
       const project = getProject();
       const sel = project.panels.find((p) => p.id === project.selectedPanelId);
       if (sel) insertPanelCopy(sel);
+    },
+    onFitCurve(edgeIndex) {
+      setTool('curve');
+      editor2d.startCurve(edgeIndex);
     },
     onSheetPage: (page) => void showSheetPage(page),
     onSheetHidden: (hidden) => changeSheet({ ...getProject().reference!, hidden }),
@@ -853,21 +882,22 @@ async function main(): Promise<void> {
     closeMenus();
     const project = getProject();
     const slug = project.name.toLowerCase().replace(/[^a-z0-9]+/g, '-');
-    downloadText(`${slug || 'pattern'}.svg`, exportPanelsToSvg(project.panels, 1.0));
+    downloadText(`${slug || 'pattern'}.svg`, exportPanelsToSvg(project.panels));
   });
 
   // 1:1 Print Export (PDF) modal
   const printModal = document.getElementById('print-modal') as HTMLElement;
   const printPaperSelect = document.getElementById('print-paper-select') as HTMLSelectElement;
-  const printSaInput = document.getElementById('print-sa-input') as HTMLInputElement;
+  const printMarksEl = document.getElementById('print-marks')!;
+  const printMarks = () =>
+    new Set(Array.from(printMarksEl.querySelectorAll<HTMLInputElement>(':checked'), (el) => el.value as MarkKind));
   const printSummaryEl = document.getElementById('print-summary') as HTMLElement;
   const printDownloadBtn = document.getElementById('btn-print-download') as HTMLButtonElement;
 
   const updatePrintSummary = () => {
     const project = getProject();
     const paper = printPaperSelect.value as PaperFormat;
-    const sa = Math.max(0, Math.min(3, Number.parseFloat(printSaInput.value) || 0));
-    const plan = planPdfTiles(project.panels, paper, sa);
+    const plan = planPdfTiles(project.panels, paper, printMarks());
     if (plan.totalPages === 0) {
       printSummaryEl.textContent = 'There are no pieces to print.';
       printDownloadBtn.disabled = true;
@@ -886,7 +916,7 @@ async function main(): Promise<void> {
     printModal.hidden = false;
   });
   printPaperSelect.addEventListener('change', updatePrintSummary);
-  printSaInput.addEventListener('input', updatePrintSummary);
+  printMarksEl.addEventListener('change', updatePrintSummary);
   document.getElementById('btn-print-close')!.addEventListener('click', closePrintModal);
   document.getElementById('btn-print-cancel')!.addEventListener('click', closePrintModal);
   printModal.addEventListener('click', (e) => {
@@ -895,11 +925,10 @@ async function main(): Promise<void> {
   printDownloadBtn.addEventListener('click', () => {
     const project = getProject();
     const paper = printPaperSelect.value as PaperFormat;
-    const sa = Math.max(0, Math.min(3, Number.parseFloat(printSaInput.value) || 0));
     const pdfBytes = exportPanelsToPdf(project.panels, {
       projectName: project.name,
       paper,
-      seamAllowanceCm: sa,
+      marks: printMarks(),
     });
     const slug = project.name.toLowerCase().replace(/[^a-z0-9]+/g, '-');
     const blob = new Blob([pdfBytes.buffer as ArrayBuffer], { type: 'application/pdf' });
@@ -1008,6 +1037,23 @@ async function main(): Promise<void> {
   symBtn.addEventListener('click', toggleSymmetry);
   pairBtn.addEventListener('click', toggleMirrorPair);
   snapBtn.addEventListener('click', toggleSnapping);
+
+  // Sewing marks shown in the 2D view; hidden ones stay on the pieces.
+  const MARKS_KEY = 'atelier-3d-marks';
+  const markButtons = Array.from(document.querySelectorAll<HTMLButtonElement>('#marks-menu [data-mark]'));
+  const setShownMarks = (kinds: ReadonlySet<string>) => {
+    editor2d.showMarks(new Set(MARK_KINDS.filter((kind) => kinds.has(kind))));
+    for (const b of markButtons) setToggle(b, kinds.has(b.dataset.mark!));
+    localStorage.setItem(MARKS_KEY, [...kinds].join(' '));
+  };
+  const shownMarks = new Set((localStorage.getItem(MARKS_KEY) ?? '').split(' ').filter(Boolean));
+  for (const b of markButtons) {
+    b.addEventListener('click', () => {
+      if (!shownMarks.delete(b.dataset.mark!)) shownMarks.add(b.dataset.mark!);
+      setShownMarks(shownMarks);
+    });
+  }
+  setShownMarks(shownMarks);
 
   undoBtn.addEventListener('click', undo);
   redoBtn.addEventListener('click', redo);
@@ -1149,6 +1195,7 @@ async function main(): Promise<void> {
     else if (e.key === 'v' || e.key === 'V') setTool('select');
     else if (e.key === 'p' || e.key === 'P') setTool('draw');
     else if (e.key === 's' || e.key === 'S') setTool('seam');
+    else if (e.key === 'c' || e.key === 'C') setTool('curve');
     else if ((e.key === 'r' || e.key === 'R') && getProject().reference) setTool('sheet');
     else if (e.key === 'm' || e.key === 'M') toggleSymmetry();
     else if (e.key === 'l' || e.key === 'L') toggleMirrorPair();

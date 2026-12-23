@@ -1,4 +1,5 @@
-// Changed from upstream Atelier 3D: seamLines in GarmentMeshData; mirrorId and mirrorTurn in PatternPanel; rotationX, rotationZ, moved, turn and shift in PanelPlacement; SheetReference.
+// Changed from upstream Atelier 3D: handleType in PatternPoint; seamLines in GarmentMeshData; mirrorId and mirrorTurn in PatternPanel; rotationX, rotationZ, moved, turn and shift in PanelPlacement; SheetReference;
+// sewing marks (Dart, EdgeMarks) and grain.
 // Shared domain contracts for Atelier 3D (OSS CLO 3D alternative powered by NeDO WebGPU)
 
 export interface Vec2 {
@@ -12,6 +13,25 @@ export interface Vec3 {
   z: number;
 }
 
+/** A dart cut into an edge and sewn shut. */
+export interface Dart {
+  /** Middle of the opening, as a fraction of the edge length. */
+  at: number;
+  /** Fabric taken in, measured along the edge (cm). */
+  width: number;
+  /** Tip seen from the middle of the opening (cm). */
+  tip: Vec2;
+}
+
+/** Sewing marks on one edge; see pattern/marks.ts. */
+export interface EdgeMarks {
+  /** Seam allowance in cm; undefined is DEFAULT_ALLOWANCE. */
+  allowance?: number;
+  /** Fractions of the edge length. */
+  notches?: number[];
+  darts?: Dart[];
+}
+
 /** A vertex on a 2D pattern outline, with optional cubic Bezier control handles relative to (x, y). */
 export interface PatternPoint {
   x: number; // cm
@@ -20,6 +40,10 @@ export interface PatternPoint {
   outHandle?: Vec2;
   /** Incoming handle offset from (x, y) from previous point (cm). Undefined = straight line. */
   inHandle?: Vec2;
+  /** Keeps both handles in one line, and equally long if symmetric. Undefined = they move separately. */
+  handleType?: 'smooth' | 'symmetric';
+  /** Marks on the edge from this point to the next one. */
+  edge?: EdgeMarks;
 }
 
 export type PlacementZone = 'front' | 'back' | 'left' | 'right' | 'flat';
@@ -55,6 +79,8 @@ export interface PatternPanel {
   mirrorId?: string;
   /** How far linked pieces are turned away from a plain reflection (radians, the same on both). */
   mirrorTurn?: number;
+  /** Direction that runs up the fabric (radians, counter-clockwise from the x axis); undefined is upright. */
+  grain?: number;
 }
 
 /** A seam connecting edge `edgeA` of `panelA` to edge `edgeB` of `panelB`. */
