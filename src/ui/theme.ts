@@ -1,12 +1,53 @@
-// Gives the 2D canvas access to the --draft-* colours and the font in src/theme.css.
+// The chosen design (colours and font) and light or dark appearance, and the src/theme.css values for the 2D canvas.
+// index.html applies the saved choice before the first paint.
+
+const systemLight = matchMedia('(prefers-color-scheme: light)');
+const root = document.documentElement;
+const probe = document.createElement('span');
+probe.hidden = true;
+document.body.append(probe);
 
 const cache = new Map<string, string>();
+const listeners: (() => void)[] = [];
 
-export function themeValue(name: string): string {
+function changed(): void {
+  cache.clear();
+  for (const listener of listeners) listener();
+}
+systemLight.addEventListener('change', changed);
+document.fonts.addEventListener('loadingdone', changed); // the canvas does not redraw by itself
+
+export function onThemeChange(listener: () => void): void {
+  listeners.push(listener);
+}
+
+export function setThemeOption(option: 'design' | 'appearance', value: string): void {
+  root.dataset[option] = value;
+  localStorage.setItem(`atelier-3d-${option}`, value);
+  changed();
+}
+
+export function isLightTheme(): boolean {
+  const { appearance } = root.dataset;
+  return appearance === 'light' || (appearance !== 'dark' && systemLight.matches);
+}
+
+/** A colour from src/theme.css, resolved because a canvas does not understand light-dark(). */
+export function themeColor(name: string): string {
   let value = cache.get(name);
   if (value === undefined) {
-    value = getComputedStyle(document.documentElement).getPropertyValue(`--${name}`).trim();
+    probe.style.color = `var(--${name})`;
+    value = getComputedStyle(probe).color;
     cache.set(name, value);
+  }
+  return value;
+}
+
+export function themeFont(): string {
+  let value = cache.get('font-ui');
+  if (value === undefined) {
+    value = getComputedStyle(probe).fontFamily;
+    cache.set('font-ui', value);
   }
   return value;
 }

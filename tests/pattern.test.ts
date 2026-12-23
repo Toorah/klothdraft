@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { DEFAULT_FABRICS } from '../src/fabric/presets';
 import { createBodiceALineDress, createSimpleTop } from '../src/pattern/presets';
 import { exportPanelsToSvg, importSvgToPanels } from '../src/pattern/svgIO';
-import { seamColorRgba8 } from '../src/pattern/seamColors';
+import { recolorSeamLines, seamColorRgba8, useLightSeamColors } from '../src/pattern/seamColors';
 import { buildGarmentMesh } from '../src/pattern/triangulate';
 import type { PatternPanel, Seam } from '../src/types';
 
@@ -108,6 +108,18 @@ describe('buildGarmentMesh', () => {
     expect(seamColorRgba8(0)).toBe(0xff727bff); // #ff7b72 as little-endian rgba8
 
     expect(buildGarmentMesh(panels, [], DEFAULT_FABRICS, 3).seamLines).toHaveLength(0);
+  });
+
+  it('repaints seam lines for a light background and back', () => {
+    const lines = Uint32Array.of(3, 4, seamColorRgba8(0), 5, 6, seamColorRgba8(9, 0.45));
+    const onDark = lines.slice();
+    useLightSeamColors(true);
+    recolorSeamLines(lines);
+    expect(lines).toEqual(Uint32Array.of(3, 4, 0xff2b35d1, 5, 6, seamColorRgba8(1, 0.45)));
+    expect(lines).not.toEqual(onDark);
+    useLightSeamColors(false);
+    recolorSeamLines(lines);
+    expect(lines).toEqual(onDark);
   });
 
   it('connects sewn vertices across a seam and crosses the connectors when it is reversed', () => {

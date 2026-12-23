@@ -1,10 +1,17 @@
 <!DOCTYPE html>
-<!-- Changed from upstream Atelier 3D: separate Pattern, Fit, Mannequin and Fabrics modes; Duplicate piece; Seam colours toggle; snapping and linked mirrored pieces; back icon; reference files. -->
+<!-- Changed from upstream Atelier 3D: separate Pattern, Fit, Mannequin and Fabrics modes; Duplicate piece; Seam colours toggle; snapping and linked mirrored pieces; back icon; reference files; choice of design and light or dark. -->
 <html lang="en">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Atelier 3D</title>
+  <script>
+    // Before the first paint, so the page does not start in another design.
+    for (const option of ['design', 'appearance']) {
+      const saved = localStorage.getItem(`atelier-3d-${option}`);
+      if (saved) document.documentElement.dataset[option] = saved;
+    }
+  </script>
   <link rel="stylesheet" href="/src/theme.css" />
   <link rel="stylesheet" href="/src/styles.css" />
   <link rel="stylesheet" href="/src/panels.css" />
@@ -61,6 +68,27 @@
         <button class="btn touch-only" id="btn-finger" aria-pressed="false" title="Let a finger draw and edit like the pen. Two fingers always move and zoom.">Finger editing</button>
         <button class="btn quiet icon" id="mi-undo" aria-label="Undo" title="Undo (Ctrl+Z)"><svg><use href="#i-undo" /></svg></button>
         <button class="btn quiet icon" id="mi-redo" aria-label="Redo" title="Redo (Ctrl+Shift+Z)"><svg><use href="#i-redo" /></svg></button>
+        <div class="dropdown align-end">
+          <button class="btn quiet menu-trigger" aria-expanded="false">Appearance</button>
+          <div class="dropdown-menu">
+            <div class="menu-field">
+              <label for="design-select">Design</label>
+              <select id="design-select">
+                <option value="mat">Cutting mat</option>
+                <option value="chalk">Tailor’s chalk</option>
+                <option value="trace">Tracing blue</option>
+              </select>
+            </div>
+            <div class="menu-field">
+              <label for="appearance-select">Light or dark</label>
+              <select id="appearance-select">
+                <option value="auto">Match device</option>
+                <option value="light">Light</option>
+                <option value="dark">Dark</option>
+              </select>
+            </div>
+          </div>
+        </div>
       </div>
 
       <input id="svg-file-input" type="file" accept=".svg,image/svg+xml" hidden />

@@ -42,7 +42,7 @@ Four modes (keys `1` to `4`): **Pattern** (fullscreen 2D), **Fit** (2D next to 3
 
 **Finger editing** in the top bar lets one finger edit like the pen. The bar under the 2D view shows the actions for the selected piece, point, edge or seam, so nothing needs a double-click, right-click or key.
 
-All colours, fonts and sizes are in `src/theme.css`.
+**Appearance** in the top bar chooses one of three designs, in light, dark or matching the device. All colours, fonts and sizes are in `src/theme.css`, except the seam colours in `src/pattern/seamColors.ts`.
 
 **File > Import Reference** shows a PDF page, an SVG or an image behind the pieces. With the **Reference** tool (`R`), draw a line over a known length and enter that length to size the reference. The pieces keep their size. The file stays on the device and is included in saved project files.
 

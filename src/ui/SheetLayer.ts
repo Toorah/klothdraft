@@ -26,7 +26,7 @@ interface View {
   dpr: number;
 }
 
-/** Turn black lines on white paper into light lines on nothing, keeping the hue of coloured lines. */
+/** Turn black lines on white paper into light lines on black, keeping the hue of coloured lines. Twice gives the original. */
 export function paperToOverlay(data: Uint8ClampedArray): void {
   for (let i = 0; i < data.length; i += 4) {
     const r = data[i]!;
@@ -40,6 +40,7 @@ export function paperToOverlay(data: Uint8ClampedArray): void {
 }
 
 export class SheetLayer {
+  private light = false;
   private wanted = '';
   private source: ReferenceSource | null = null;
   private sourceFileId = '';
@@ -54,6 +55,14 @@ export class SheetLayer {
     private readonly redraw: () => void,
     private readonly onError: (error: unknown) => void,
   ) {}
+
+  /** On a light background the paper is kept as it is; on a dark one it is inverted. */
+  setLight(light: boolean): void {
+    if (light === this.light) return;
+    this.light = light;
+    if (this.overview) invert(this.overview);
+    if (this.detail) invert(this.detail);
+  }
 
   /** Load the page `ref` points at, unless it is already loaded or loading. */
   show(ref: SheetReference | null): void {
@@ -72,7 +81,7 @@ export class SheetLayer {
   draw(ctx: CanvasRenderingContext2D, view: View): void {
     this.requestDetail(view);
     ctx.save();
-    ctx.globalCompositeOperation = 'screen';
+    ctx.globalCompositeOperation = this.light ? 'multiply' : 'screen';
     ctx.imageSmoothingQuality = 'high';
     const paint = (tile: Tile) =>
       ctx.drawImage(
@@ -127,7 +136,8 @@ export class SheetLayer {
     await task.promise;
     if (this.wanted !== wanted) return;
     this.page = page;
-    this.overview = finish(tile);
+    if (!this.light) invert(tile);
+    this.overview = tile;
     this.redraw();
   }
 
@@ -155,7 +165,8 @@ export class SheetLayer {
       task.promise.then(
         () => {
           if (this.detailKey !== key) return;
-          this.detail = finish(tile);
+          if (!this.light) invert(tile);
+          this.detail = tile;
           this.redraw();
         },
         () => {
@@ -183,10 +194,9 @@ export class SheetLayer {
   }
 }
 
-function finish(tile: Tile): Tile {
+function invert(tile: Tile): void {
   const ctx = tile.image.getContext('2d')!;
   const pixels = ctx.getImageData(0, 0, tile.image.width, tile.image.height);
   paperToOverlay(pixels.data);
   ctx.putImageData(pixels, 0, 0);
-  return tile;
 }

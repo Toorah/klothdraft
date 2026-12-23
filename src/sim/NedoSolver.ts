@@ -1,6 +1,8 @@
-// Changed from upstream Atelier 3D: seam line vertex buffer; pieces can be turned as well as moved; position reads are shared.
+// Changed from upstream Atelier 3D: seam line vertex buffer; pieces can be turned as well as moved; position reads are shared;
+// seam lines can be recoloured.
 // Atelier 3D — Multi-Panel Garment + Stitch + 3D SDF Texture WebGPU NeDO Solver
 import { movePoint, type PieceMove } from '../pattern/placement';
+import { recolorSeamLines } from '../pattern/seamColors';
 import type { GarmentMeshData } from '../types';
 import type { LoadedAvatarSdf } from './avatarLoader';
 
@@ -31,6 +33,7 @@ export class NedoSolver {
   readonly normalBuf: GPUBuffer; // aliases inertialBuf (holds smooth normals post-step)
   readonly indexBuf: GPUBuffer;
   readonly seamLineBuf: GPUBuffer | null;
+  private readonly seamLines: Uint32Array;
   readonly numSeamLines: number;
 
   private simParamsBuf: GPUBuffer;
@@ -159,6 +162,7 @@ export class NedoSolver {
     this.uvBuf = this._buf(mesh.uvs, GPUBufferUsage.STORAGE);
     this.colorBuf = this._buf(mesh.vertexColors, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST);
     this.indexBuf = this._buf(mesh.indexBuffer, GPUBufferUsage.INDEX);
+    this.seamLines = mesh.seamLines;
     this.numSeamLines = mesh.seamLines.length / 3;
     this.seamLineBuf = this.numSeamLines > 0 ? this._buf(mesh.seamLines, GPUBufferUsage.VERTEX) : null;
 
@@ -253,6 +257,13 @@ export class NedoSolver {
         { binding: 7, resource: { buffer: this.limbCapsulesBuf } },
       ],
     });
+  }
+
+  /** Follow a change of the seam colours without rebuilding the garment. */
+  recolorSeams(): void {
+    if (!this.seamLineBuf) return;
+    recolorSeamLines(this.seamLines);
+    this.device.queue.writeBuffer(this.seamLineBuf, 0, this.seamLines as Uint32Array<ArrayBuffer>);
   }
 
   private _buf(data: ArrayBufferView, usage: GPUBufferUsageFlags): GPUBuffer {

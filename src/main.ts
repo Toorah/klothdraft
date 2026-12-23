@@ -3,13 +3,15 @@
 // Dropdown Menus, Project Storage, and 3D WebGPU NeDO Solver
 // Changed from upstream Atelier 3D: Seam Colours toggle; snapping and linked mirrored pieces; separate workspace modes;
 // messages shown in any mode; pen and finger controls; piece actions in ActionBar.ts; fabric library shared by all
-// open projects; reference file behind the pieces; move and turn handles in 3D.
+// open projects; reference file behind the pieces; move and turn handles in 3D;
+// choice of design and light or dark.
 import type { AvatarMeasurements, FabricPreset, GarmentProject, PatternPanel, PlacementZone, SheetReference } from './types';
 import { createBodiceALineDress, createSimpleTop } from './pattern/presets';
 import { exportPanelsToSvg, importSvgToPanels } from './pattern/svgIO';
 import { exportPanelsToPdf, planPdfTiles, type PaperFormat } from './pattern/pdfExport';
 import { CM_PER_POINT } from './pattern/reference';
 import { movePlacement } from './pattern/placement';
+import { useLightSeamColors } from './pattern/seamColors';
 import { buildGarmentMesh } from './pattern/triangulate';
 import { isBuiltInFabric } from './fabric/presets';
 import {
@@ -24,6 +26,7 @@ import { ActionBar } from './ui/ActionBar';
 import { AvatarPanel } from './ui/AvatarPanel';
 import { openReference } from './ui/referenceSource';
 import { PatternEditor2D, type EditorTool } from './ui/PatternEditor2D';
+import { isLightTheme, onThemeChange, setThemeOption } from './ui/theme';
 import { getDefaultMeasurements, measurementScales, type AvatarGender } from './sim/avatar';
 import { loadAvatar, type LoadedAvatar } from './sim/avatarLoader';
 import { computeSkinMatrices, evaluateSkeletalClip } from './sim/skeleton';
@@ -606,6 +609,21 @@ async function main(): Promise<void> {
       if (needsRemesh) scheduleRemesh(140);
     },
   });
+
+  // Design and light or dark
+  for (const option of ['design', 'appearance'] as const) {
+    const select = document.getElementById(`${option}-select`) as HTMLSelectElement;
+    const saved = document.documentElement.dataset[option];
+    if (Array.from(select.options).some((o) => o.value === saved)) select.value = saved!;
+    select.addEventListener('change', () => setThemeOption(option, select.value));
+  }
+  const applyTheme = () => {
+    useLightSeamColors(isLightTheme());
+    solver?.recolorSeams();
+    editor2d.themeChanged();
+  };
+  onThemeChange(applyTheme);
+  applyTheme();
 
   const actionBar = new ActionBar(document.getElementById('action-bar')!, editor2d, {
     onPlace: placeSelectedPanel,
