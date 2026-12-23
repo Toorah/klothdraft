@@ -1,4 +1,4 @@
-// Changed from upstream Atelier 3D: seamLines in GarmentMeshData; mirrorId in PatternPanel.
+// Changed from upstream Atelier 3D: seamLines in GarmentMeshData; mirrorId in PatternPanel; SheetReference.
 // Shared domain contracts for Atelier 3D (OSS CLO 3D alternative powered by NeDO WebGPU)
 
 export interface Vec2 {
@@ -117,6 +117,21 @@ export interface AvatarMeasurements {
   heightCm: number; // default 168 (F) / 178 (M)
 }
 
+/** A page of an imported PDF shown behind the pieces to draft over. The file itself is in project/pdfStore.ts. */
+export interface SheetReference {
+  fileId: string;
+  name: string;
+  page: number; // from 1
+  pageCount: number;
+  pageWidth: number; // cm, as stored in the file
+  pageHeight: number;
+  scale: number; // 1 = the size stored in the file
+  /** Top-left corner on the drafting table (cm, y up). */
+  x: number;
+  y: number;
+  hidden?: boolean;
+}
+
 export interface GarmentProject {
   name: string;
   panels: PatternPanel[];
@@ -125,4 +140,7 @@ export interface GarmentProject {
   selectedPanelId: string | null;
   avatarGender?: 'female' | 'male';
   measurements?: AvatarMeasurements;
+  reference?: SheetReference;
+  /** The PDF of `reference` as a data URL. Only in saved project files, never in the autosave. */
+  referenceFile?: string;
 }

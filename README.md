@@ -44,6 +44,8 @@ Four modes (keys `1` to `4`): **Pattern** (fullscreen 2D), **Fit** (2D next to 3
 
 All colours, fonts and sizes are in `src/theme.css`.
 
+**File > Import PDF to draft over** shows a page of a PDF pattern behind the pieces. With the **PDF sheet** tool (`R`), draw a line over a length written on the sheet and enter that length to size the sheet. The pieces keep their size. The PDF stays on the device and is included in saved project files.
+
 ## Local Development
 
 ```bash
@@ -60,6 +62,7 @@ npm run build
 
 ## Acknowledgements & License
 
+- PDF pages are read with [PDF.js](https://github.com/mozilla/pdf.js) (Apache License 2.0).
 - Pretrained neural optimizer weights (`public/weights.bin`) and analytical cloth energy formulation are adapted from [Neural Deformable Optimizer (NeDO)](https://github.com/zhojyu/nedo) by Jingyu Zhou, Chenyang Zhou, Junjie Cao, Miles Macklin, and Anka He Chen (Apache License 2.0).
 - Realistic female & male full-body avatar meshes (`public/avatars/*.bin`, `*.sdf`) are baked from the [MakeHuman / MPFB2](https://github.com/makehumancommunity/mpfb2) base mesh and macrodetail targets (CC0 1.0 Public Domain).
 - Licensed under the [Apache License 2.0](LICENSE).

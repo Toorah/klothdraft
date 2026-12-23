@@ -3,8 +3,8 @@
 // Dropdown Menus, Project Storage, and 3D WebGPU NeDO Solver
 // Changed from upstream Atelier 3D: Seam Colours toggle; snapping and linked mirrored pieces; separate workspace modes;
 // messages shown in any mode; pen and finger controls; piece actions in ActionBar.ts; fabric library shared by all
-// open projects.
-import type { AvatarMeasurements, FabricPreset, GarmentProject, PatternPanel, PlacementZone } from './types';
+// open projects; PDF sheet to draft over.
+import type { AvatarMeasurements, FabricPreset, GarmentProject, PatternPanel, PlacementZone, SheetReference } from './types';
 import { createBodiceALineDress, createSimpleTop } from './pattern/presets';
 import { exportPanelsToSvg, importSvgToPanels } from './pattern/svgIO';
 import { exportPanelsToPdf, planPdfTiles, type PaperFormat } from './pattern/pdfExport';
@@ -21,6 +21,7 @@ import {
 import { FabricPanel } from './ui/FabricPanel';
 import { ActionBar } from './ui/ActionBar';
 import { AvatarPanel } from './ui/AvatarPanel';
+import { pageSize } from './ui/SheetLayer';
 import { PatternEditor2D, type EditorTool } from './ui/PatternEditor2D';
 import { getDefaultMeasurements, measurementScales, type AvatarGender } from './sim/avatar';
 import { loadAvatar, type LoadedAvatar } from './sim/avatarLoader';
@@ -28,6 +29,7 @@ import { computeSkinMatrices, evaluateSkeletalClip } from './sim/skeleton';
 import { NedoSolver, type NedoShaderBundle } from './sim/NedoSolver';
 import { Viewport3D } from './sim/Viewport3D';
 import type { FigureFinishId, StudioSceneId } from './sim/studioScenes';
+import { blobToDataUrl, dataUrlToBlob, getPdf, prunePdfs, putPdf } from './project/pdfStore';
 import { loadAutosave, parseProjectJson, saveAutosave, serializeProject } from './project/storage';
 
 interface GarmentTab {
@@ -44,6 +46,7 @@ function snapshotPatternState(project: GarmentProject): string {
     panels: project.panels,
     seams: project.seams,
     selectedPanelId: project.selectedPanelId,
+    reference: project.reference,
   });
 }
 
@@ -52,10 +55,12 @@ function applyPatternSnapshot(project: GarmentProject, snap: string): void {
     panels: PatternPanel[];
     seams: GarmentProject['seams'];
     selectedPanelId: string | null;
+    reference?: SheetReference;
   };
   project.panels = parsed.panels;
   project.seams = parsed.seams;
   project.selectedPanelId = parsed.selectedPanelId;
+  project.reference = parsed.reference;
 }
 
 async function fetchText(url: string): Promise<string> {
@@ -176,6 +181,8 @@ async function main(): Promise<void> {
     }
   };
   const saved = loadAutosave();
+  // Files of projects that were closed or replaced before this visit.
+  prunePdfs(saved?.reference?.fileId).catch((err) => console.error('PDF storage:', err));
   let initialProject: GarmentProject;
   if (saved) {
     const known = library.length;
@@ -437,7 +444,9 @@ async function main(): Promise<void> {
   function syncUI(): void {
     const project = getProject();
     const sel = project.panels.find((p) => p.id === project.selectedPanelId) ?? null;
-    editor2d.setData(project.panels, project.seams, project.fabrics, project.selectedPanelId);
+    editor2d.setData(project.panels, project.seams, project.fabrics, project.selectedPanelId, project.reference ?? null);
+    document.getElementById('btn-sheet')!.hidden = !project.reference;
+    if (!project.reference && editor2d.activeTool === 'sheet') setTool('select');
     avatarPanel.render(avatarGender, measurements);
     fabricPanel.render(library, new Set(fabricTargets().map((p) => p.fabricId)), sel?.name ?? null, project.panels.length);
     renderTabs();
@@ -555,6 +564,17 @@ async function main(): Promise<void> {
       redoBtn.disabled = getActiveTab().redoStack.length === 0;
     },
     onIgnoredTap: showFingerTip,
+    onResizeSheet(sheet) {
+      const before = getProject().reference!.scale;
+      changeSheet(sheet);
+      hideNotice();
+      // A big change can push the sheet out of view.
+      if (sheet.scale > before * 1.5 || sheet.scale < before / 1.5) editor2d.fitToView();
+    },
+    onSheetError(error) {
+      console.error('PDF sheet:', error);
+      showNotice('The PDF sheet of this project could not be shown. Import the PDF again.');
+    },
     onSelectPanel(panelId) {
       getProject().selectedPanelId = panelId;
       syncUI();
@@ -578,6 +598,10 @@ async function main(): Promise<void> {
       const sel = project.panels.find((p) => p.id === project.selectedPanelId);
       if (sel) insertPanelCopy(sel);
     },
+    onSheetPage: (page) => void showSheetPage(page),
+    onSheetHidden: (hidden) => changeSheet({ ...getProject().reference!, hidden }),
+    onSheetRemove: () => changeSheet(undefined),
+    onSheetSizeRejected: () => showNotice('Enter the length of the line as a number above zero.'),
   });
   setFingerEdits(localStorage.getItem(FINGER_KEY) === '1');
 
@@ -729,6 +753,81 @@ async function main(): Promise<void> {
     svgInput.value = '';
   });
 
+  // PDF sheet behind the pieces
+  function changeSheet(sheet: SheetReference | undefined): void {
+    pushUndoState();
+    getProject().reference = sheet;
+    syncUI();
+    scheduleAutosave();
+  }
+
+  async function showSheetPage(page: number): Promise<void> {
+    const sheet = getProject().reference!;
+    try {
+      const file = await getPdf(sheet.fileId);
+      if (!file) throw new Error('The PDF is no longer stored on this device');
+      const size = await readPdfPage(file, page);
+      if (getProject().reference === sheet) changeSheet({ ...sheet, ...size, page });
+    } catch (err) {
+      console.error('PDF page:', err);
+      showNotice('That page of the PDF could not be read.');
+    }
+  }
+
+  async function readPdfPage(file: Blob, page: number) {
+    const { openPdf } = await import('./ui/pdfDocument');
+    const doc = await openPdf(file);
+    try {
+      return { ...(await pageSize(doc, page)), pageCount: doc.numPages };
+    } finally {
+      void doc.loadingTask.destroy();
+    }
+  }
+
+  const pdfInput = document.getElementById('pdf-file-input') as HTMLInputElement;
+  document.getElementById('mi-import-pdf')!.addEventListener('click', () => {
+    closeMenus();
+    pdfInput.click();
+  });
+  pdfInput.addEventListener('change', async () => {
+    const file = pdfInput.files?.[0];
+    pdfInput.value = '';
+    if (!file) return;
+    const project = getProject();
+    let page: Awaited<ReturnType<typeof readPdfPage>>;
+    try {
+      page = await readPdfPage(file, 1);
+    } catch (err) {
+      console.error('PDF import:', err);
+      const locked = err instanceof Error && err.name === 'PasswordException';
+      showNotice(locked ? 'That PDF needs a password. Import a copy without one.' : 'That file could not be read as a PDF.');
+      return;
+    }
+    let fileId: string;
+    try {
+      fileId = await putPdf(file);
+    } catch (err) {
+      console.error('PDF storage:', err);
+      showNotice('This device could not store the PDF. Its browser storage may be full.');
+      return;
+    }
+    if (getProject() !== project) return;
+    const points = project.panels.flatMap((p) => p.points.map((pt) => ({ x: pt.x + p.canvasOffset.x, y: pt.y + p.canvasOffset.y })));
+    changeSheet({
+      fileId,
+      name: file.name,
+      page: 1,
+      ...page,
+      scale: 1,
+      // To the right of the pieces, level with their top.
+      x: points.length > 0 ? Math.max(...points.map((p) => p.x)) + 12 : 0,
+      y: points.length > 0 ? Math.max(...points.map((p) => p.y)) : 0,
+    });
+    if (mode !== 'pattern') setMode('pattern');
+    setTool('sheet');
+    requestAnimationFrame(() => editor2d.fitToView());
+  });
+
   document.getElementById('mi-export-svg')!.addEventListener('click', () => {
     closeMenus();
     const project = getProject();
@@ -802,6 +901,15 @@ async function main(): Promise<void> {
     if (!file) return;
     const parsed = parseProjectJson(await file.text());
     if (parsed) {
+      const { reference, referenceFile } = parsed;
+      delete parsed.referenceFile;
+      if (reference && referenceFile) {
+        try {
+          reference.fileId = await putPdf(await dataUrlToBlob(referenceFile));
+        } catch (err) {
+          console.error('PDF storage:', err); // the sheet then reports itself missing
+        }
+      }
       openNewTab(parsed);
     } else {
       showError('That file is not a saved project.');
@@ -809,13 +917,24 @@ async function main(): Promise<void> {
     projInput.value = '';
   });
 
-  document.getElementById('mi-save-proj')!.addEventListener('click', () => {
+  document.getElementById('mi-save-proj')!.addEventListener('click', async () => {
     closeMenus();
     const project = getProject();
     project.avatarGender = avatarGender;
     project.measurements = measurements;
     const slug = project.name.toLowerCase().replace(/[^a-z0-9]+/g, '-');
-    downloadText(`${slug || 'garment'}.atelier.json`, serializeProject(project), 'application/json');
+    let referenceFile: string | undefined;
+    if (project.reference) {
+      try {
+        const file = await getPdf(project.reference.fileId);
+        if (!file) throw new Error('The PDF is no longer stored on this device');
+        referenceFile = await blobToDataUrl(file);
+      } catch (err) {
+        console.error('PDF storage:', err);
+        showNotice('The project was saved without its PDF sheet, which could not be read.');
+      }
+    }
+    downloadText(`${slug || 'garment'}.atelier.json`, serializeProject({ ...project, referenceFile }), 'application/json');
   });
 
   document.getElementById('mi-snapshot')!.addEventListener('click', () => {
@@ -878,12 +997,12 @@ async function main(): Promise<void> {
 
   // 2D Tool segmented buttons
   const toolGroup = document.getElementById('tool-group')!;
-  const setTool = (tool: EditorTool) => {
+  function setTool(tool: EditorTool): void {
     editor2d.setTool(tool);
     toolGroup.querySelectorAll<HTMLButtonElement>('button[data-tool]').forEach((b) => {
       setToggle(b, b.dataset.tool === tool);
     });
-  };
+  }
   toolGroup.addEventListener('click', (e) => {
     const btn = (e.target as HTMLElement).closest<HTMLButtonElement>('button[data-tool]');
     if (btn?.dataset.tool) setTool(btn.dataset.tool as EditorTool);
@@ -1008,6 +1127,7 @@ async function main(): Promise<void> {
     else if (e.key === 'v' || e.key === 'V') setTool('select');
     else if (e.key === 'p' || e.key === 'P') setTool('draw');
     else if (e.key === 's' || e.key === 'S') setTool('seam');
+    else if ((e.key === 'r' || e.key === 'R') && getProject().reference) setTool('sheet');
     else if (e.key === 'm' || e.key === 'M') toggleSymmetry();
     else if (e.key === 'l' || e.key === 'L') toggleMirrorPair();
     else if (e.key === 'n' || e.key === 'N') toggleSnapping();

@@ -1,13 +1,16 @@
 // Changed from upstream Atelier 3D: two-finger pan/pinch; touch taps act on release; seam colours moved to seamColors.ts;
 // reverse button for sewn edges; optional snapping; linked mirrored pieces; colours and font come from theme.css;
-// hints moved out of the canvas; finger and pen rules; selectable edges; public actions for ActionBar.ts.
-import type { FabricPreset, PatternPanel, PatternPoint, PlacementZone, Seam, Vec2 } from '../types';
+// hints moved out of the canvas; finger and pen rules; selectable edges; public actions for ActionBar.ts;
+// PDF sheet behind the pieces, sized with a reference line.
+import type { FabricPreset, PatternPanel, PatternPoint, PlacementZone, Seam, SheetReference, Vec2 } from '../types';
 import { findTwin, mirrorEdge, mirrorPoints, placeTwin, syncTwin } from '../pattern/mirrorLink';
+import { scaleSheetToLine, sheetSize, CM_PER_POINT } from '../pattern/reference';
 import { seamColor } from '../pattern/seamColors';
+import { SheetLayer } from './SheetLayer';
 import { themeValue } from './theme';
 import { TouchPinch, type ClientPoint } from './touchPinch';
 
-export type EditorTool = 'select' | 'draw' | 'seam';
+export type EditorTool = 'select' | 'draw' | 'seam' | 'sheet';
 
 export interface PatternEditorCallbacks {
   onSelectPanel(panelId: string | null): void;
@@ -16,6 +19,9 @@ export interface PatternEditorCallbacks {
   onContext(context: EditorContext): void;
   /** A finger tapped the canvas while fingers only move the view. */
   onIgnoredTap(): void;
+  /** The sheet was resized with a reference line. */
+  onResizeSheet(sheet: SheetReference): void;
+  onSheetError(error: unknown): void;
 }
 
 /** What is picked in the editor, for the action bar. */
@@ -27,6 +33,8 @@ export interface EditorContext {
   point: { curved: boolean; canDelete: boolean } | null;
   edge: { curved: boolean; length: string } | null;
   seam: { picked: number; other: number; sewn: boolean; multi: boolean };
+  /** `line` is the length of the finished reference line in cm, `started` is true once it has a first point. */
+  sheet: { size: string; page: number; pageCount: number; hidden: boolean; started: boolean; line: number | null } | null;
 }
 
 /* -------------------------------------------------------------------------- */
@@ -127,7 +135,12 @@ interface Bounds {
   maxY: number;
 }
 
-type DragState = NoDrag | TapDrag | PanDrag | VertexDrag | HandleDrag | PanelDrag;
+/** The end of the reference line follows the pointer. */
+interface LineDrag {
+  kind: 'line';
+}
+
+type DragState = NoDrag | TapDrag | LineDrag | PanDrag | VertexDrag | HandleDrag | PanelDrag;
 
 const RULER_TOP = 24;
 const RULER_LEFT = 40;
@@ -447,12 +460,17 @@ export class PatternEditor2D {
   private mirrorPairMode = false;
   private snapping = false;
   private snap: Snap | null = null;
+  private sheet: SheetReference | null = null;
+  private readonly sheetLayer: SheetLayer;
+  /** Reference line on the sheet: no points, a start, or both ends. */
+  private sheetLine: Vec2[] = [];
   private edgeLabelHits: EdgeLabelHit[] = [];
   private activeLengthInput: HTMLInputElement | null = null;
 
   constructor(container: HTMLElement, callbacks: PatternEditorCallbacks) {
     this.container = container;
     this.callbacks = callbacks;
+    this.sheetLayer = new SheetLayer(() => this.requestRender(), callbacks.onSheetError);
 
     this.adjustedContainerPosition = window.getComputedStyle(container).position === 'static';
     if (this.adjustedContainerPosition) {
@@ -516,6 +534,7 @@ export class PatternEditor2D {
     seams: Seam[],
     fabrics: FabricPreset[],
     selectedPanelId: string | null,
+    sheet: SheetReference | null,
   ): void {
     if (this.destroyed) return;
 
@@ -528,6 +547,10 @@ export class PatternEditor2D {
       selectedPanelId && this.panels.some((panel) => panel.id === selectedPanelId)
         ? selectedPanelId
         : null;
+
+    this.sheet = sheet;
+    this.sheetLayer.show(sheet);
+    this.sheetLine = [];
 
     this.nextPanelNumber = nextPanelNumberFor(this.panels);
     this.draftPoints = [];
@@ -547,10 +570,15 @@ export class PatternEditor2D {
     this.requestRender();
   }
 
+  public get activeTool(): EditorTool {
+    return this.tool;
+  }
+
   public setTool(tool: EditorTool): void {
     if (this.destroyed || this.tool === tool) return;
     this.tool = tool;
     this.multiEdge = false;
+    this.sheetLine = [];
     this.draftPoints = [];
     this.pendingSeam = null;
     this.hoverEdge = null;
@@ -718,7 +746,9 @@ export class PatternEditor2D {
 
   /** Drop the outline or edges being picked, or the selection if there are none. */
   public cancel(): void {
-    if (this.draftPoints.length > 0) {
+    if (this.tool === 'sheet') {
+      this.sheetLine = [];
+    } else if (this.draftPoints.length > 0) {
       this.draftPoints = [];
     } else if (this.pendingSeam || this.pendingSeamB) {
       this.pendingSeam = null;
@@ -728,6 +758,15 @@ export class PatternEditor2D {
     }
     this.hoverEdge = null;
     this.requestRender();
+  }
+
+  /** Resize the sheet so the reference line on it becomes `lengthCm` long. Returns false if it cannot. */
+  public setSheetLineLength(lengthCm: number): boolean {
+    const [a, b] = this.sheetLine;
+    const sheet = this.sheet && a && b && scaleSheetToLine(this.sheet, a, b, lengthCm);
+    if (!sheet) return false;
+    this.callbacks.onResizeSheet(sheet);
+    return true;
   }
 
   public setMultiEdge(enabled: boolean): void {
@@ -840,7 +879,26 @@ export class PatternEditor2D {
         sewn: this.pickedSeams().length > 0,
         multi: this.multiEdge,
       },
+      sheet: this.sheetContext(),
     };
+  }
+
+  private sheetContext(): EditorContext['sheet'] {
+    if (!this.sheet) return null;
+    const { width, height } = sheetSize(this.sheet);
+    return {
+      size: `${width.toFixed(1)} × ${height.toFixed(1)} cm`,
+      page: this.sheet.page,
+      pageCount: this.sheet.pageCount,
+      hidden: this.sheet.hidden ?? false,
+      started: this.sheetLine.length > 0,
+      line: this.finishedSheetLineLength(),
+    };
+  }
+
+  private finishedSheetLineLength(): number | null {
+    const [a, b] = this.sheetLine;
+    return a && b && this.drag.kind !== 'line' ? distance(a, b) : null;
   }
 
   public undoDraftPoint(): boolean {
@@ -884,6 +942,7 @@ export class PatternEditor2D {
     }
 
     this.resizeObserver?.disconnect();
+    this.sheetLayer.destroy();
     this.canvas.removeEventListener('pointerdown', this.handlePointerDown);
     this.canvas.removeEventListener('pointermove', this.handlePointerMove);
     this.canvas.removeEventListener('pointerup', this.handlePointerUp);
@@ -977,6 +1036,11 @@ export class PatternEditor2D {
     ctx.fillRect(0, 0, width, height);
 
     this.drawGrid(ctx, width, height);
+    if (this.sheet && !this.sheet.hidden) {
+      const scale = this.sheet.scale * CM_PER_POINT * this.scale;
+      const { x, y } = this.screenOf(this.sheet);
+      this.sheetLayer.draw(ctx, { x, y, scale, width, height, dpr: this.dpr });
+    }
 
     for (const panel of this.panels) {
       this.drawPanelBase(ctx, panel);
@@ -989,6 +1053,7 @@ export class PatternEditor2D {
     if (this.tool === 'draw') this.snap = this.pointerScreen && this.snapDraft(this.pointerScreen);
     else if (this.drag.kind === 'none') this.snap = null;
     this.drawDraft(ctx);
+    this.drawSheetLine(ctx);
     this.drawSnap(ctx);
     this.drawRulers(ctx, width, height);
     this.drawHud(ctx, width, height);
@@ -1912,6 +1977,43 @@ export class PatternEditor2D {
     return this.snapWorld(this.screenToWorld(position.x, position.y), this.draftPoints, []);
   }
 
+  private drawSheetLine(ctx: CanvasRenderingContext2D): void {
+    const start = this.sheetLine[0];
+    if (!start) return;
+    const a = this.screenOf(start);
+    const end = this.sheetLine[1];
+    const b = end ? this.screenOf(end) : this.pointerScreen;
+
+    ctx.save();
+    ctx.strokeStyle = themeValue('draft-pick');
+    ctx.lineWidth = 1.5;
+    if (b) {
+      ctx.setLineDash(end ? [] : [6, 4]);
+      ctx.beginPath();
+      ctx.moveTo(a.x, a.y);
+      ctx.lineTo(b.x, b.y);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+    // Open crosses, so the point being measured stays visible.
+    for (const p of end && b ? [a, b] : [a]) {
+      ctx.beginPath();
+      for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as const) {
+        ctx.moveTo(p.x + dx * 4, p.y + dy * 4);
+        ctx.lineTo(p.x + dx * 12, p.y + dy * 12);
+      }
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  private addSheetLinePoint(position: ScreenPoint): void {
+    if (!this.sheet || this.sheet.hidden) return;
+    const point = this.screenToWorld(position.x, position.y);
+    this.sheetLine = this.sheetLine.length === 1 ? [this.sheetLine[0]!, point] : [point];
+    this.requestRender();
+  }
+
   private drawSnap(ctx: CanvasRenderingContext2D): void {
     if (!this.snap) return;
     const p = this.screenOf(this.snap);
@@ -2105,6 +2207,12 @@ export class PatternEditor2D {
           include(wx + point.inHandle.x, wy + point.inHandle.y);
         }
       }
+    }
+
+    if (this.sheet && !this.sheet.hidden) {
+      const { width, height } = sheetSize(this.sheet);
+      include(this.sheet.x, this.sheet.y);
+      include(this.sheet.x + width, this.sheet.y - height);
     }
 
     if (!Number.isFinite(minX) || !Number.isFinite(maxX) || !Number.isFinite(minY) || !Number.isFinite(maxY)) {
@@ -2320,6 +2428,12 @@ export class PatternEditor2D {
     }
     if (this.tool === 'draw') {
       this.handleDrawClick(position);
+      return;
+    }
+    if (this.tool === 'sheet') {
+      this.addSheetLinePoint(position);
+      this.capturePointer(event);
+      this.drag = { kind: 'line' };
       return;
     }
     if (this.tool === 'seam') {
@@ -3003,6 +3117,17 @@ export class PatternEditor2D {
       if (travel < (DRAG_START[event.pointerType] ?? 0)) return;
     }
 
+    if (this.drag.kind === 'line') {
+      const start = this.sheetLine[0];
+      const travel = pressedAt ? Math.hypot(position.x - pressedAt.x, position.y - pressedAt.y) : Infinity;
+      // Either drag the line in one go, or tap its two ends and zoom in between.
+      if (start && (this.sheetLine.length === 2 || travel >= (DRAG_START[event.pointerType] ?? 0))) {
+        this.sheetLine = [start, this.screenToWorld(position.x, position.y)];
+      }
+      this.requestRender();
+      return;
+    }
+
     if (this.drag.kind === 'pan') {
       const dx = position.x - this.drag.startX;
       const dy = position.y - this.drag.startY;
@@ -3159,6 +3284,7 @@ export class PatternEditor2D {
     if (drag.kind === 'tap') {
       if (drag.label) this.openEdgeLengthEditor(drag.label);
       else if (this.tool === 'draw') this.handleDrawClick(position);
+      else if (this.tool === 'sheet') this.addSheetLinePoint(position);
       else if (this.tool === 'seam') this.handleSeamClick(position, event.shiftKey);
     }
     this.hoverEdge =
