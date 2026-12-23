@@ -5,38 +5,70 @@ input[type="range"] { width: 100%; height: calc(var(--control) * 0.75); margin: 
 .measure-note { color: var(--draft-pick); font-size: var(--text-s); line-height: 1.4; }
 .measure-note:empty { display: none; }
 
-.a3d-fabric-panel { font-size: var(--text-m); line-height: 1.4; user-select: none; }
-.a3d-fabric-header { margin-bottom: 12px; }
-.a3d-fabric-target { display: flex; gap: 6px; margin-top: 4px; }
-.a3d-fabric-target__label { color: var(--muted); }
-.a3d-fabric-target__name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.a3d-fabric-hint { margin-bottom: 12px; color: var(--muted); }
+/* Fabric manager */
+#fabric-panel-host { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; line-height: 1.4; }
+#fabric-panel-host h3 { margin-top: 8px; font-size: var(--text-m); font-weight: 600; }
+.fabric-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.fabric-title { overflow-wrap: anywhere; }
+.fabric-hint { color: var(--muted); }
+.fabric-hint strong { color: var(--text); font-weight: 600; overflow-wrap: anywhere; }
 
-.a3d-fabric-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
-.a3d-fabric-swatch {
+.fabric-list { list-style: none; }
+.fabric-row { display: flex; align-items: center; border-bottom: 1px solid var(--border); }
+.fabric-row.worn { background: var(--accent-bg); }
+.fabric-use {
   display: flex;
-  flex-direction: column;
-  justify-content: flex-end;
-  min-height: 84px;
-  overflow: hidden;
-  border: 1px solid var(--border-strong);
-  border-radius: var(--radius);
-  color: var(--text);
+  align-items: center;
+  gap: 12px;
+  flex: 1;
+  min-width: 0;
+  min-height: calc(var(--control) + 12px);
+  padding: 6px 8px;
+  border: none;
+  background: none;
+  color: inherit;
   font: inherit;
   text-align: left;
   cursor: pointer;
+  touch-action: manipulation;
 }
-.a3d-fabric-swatch.is-active { outline: 2px solid var(--accent); outline-offset: 1px; }
-.a3d-fabric-swatch__meta { display: block; width: 100%; padding: 6px 8px; background: var(--surface-2); }
-.a3d-fabric-swatch__name { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.a3d-fabric-swatch__sub { display: block; color: var(--muted); font-size: var(--text-s); }
+.fabric-use:hover { background: var(--surface-2); }
+.fabric-row.worn .fabric-use:hover { background: none; }
+.fabric-use:disabled { cursor: default; }
+.fabric-chip {
+  flex: none;
+  width: 36px;
+  height: 36px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  background-position: center;
+  background-size: cover;
+}
+.fabric-text { flex: 1; min-width: 0; }
+.fabric-name, .fabric-sub { display: block; }
+.fabric-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fabric-sub { color: var(--muted); font-size: var(--text-s); }
+.fabric-check { color: var(--accent); }
 
-.a3d-fabric-active { display: grid; gap: 12px; margin-top: 20px; padding-top: 16px; border-top: 1px solid var(--border); }
-.a3d-fabric-active__name { font-weight: 600; }
-.a3d-fabric-active__desc { margin-top: 2px; color: var(--muted); }
-.a3d-fabric-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
-.a3d-fabric-color__input {
-  width: 64px;
+.fabric-use-row { display: flex; align-items: center; gap: 8px; min-width: 0; overflow-wrap: anywhere; }
+.fabric-use-row:empty { display: none; }
+.fabric-use-row .btn { flex: 1; min-width: 0; white-space: normal; }
+.fabric-form { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; min-width: 0; border: none; }
+.fabric-form:disabled { color: var(--muted); }
+.fabric-form:disabled input { cursor: default; }
+.fabric-form input[type="text"] {
+  flex: 1;
+  min-width: 0;
+  min-height: var(--control);
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface-2);
+  color: var(--text);
+  font: inherit;
+}
+.fabric-form input[type="color"] {
+  width: 84px;
   height: var(--control);
   padding: 2px;
   border: 1px solid var(--border-strong);
@@ -44,10 +76,11 @@ input[type="range"] { width: 100%; height: calc(var(--control) * 0.75); margin: 
   background: none;
   cursor: pointer;
 }
-.a3d-fabric-texture { display: flex; gap: 6px; }
-.a3d-fabric-file { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
-.a3d-fabric-file:focus-visible + .btn { outline: 2px solid var(--accent); outline-offset: 2px; }
-.a3d-fabric-sliders { display: grid; gap: 12px; }
-.a3d-fabric-slider__head { display: flex; justify-content: space-between; gap: 8px; }
-.a3d-fabric-slider__value { color: var(--muted); font-variant-numeric: tabular-nums; }
-.a3d-fabric-empty { grid-column: 1 / -1; color: var(--muted); }
+.fabric-photo { position: relative; display: flex; align-items: center; gap: 6px; }
+.fabric-file { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
+.fabric-file:focus-visible + .btn { outline: 2px solid var(--accent); outline-offset: 2px; }
+.fabric-feel, .fabric-ends { display: flex; justify-content: space-between; gap: 8px; }
+.fabric-feel output { color: var(--muted); font-variant-numeric: tabular-nums; }
+.fabric-ends { color: var(--muted); font-size: var(--text-s); }
+.fabric-end-actions { display: flex; justify-content: space-between; gap: 8px; margin-top: 8px; padding-top: 16px; border-top: 1px solid var(--border); }
+.btn.danger { color: var(--danger); }

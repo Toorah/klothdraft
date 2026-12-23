@@ -1,4 +1,4 @@
-// Changed from upstream Atelier 3D: reads the mirrorId of linked mirrored pieces.
+// Changed from upstream Atelier 3D: reads the mirrorId of linked mirrored pieces; saves only the added fabrics a project uses.
 // Local autosave persistence for Atelier 3D garment projects.
 //
 // The on-disk format is a plain GarmentProject with a top-level `version`
@@ -17,6 +17,7 @@ import type {
   Vec2,
   Vec3,
 } from '../types';
+import { isBuiltInFabric } from '../fabric/presets';
 
 export const STORAGE_KEY = 'atelier3d.autosave.v2';
 
@@ -174,7 +175,7 @@ function parseSeam(value: unknown): Seam | null {
   };
 }
 
-function parseFabric(value: unknown): FabricPreset | null {
+export function parseFabric(value: unknown): FabricPreset | null {
   if (!isRecord(value)) return null;
 
   const { id, name, description } = value;
@@ -319,9 +320,12 @@ function parseProject(value: unknown): GarmentProject | null {
 /**
  * Serialize a project to the pretty-printed autosave format.
  * The document is a plain GarmentProject plus a top-level `version` marker.
+ * Fabrics added on this device are included only when a piece uses them.
  */
 export function serializeProject(project: GarmentProject): string {
-  return JSON.stringify({ ...project, version: PROJECT_VERSION }, null, 2);
+  const used = new Set(project.panels.map((panel) => panel.fabricId));
+  const fabrics = project.fabrics.filter((fabric) => isBuiltInFabric(fabric.id) || used.has(fabric.id));
+  return JSON.stringify({ ...project, fabrics, version: PROJECT_VERSION }, null, 2);
 }
 
 /**
@@ -347,7 +351,7 @@ export function parseProjectJson(jsonText: string): GarmentProject | null {
   }
 }
 
-function getLocalStorage(): Storage | null {
+export function getLocalStorage(): Storage | null {
   try {
     if (typeof localStorage === 'undefined') return null;
     return localStorage;

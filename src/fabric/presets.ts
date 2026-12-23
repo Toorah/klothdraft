@@ -1,3 +1,4 @@
+// Changed from upstream Atelier 3D: isBuiltInFabric.
 import type { FabricPreset } from '../types';
 
 /**
@@ -137,6 +138,10 @@ export const DEFAULT_FABRICS: FabricPreset[] = [
     weaveScale: 8,
   },
 ];
+
+export function isBuiltInFabric(id: string): boolean {
+  return DEFAULT_FABRICS.some((fabric) => fabric.id === id);
+}
 
 function clamp01(value: number): number {
   if (!Number.isFinite(value)) return 0;
