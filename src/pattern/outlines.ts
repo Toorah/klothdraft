@@ -1,6 +1,7 @@
 // Finds closed outlines among the lines of a reference, and turns them into the points of a piece.
 import type { PatternPoint, Vec2 } from '../types';
 import { cubicAt, fitCurve, splitCubic, type Cubic } from './curveFit';
+import { linkAlignedHandles } from './pointType';
 
 /** One line as drawn in the file: connected straight or curved segments. */
 export type LinePath = Cubic[];
@@ -201,6 +202,7 @@ export function outlinePoints(outline: Outline, toCm: (p: Vec2) => Vec2): Patter
     const point: PatternPoint = { ...at };
     if (!isStraight(curve)) point.outHandle = { x: curve[1].x - at.x, y: curve[1].y - at.y };
     if (!isStraight(before)) point.inHandle = { x: before[2].x - at.x, y: before[2].y - at.y };
+    linkAlignedHandles(point);
     return point;
   });
 }

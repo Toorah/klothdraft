@@ -7,6 +7,8 @@ export type PointType = 'corner' | 'free' | 'smooth' | 'symmetric';
 /** Handle length of a new curve, as a share of the distance to the neighbouring point. */
 const NEW_HANDLE = 0.28;
 const MIN_LENGTH = 1e-3; // cm
+/** Handles within 1 degree of one line count as smooth. */
+const ALIGNED = Math.cos(Math.PI / 180);
 
 const length = (v: Vec2 | undefined): number => (v ? Math.hypot(v.x, v.y) : 0);
 
@@ -60,6 +62,14 @@ export function setPointType(points: PatternPoint[], index: number, type: PointT
   point.outHandle = { x: (along.x / size) * outLength, y: (along.y / size) * outLength };
   if (type === 'free') delete point.handleType;
   else point.handleType = type;
+}
+
+/** For a new curve: handles that lie in one line stay so when they are moved later, others are free. */
+export function linkAlignedHandles(point: PatternPoint): void {
+  const { inHandle: a, outHandle: b } = point;
+  const size = length(a) * length(b);
+  if (a && b && size > 0 && a.x * b.x + a.y * b.y <= -ALIGNED * size) point.handleType = 'smooth';
+  else delete point.handleType;
 }
 
 /** Move one handle; the other one follows as the type of the point asks. */

@@ -3,6 +3,7 @@
 import type { EdgeMarks, PatternPoint, Vec2 } from '../types';
 import { cubicAt, fitOne, solveLinear, splitCubic, type Cubic } from './curveFit';
 import { dartShape, edgePath, nearestFraction, pointOn, sewnDarts, type EdgePath } from './marks';
+import { linkAlignedHandles } from './pointType';
 
 /** How far the curve may pass from a guide point (cm). */
 const TOLERANCE = 0.1;
@@ -172,7 +173,7 @@ export function replaceEdges(
     if (i < curves.length - 1) outline.push(after);
   });
   outline.push(...rest);
-  for (const point of [first, ...outline.slice(1, curves.length + 1)]) matchType(point);
+  for (const point of [first, ...outline.slice(1, curves.length + 1)]) linkAlignedHandles(point);
   const edgeMap = (edge: number): number | null => {
     const steps = (edge - from + count) % count;
     if (steps < replaced) return replaced === curves.length ? steps : null;
@@ -259,11 +260,4 @@ function isStraight([a, b, c, d]: Cubic): boolean {
   const chord = sub(d, a);
   const off = (p: Vec2) => Math.abs(chord.x * (p.y - a.y) - chord.y * (p.x - a.x)) / (size(chord) || 1);
   return off(b) < 1e-4 && off(c) < 1e-4;
-}
-
-/** Handles in one line stay in one line when they are moved later; others are free. */
-function matchType(point: PatternPoint): void {
-  const { inHandle, outHandle } = point;
-  if (inHandle && outHandle && cosBetween(inHandle, outHandle) < -0.99999) point.handleType = 'smooth';
-  else delete point.handleType;
 }

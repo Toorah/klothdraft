@@ -101,6 +101,16 @@ describe('outlinePoints', () => {
     }
   });
 
+  it('makes points inside a curve smooth and leaves corners free', () => {
+    const circle = make(polyline(...arc(0, 2 * Math.PI, 10, 90)));
+    expect(circle.every((q) => q.handleType === 'smooth')).toBe(true);
+    // Two arcs that meet at a right angle.
+    const lens = make(polyline(...arc(0, Math.PI / 2, 10, 24), ...arc(0, Math.PI / 2, 10, 24).map((q) => p(10 - q.x, 10 - q.y))));
+    const corner = lens.find((q) => Math.hypot(q.x - 10, q.y) < 0.01)!;
+    expect(corner.inHandle && corner.outHandle).toBeTruthy();
+    expect(corner.handleType).toBeUndefined();
+  });
+
   it('turns a curve made of many short lines into one curved edge', () => {
     const points = make(polyline(p(0, 0), ...arc(0, Math.PI / 2, 10, 24), p(0, 0)));
     expect(points).toHaveLength(3);

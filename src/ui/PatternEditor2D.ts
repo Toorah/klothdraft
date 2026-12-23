@@ -1371,6 +1371,7 @@ export class PatternEditor2D {
         const point: PatternPoint = { x: round(source.x), y: round(source.y) };
         if (source.inHandle) point.inHandle = { x: round(source.inHandle.x), y: round(source.inHandle.y) };
         if (source.outHandle) point.outHandle = { x: round(source.outHandle.x), y: round(source.outHandle.y) };
+        if (source.handleType) point.handleType = source.handleType;
         return point;
       });
       made.push(this.addPanel(points).id);
