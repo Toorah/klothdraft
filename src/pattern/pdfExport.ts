@@ -227,7 +227,7 @@ function buildPageStream(
   cmds.push('Q');
 
   // 2. Page header (outside printable area, top margin)
-  const headerText = `Atelier 3D  |  ${opts.projectName}  |  Page ${pageIndex + 1}/${totalPages} (Row ${tile.row + 1}, Col ${tile.col + 1})  |  1:1 Actual Size (Print at 100%)`;
+  const headerText = `${import.meta.env.VITE_APP_NAME}  |  ${opts.projectName}  |  Page ${pageIndex + 1}/${totalPages} (Row ${tile.row + 1}, Col ${tile.col + 1})  |  1:1 Actual Size (Print at 100%)`;
   cmds.push('BT');
   cmds.push('/F1 8 Tf 0.35 0.35 0.35 rg');
   cmds.push(`${fmt(m)} ${fmt(pageH - m + 8)} Td`);

@@ -1002,7 +1002,7 @@ async function main(): Promise<void> {
 
   document.getElementById('mi-snapshot')!.addEventListener('click', () => {
     closeMenus();
-    viewport?.requestSnapshot('atelier-3d-lookbook.png');
+    viewport?.requestSnapshot(`${import.meta.env.VITE_APP_NAME.toLowerCase()}-lookbook.png`);
   });
 
   // Pattern Menu actions

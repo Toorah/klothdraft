@@ -4,7 +4,10 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Atelier 3D</title>
+  <title>%VITE_APP_NAME%</title>
+  <link rel="icon" href="/icon.svg" type="image/svg+xml" />
+  <link rel="apple-touch-icon" href="/icon-180.png" />
+  <link rel="manifest" href="/manifest.json" />
   <script>
     // Before the first paint, so the page does not start in another design or layout.
     for (const option of ['design', 'appearance']) {
@@ -25,6 +28,7 @@
 </head>
 <body>
   <svg hidden>
+    <symbol id="i-logo" viewBox="0 0 100 100"><g stroke="none"><path d="M97 2 L60 57 Q58 60 54 60 L45 60 L42 42 Q66 26 97 2Z" fill="currentColor"/><path d="M11.5 58.5 H31 Q41 58.5 41 68 Q41 94.5 17 94.5 H11.5 Z" fill="none" stroke="currentColor" stroke-width="11" stroke-linejoin="round"/><g transform="matrix(1 0 0 -1 0 100)"><path d="M97 2 L60 57 Q58 60 54 60 L45 60 L42 42 Q66 26 97 2Z" fill="currentColor"/><path d="M11.5 58.5 H31 Q41 58.5 41 68 Q41 94.5 17 94.5 H11.5 Z" fill="none" stroke="currentColor" stroke-width="11" stroke-linejoin="round"/></g><circle cx="49" cy="50" r="12" fill="currentColor"/><circle cx="50" cy="50" r="4.6" style="fill: var(--surface)"/></g></symbol>
     <symbol id="i-select" viewBox="0 0 24 24"><path d="M6 3.5 18.5 12l-5.8 1.2L9.8 19z" /></symbol>
     <symbol id="i-draw" viewBox="0 0 24 24"><path d="M5 19 8 6l11 3-3 10z" /><circle cx="5" cy="19" r="1.8" /><circle cx="8" cy="6" r="1.8" /><circle cx="19" cy="9" r="1.8" /></symbol>
     <symbol id="i-line" viewBox="0 0 24 24"><path d="M5 3h14v18H5z" /><path d="M9 7v8h6V7" stroke-dasharray="2.5 2" /></symbol>
@@ -46,7 +50,7 @@
 
   <div id="app">
     <header class="topbar">
-      <span class="brand-name">Atelier 3D</span>
+      <span class="brand-name"><svg aria-hidden="true"><use href="#i-logo" /></svg><span>%VITE_APP_NAME%</span></span>
 
       <div class="dropdown">
         <button class="btn quiet menu-trigger" aria-expanded="false">File</button>

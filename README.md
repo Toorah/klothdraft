@@ -1,3 +1,7 @@
+# Klothdraft
+
+Working name. A sewing pattern app based on [Atelier 3D](https://github.com/AtelierForAll/Atelier3d) by AtelierForAll; the introduction below is theirs.
+
 ![Atelier 3D — Open-Source 3D Garment Studio](docs/atelier3d-header.png)
  
 > [!NOTE]
