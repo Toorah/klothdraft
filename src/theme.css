@@ -1,64 +1,112 @@
-/* All colours, fonts and sizes of the interface. Rebranding means editing this file only,
-   plus src/pattern/seamColors.ts if the background becomes light (its colours are too pale for that).
-   The --draft-* values colour the 2D canvas and are read by src/ui/theme.ts. */
-:root {
-  color-scheme: dark;
+/* All colours, fonts and sizes of the interface, except the seam colours in src/pattern/seamColors.ts.
+   Each design below lists its own colours as light-dark(light, dark); the rest is shared or mixed from them.
+   src/ui/theme.ts picks the design and gives the 2D canvas the --draft-* colours. */
+@import '@fontsource-variable/archivo/wght.css';
+@import '@fontsource-variable/hanken-grotesk/wght.css';
+@import '@fontsource-variable/ibm-plex-sans/wght.css';
 
-  --font-ui: system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+/* Cutting mat */
+:root,
+[data-design="mat"] {
+  --font-design: 'Archivo Variable';
+  --bg: light-dark(#eef2ef, #0d211c);
+  --surface: light-dark(#ffffff, #143029);
+  --surface-2: light-dark(#e1e9e4, #1e4038);
+  --border: light-dark(#b9c8c0, #35594f);
+  --text: light-dark(#10211c, #eef5f0);
+  --muted: light-dark(#4c5f57, #a9c2b8);
+  --accent: light-dark(#0b6b4f, #f4d03f);
+  --on-accent: light-dark(#ffffff, #1d1a00);
+  --accent-bg: light-dark(#cfe6db, #3d4c22);
+  --danger: light-dark(#b3261e, #ffaaa0);
+  --canvas: light-dark(#f7faf8, #17463b);
+  --grid: light-dark(#d3dfd8, #245a4d);
+}
+
+/* Tailor’s chalk */
+[data-design="chalk"] {
+  --font-design: 'Hanken Grotesk Variable';
+  --bg: light-dark(#f1f1f2, #1c1c1f);
+  --surface: light-dark(#ffffff, #27272b);
+  --surface-2: light-dark(#e6e6e9, #35353a);
+  --border: light-dark(#c3c3c9, #4b4b52);
+  --text: light-dark(#1d1d21, #f4f4f5);
+  --muted: light-dark(#5a5a63, #b4b4bc);
+  --accent: light-dark(#b0175a, #ff9dbd);
+  --on-accent: light-dark(#ffffff, #3a0519);
+  --accent-bg: light-dark(#f8d7e4, #55293a);
+  --danger: light-dark(#a33b00, #ffab70);
+  --canvas: light-dark(#fafafa, #222225);
+  --grid: light-dark(#dedee2, #37373c);
+}
+
+/* Tracing blue */
+[data-design="trace"] {
+  --font-design: 'IBM Plex Sans Variable';
+  --bg: light-dark(#eaf0fa, #0e1c42);
+  --surface: light-dark(#ffffff, #15275a);
+  --surface-2: light-dark(#dbe5f6, #213672);
+  --border: light-dark(#b4c4e0, #3c5394);
+  --text: light-dark(#0d1a38, #f1f5ff);
+  --muted: light-dark(#495a7e, #b3c2e8);
+  --accent: light-dark(#1746c7, #dfe8ff);
+  --on-accent: light-dark(#ffffff, #0e1c42);
+  --accent-bg: light-dark(#d3dffb, #2e4688);
+  --danger: light-dark(#a81f17, #ffaaa0);
+  --canvas: light-dark(#ffffff, #1a3580);
+  --grid: light-dark(#d8e2f3, #2a4896);
+}
+
+:root {
+  color-scheme: light dark;
+
+  --font-ui: var(--font-design), system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
   --text-s: 12px;
   --text-m: 14px;
   --text-l: 16px;
 
-  --bg: #111319;
-  --surface: #181b23;
-  --surface-2: #232834;
-  --surface-3: #2d3342;
-  --border: #2c313d;
-  --border-strong: #454c5c;
-  --text: #e8ecf4;
-  --muted: #a3acbe;
-  --accent: #5b9cf6;
-  --accent-hover: #7db1f9;
-  --accent-bg: #203350;
-  --on-accent: #0b1120;
-  --danger: #ff9b9b;
-  --danger-bg: #4a1f24;
-  --shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
-  --backdrop: rgba(8, 10, 15, 0.72);
+  --surface-3: color-mix(in srgb, var(--surface-2), var(--text) 8%);
+  --border-strong: color-mix(in srgb, var(--border), var(--text) 25%);
+  --accent-hover: color-mix(in srgb, var(--accent), var(--text) 15%);
+  --danger-bg: color-mix(in srgb, var(--surface), var(--danger) 18%);
+  --shadow: 0 8px 24px light-dark(rgba(0, 0, 0, 0.18), rgba(0, 0, 0, 0.45));
+  --backdrop: rgba(8, 10, 15, 0.6);
 
   --radius: 6px;
   --control: 34px;
 
-  --draft-bg: #10141b;
-  --draft-grid: rgba(155, 185, 225, 0.05);
-  --draft-grid-major: rgba(165, 198, 240, 0.12);
-  --draft-origin: rgba(112, 182, 255, 0.24);
-  --draft-ruler-bg: #181b23;
-  --draft-ruler-line: rgba(160, 190, 226, 0.4);
-  --draft-ruler-text: #a3b4c9;
-  --draft-outline: #a9bbd0;
-  --draft-outline-active: #dcf1ff;
-  --draft-label-bg: #0b1017;
-  --draft-label-border: #38475a;
-  --draft-label-text: #dcecff;
-  --draft-point-fill: #0b121b;
-  --draft-point: #8fd3ff;
-  --draft-point-active: #ffcc66;
-  --draft-handle-line: rgba(143, 200, 255, 0.55);
-  --draft-handle-in: #ffb066;
-  --draft-handle-out: #6fd7ff;
-  --draft-pick: #ffd166;
-  --draft-new: #69e6c1;
-  --draft-new-active: #a7ffdf;
-  --draft-new-fill: rgba(105, 230, 193, 0.08);
-  --draft-symmetry: #c4a8ff;
-  --draft-symmetry-fill: rgba(165, 130, 255, 0.08);
+  --draft-bg: var(--canvas);
+  --draft-grid: color-mix(in srgb, var(--grid) 50%, transparent);
+  --draft-grid-major: var(--grid);
+  --draft-origin: var(--border-strong);
+  --draft-ruler-bg: var(--surface);
+  --draft-ruler-line: color-mix(in srgb, var(--muted) 45%, transparent);
+  --draft-ruler-text: var(--muted);
+  --draft-outline: var(--muted);
+  --draft-outline-active: var(--text);
+  --draft-label-bg: var(--surface);
+  --draft-label-border: var(--border-strong);
+  --draft-label-text: var(--text);
+  --draft-point-fill: var(--canvas);
+  --draft-point: light-dark(#0b6fa4, #8fd3ff);
+  --draft-point-active: light-dark(#a85f00, #ffcc66);
+  --draft-handle-line: color-mix(in srgb, var(--draft-handle-out) 55%, transparent);
+  --draft-handle-in: light-dark(#a85400, #ffb066);
+  --draft-handle-out: light-dark(#0b6fa4, #6fd7ff);
+  --draft-pick: light-dark(#8a5f00, #ffd166);
+  --draft-new: light-dark(#0b7a4b, #69e6c1);
+  --draft-new-active: light-dark(#065c37, #a7ffdf);
+  --draft-new-fill: color-mix(in srgb, var(--draft-new) 8%, transparent);
+  --draft-symmetry: light-dark(#6b46c8, #c4a8ff);
+  --draft-symmetry-fill: color-mix(in srgb, var(--draft-symmetry) 8%, transparent);
 
   --gizmo-x: #e5383b;
   --gizmo-y: #2b9348;
   --gizmo-z: #2667ff;
   --gizmo-outline: rgba(255, 255, 255, 0.85);
 }
+[data-appearance="light"] { color-scheme: light; }
+[data-appearance="dark"] { color-scheme: dark; }
 
 /* Fingers and pens need larger targets than a mouse. */
 @media (any-pointer: coarse) {

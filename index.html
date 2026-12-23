@@ -1,10 +1,17 @@
 <!DOCTYPE html>
-<!-- Changed from upstream Atelier 3D: separate Pattern, Fit, Mannequin and Fabrics modes; Duplicate piece; Seam colours toggle; snapping and linked mirrored pieces; back icon; reference files. -->
+<!-- Changed from upstream Atelier 3D: separate Pattern, Fit, Mannequin and Fabrics modes; Duplicate piece; Seam colours toggle; snapping and linked mirrored pieces; back icon; reference files; curve tool; sewing marks; choice of design and light or dark. -->
 <html lang="en">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Atelier 3D</title>
+  <script>
+    // Before the first paint, so the page does not start in another design.
+    for (const option of ['design', 'appearance']) {
+      const saved = localStorage.getItem(`atelier-3d-${option}`);
+      if (saved) document.documentElement.dataset[option] = saved;
+    }
+  </script>
   <link rel="stylesheet" href="/src/theme.css" />
   <link rel="stylesheet" href="/src/styles.css" />
   <link rel="stylesheet" href="/src/panels.css" />
@@ -14,6 +21,7 @@
     <symbol id="i-select" viewBox="0 0 24 24"><path d="M6 3.5 18.5 12l-5.8 1.2L9.8 19z" /></symbol>
     <symbol id="i-draw" viewBox="0 0 24 24"><path d="M5 19 8 6l11 3-3 10z" /><circle cx="5" cy="19" r="1.8" /><circle cx="8" cy="6" r="1.8" /><circle cx="19" cy="9" r="1.8" /></symbol>
     <symbol id="i-seam" viewBox="0 0 24 24"><path d="M8 4v16M16 4v16" /><path d="M8 7h8M8 12h8M8 17h8" stroke-dasharray="2 2" /></symbol>
+    <symbol id="i-curve" viewBox="0 0 24 24"><path d="M4 20C4 10 10 4 20 4" /><circle cx="4" cy="20" r="1.8" /><circle cx="8.7" cy="8.7" r="1.8" /><circle cx="20" cy="4" r="1.8" /></symbol>
     <symbol id="i-symmetry" viewBox="0 0 24 24"><path d="M12 3v18" stroke-dasharray="3 2.5" /><path d="M9 7 4 17h5zM15 7l5 10h-5z" /></symbol>
     <symbol id="i-pair" viewBox="0 0 24 24"><path d="M9 5 3 9v10h6zM15 5l6 4v10h-6z" /><path d="M9 12h6" /></symbol>
     <symbol id="i-snap" viewBox="0 0 24 24"><path d="M6 4v8a6 6 0 0 0 12 0V4h-4v8a2 2 0 0 1-4 0V4zM6 8h4M14 8h4" /></symbol>
@@ -61,6 +69,27 @@
         <button class="btn touch-only" id="btn-finger" aria-pressed="false" title="Let a finger draw and edit like the pen. Two fingers always move and zoom.">Finger editing</button>
         <button class="btn quiet icon" id="mi-undo" aria-label="Undo" title="Undo (Ctrl+Z)"><svg><use href="#i-undo" /></svg></button>
         <button class="btn quiet icon" id="mi-redo" aria-label="Redo" title="Redo (Ctrl+Shift+Z)"><svg><use href="#i-redo" /></svg></button>
+        <div class="dropdown align-end">
+          <button class="btn quiet menu-trigger" aria-expanded="false">Appearance</button>
+          <div class="dropdown-menu">
+            <div class="menu-field">
+              <label for="design-select">Design</label>
+              <select id="design-select">
+                <option value="mat">Cutting mat</option>
+                <option value="chalk">Tailor’s chalk</option>
+                <option value="trace">Tracing blue</option>
+              </select>
+            </div>
+            <div class="menu-field">
+              <label for="appearance-select">Light or dark</label>
+              <select id="appearance-select">
+                <option value="auto">Match device</option>
+                <option value="light">Light</option>
+                <option value="dark">Dark</option>
+              </select>
+            </div>
+          </div>
+        </div>
       </div>
 
       <input id="svg-file-input" type="file" accept=".svg,image/svg+xml" hidden />
@@ -80,6 +109,7 @@
             <button class="btn quiet tool" data-tool="select" title="Select and edit (V)"><svg><use href="#i-select" /></svg>Select</button>
             <button class="btn quiet tool" data-tool="draw" title="Draw a new piece (P)"><svg><use href="#i-draw" /></svg>Draw</button>
             <button class="btn quiet tool" data-tool="seam" title="Join two edges with a seam (S)"><svg><use href="#i-seam" /></svg>Sew</button>
+            <button class="btn quiet tool" data-tool="curve" title="Make an edge follow a curve (C)"><svg><use href="#i-curve" /></svg>Curve</button>
             <button class="btn quiet tool" id="btn-sheet" data-tool="sheet" title="Set the size of the reference (R)" hidden><svg><use href="#i-sheet" /></svg>Reference</button>
           </div>
           <button class="btn quiet tool" id="btn-symmetry" aria-pressed="false" title="Edit both halves of a piece together (M)"><svg><use href="#i-symmetry" /></svg>Symmetry</button>
@@ -88,6 +118,15 @@
         </div>
         <div class="pane-main">
           <div id="pattern-editor-host" class="pane-body">
+            <div class="dropdown align-end marks-menu">
+              <button class="btn menu-trigger" aria-expanded="false">Marks</button>
+              <div class="dropdown-menu" id="marks-menu">
+                <button class="menu-item menu-toggle" data-mark="allowance" aria-pressed="false">Seam allowance<svg class="check"><use href="#i-check" /></svg></button>
+                <button class="menu-item menu-toggle" data-mark="darts" aria-pressed="false">Darts<svg class="check"><use href="#i-check" /></svg></button>
+                <button class="menu-item menu-toggle" data-mark="notches" aria-pressed="false">Notches<svg class="check"><use href="#i-check" /></svg></button>
+                <button class="menu-item menu-toggle" data-mark="grain" aria-pressed="false">Grainlines<svg class="check"><use href="#i-check" /></svg></button>
+              </div>
+            </div>
             <div class="zoom-controls">
               <button class="btn icon" id="btn-zoom-in" aria-label="Zoom in" title="Zoom in"><svg><use href="#i-plus" /></svg></button>
               <button class="btn icon" id="btn-zoom-out" aria-label="Zoom out" title="Zoom out"><svg><use href="#i-minus" /></svg></button>
@@ -197,10 +236,13 @@
             <option value="a0">A0 plotter</option>
           </select>
         </div>
-        <div class="modal-field">
-          <label for="print-sa-input">Seam allowance (cm)</label>
-          <input id="print-sa-input" type="number" min="0" max="3" step="0.5" value="1.0" />
-        </div>
+        <fieldset class="modal-marks" id="print-marks">
+          <legend>Print with</legend>
+          <label><input type="checkbox" value="allowance" checked /> Seam allowance</label>
+          <label><input type="checkbox" value="darts" checked /> Darts</label>
+          <label><input type="checkbox" value="notches" checked /> Notches</label>
+          <label><input type="checkbox" value="grain" checked /> Grainlines</label>
+        </fieldset>
         <div id="print-summary" class="modal-summary"></div>
         <p class="modal-note">Print at <strong>100% (actual size)</strong>, then measure the 5 cm square on the first page before cutting.</p>
       </div>
