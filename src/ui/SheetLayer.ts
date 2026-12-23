@@ -1,11 +1,14 @@
 // Draws the reference behind the pattern pieces: the visible part at screen resolution, and the
 // whole page at a fixed resolution to fill in while the view moves.
 import type { SheetReference } from '../types';
+import { findOutlines, type Outline } from '../pattern/outlines';
 import { getReferenceFile } from '../project/referenceStore';
 import { openReference, type ReferencePage, type ReferenceSource } from './referenceSource';
 
 const OVERVIEW_PIXELS = 2000;
 const DETAIL_DELAY_MS = 150;
+/** Points. Line ends closer than this belong together. */
+const LINE_GAP = 1;
 
 /** Part of the page as an image; the rectangle is in points from the top-left corner of the page. */
 interface Tile {
@@ -100,6 +103,16 @@ export class SheetLayer {
       paint(overview);
     }
     ctx.restore();
+  }
+
+  /** Whether the page is loaded and stores its lines as lines rather than as a picture. */
+  get hasLines(): boolean {
+    return this.page?.readLines !== undefined;
+  }
+
+  /** Closed outlines on the page, in points from its top-left corner. */
+  async readOutlines(): Promise<Outline[]> {
+    return findOutlines((await this.page?.readLines?.()) ?? [], LINE_GAP);
   }
 
   destroy(): void {

@@ -106,11 +106,24 @@ export class ActionBar {
       this.button('Cancel', () => editor.cancel(), { title: 'Discard this line (Esc)' });
       return;
     }
+    if (sheet.picked !== null) {
+      this.text('Tap the outlines to turn into pieces.', true);
+      const what = sheet.picked === 1 ? '1 piece' : `${sheet.picked} pieces`;
+      this.button(sheet.picked === 0 ? 'Make pieces' : `Make ${what}`, () => editor.makePiecesFromOutlines(), {
+        primary: true,
+        disabled: sheet.picked === 0,
+      });
+      this.button('Cancel', () => editor.cancel(), { title: 'Stop choosing outlines (Esc)' });
+      return;
+    }
     if (!sheet.hidden) this.text(`Reference is ${sheet.size}. To correct that, draw a line over a known length.`, true);
     if (sheet.pageCount > 1) {
       this.button('Previous page', () => callbacks.onSheetPage(sheet.page - 1), { disabled: sheet.page === 1 });
       this.text(`Page ${sheet.page} of ${sheet.pageCount}`);
       this.button('Next page', () => callbacks.onSheetPage(sheet.page + 1), { disabled: sheet.page === sheet.pageCount });
+    }
+    if (sheet.hasLines && !sheet.hidden) {
+      this.button('Make pieces', () => void editor.startPicking(), { title: 'Turn outlines in the reference into pieces' });
     }
     this.button(sheet.hidden ? 'Show reference' : 'Hide reference', () => callbacks.onSheetHidden(!sheet.hidden));
     this.button('Remove reference', () => callbacks.onSheetRemove());

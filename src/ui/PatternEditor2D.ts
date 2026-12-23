@@ -1,11 +1,13 @@
 // Changed from upstream Atelier 3D: two-finger pan/pinch; touch taps act on release; seam colours moved to seamColors.ts;
 // reverse button for sewn edges; optional snapping; linked mirrored pieces; colours and font come from theme.css;
 // hints moved out of the canvas; finger and pen rules; selectable edges; public actions for ActionBar.ts;
-// reference sheet behind the pieces, sized with a reference line; rotating, scaling and choosing several pieces.
+// reference sheet behind the pieces, sized with a reference line; rotating, scaling and choosing several pieces;
+// pieces made from outlines in the reference.
 import type { FabricPreset, PatternPanel, PatternPoint, PlacementZone, Seam, SheetReference, Vec2 } from '../types';
 import { placementRotation, rotate } from '../pattern/placement';
 import { findTwin, mirrorEdge, mirrorPoints, placeTwin, syncTwin } from '../pattern/mirrorLink';
 import { bodyOutline, levelTurn, recenterPanel, turnPoints } from '../pattern/turn';
+import { outlinePoints, type Outline } from '../pattern/outlines';
 import { scaleSheetToLine, sheetSize, CM_PER_POINT } from '../pattern/reference';
 import { seamColor } from '../pattern/seamColors';
 import { SheetLayer } from './SheetLayer';
@@ -24,6 +26,10 @@ export interface PatternEditorCallbacks {
   /** The sheet was resized with a reference line. */
   onResizeSheet(sheet: SheetReference): void;
   onSheetError(error: unknown): void;
+  /** The reference has no closed outlines to make pieces from. */
+  onNoOutlines(): void;
+  /** Pieces were made from outlines, which ends the work with the Reference tool. */
+  onOutlinesUsed(): void;
 }
 
 /** What is picked in the editor, for the action bar. */
@@ -37,8 +43,19 @@ export interface EditorContext {
   point: { curved: boolean; canDelete: boolean } | null;
   edge: { curved: boolean; length: string; level: boolean } | null;
   seam: { picked: number; other: number; sewn: boolean; multi: boolean };
-  /** `line` is the length of the finished reference line in cm, `started` is true once it has a first point. */
-  sheet: { size: string; page: number; pageCount: number; hidden: boolean; started: boolean; line: number | null } | null;
+  sheet: {
+    size: string;
+    page: number;
+    pageCount: number;
+    hidden: boolean;
+    /** The reference line has a first point. */
+    started: boolean;
+    /** Length of the finished reference line in cm. */
+    line: number | null;
+    hasLines: boolean;
+    /** Number of outlines picked, or null while outlines are not being picked. */
+    picked: number | null;
+  } | null;
 }
 
 /* -------------------------------------------------------------------------- */
@@ -189,6 +206,8 @@ const SCALE_MIN = 0.1;
 const SCALE_MAX = 10;
 /** Gap between the two pieces of a new mirrored pair (cm). */
 const PAIR_GAP = 4;
+/** Cm. Smaller closed outlines in a reference are letters and marks, not pieces. */
+const MIN_OUTLINE = 1.5;
 
 const DEFAULT_FABRIC_COLOR: [number, number, number] = [0.55, 0.67, 0.82];
 
@@ -493,6 +512,9 @@ export class PatternEditor2D {
   private readonly sheetLayer: SheetLayer;
   /** Reference line on the sheet: no points, a start, or both ends. */
   private sheetLine: Vec2[] = [];
+  /** Outlines to pick from, only while picking. */
+  private outlines: Outline[] | null = null;
+  private pickedOutlines = new Set<Outline>();
   private edgeLabelHits: EdgeLabelHit[] = [];
   private activeLengthInput: HTMLInputElement | null = null;
 
@@ -579,6 +601,7 @@ export class PatternEditor2D {
         ? selectedPanelId
         : null;
 
+    if (sheet?.fileId !== this.sheet?.fileId || sheet?.page !== this.sheet?.page || sheet?.hidden) this.stopPicking();
     this.sheet = sheet;
     this.sheetLayer.show(sheet);
     this.sheetLine = [];
@@ -610,6 +633,7 @@ export class PatternEditor2D {
     this.tool = tool;
     this.setMultiPiece(false);
     this.multiEdge = false;
+    this.stopPicking();
     this.sheetLine = [];
     this.draftPoints = [];
     this.pendingSeam = null;
@@ -913,6 +937,7 @@ export class PatternEditor2D {
   public cancel(): void {
     if (this.tool === 'sheet') {
       this.sheetLine = [];
+      this.stopPicking();
     } else if (this.draftPoints.length > 0) {
       this.draftPoints = [];
     } else if (this.pendingSeam || this.pendingSeamB) {
@@ -933,6 +958,54 @@ export class PatternEditor2D {
     if (!sheet) return false;
     this.callbacks.onResizeSheet(sheet);
     return true;
+  }
+
+  public async startPicking(): Promise<void> {
+    const sheet = this.sheet;
+    try {
+      const outlines = await this.sheetLayer.readOutlines();
+      if (this.tool !== 'sheet' || this.sheet !== sheet || !sheet) return;
+      const min = MIN_OUTLINE / (sheet.scale * CM_PER_POINT);
+      const usable = outlines.filter((o) => o.maxX - o.minX >= min && o.maxY - o.minY >= min);
+      if (usable.length === 0) {
+        this.callbacks.onNoOutlines();
+        return;
+      }
+      this.sheetLine = [];
+      this.outlines = usable;
+      this.requestRender();
+    } catch (error) {
+      this.callbacks.onSheetError(error);
+    }
+  }
+
+  private stopPicking(): void {
+    this.outlines = null;
+    this.pickedOutlines.clear();
+  }
+
+  /** Make a piece from each picked outline, lying exactly on top of it. */
+  public makePiecesFromOutlines(): void {
+    const { sheet } = this;
+    if (!sheet || this.pickedOutlines.size === 0) return;
+    const factor = sheet.scale * CM_PER_POINT;
+    const toCm = (p: Vec2): Vec2 => ({ x: sheet.x + p.x * factor, y: sheet.y - p.y * factor });
+    const round = (v: number) => Math.round(v * 1000) / 1000;
+    const made: string[] = [];
+    for (const outline of this.pickedOutlines) {
+      const points = outlinePoints(outline, toCm).map((source) => {
+        const point: PatternPoint = { x: round(source.x), y: round(source.y) };
+        if (source.inHandle) point.inHandle = { x: round(source.inHandle.x), y: round(source.inHandle.y) };
+        if (source.outHandle) point.outHandle = { x: round(source.outHandle.x), y: round(source.outHandle.y) };
+        return point;
+      });
+      made.push(this.addPanel(points).id);
+    }
+    this.stopPicking();
+    this.emitChange(true);
+    this.callbacks.onSelectPanel(made.length === 1 ? made[0]! : null);
+    this.callbacks.onOutlinesUsed();
+    this.requestRender();
   }
 
   public setMultiEdge(enabled: boolean): void {
@@ -1056,6 +1129,8 @@ export class PatternEditor2D {
       hidden: this.sheet.hidden ?? false,
       started: this.sheetLine.length > 0,
       line: this.finishedSheetLineLength(),
+      hasLines: this.sheetLayer.hasLines,
+      picked: this.outlines && this.pickedOutlines.size,
     };
   }
 
@@ -1221,6 +1296,7 @@ export class PatternEditor2D {
     if (this.tool === 'draw') this.snap = this.pointerScreen && this.snapDraft(this.pointerScreen);
     else if (this.drag.kind === 'none') this.snap = null;
     this.drawDraft(ctx);
+    this.drawOutlines(ctx);
     this.drawSheetLine(ctx);
     this.drawSnap(ctx);
     this.drawRulers(ctx, width, height);
@@ -2277,6 +2353,56 @@ export class PatternEditor2D {
     return this.snapWorld(this.screenToWorld(position.x, position.y), this.draftPoints, []);
   }
 
+  private drawOutlines(ctx: CanvasRenderingContext2D): void {
+    if (!this.outlines) return;
+    ctx.save();
+    ctx.lineJoin = 'round';
+    for (const outline of this.outlines) {
+      const picked = this.pickedOutlines.has(outline);
+      tracePolyline(ctx, this.outlineOnScreen(outline), true);
+      if (picked) {
+        ctx.fillStyle = themeValue('draft-new-fill');
+        ctx.fill();
+      }
+      ctx.strokeStyle = themeValue(picked ? 'draft-new' : 'draft-pick');
+      ctx.lineWidth = picked ? 3 : 1;
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  private outlineOnScreen(outline: Outline): ScreenPoint[] {
+    const scale = this.sheet!.scale * CM_PER_POINT * this.scale;
+    const { x, y } = this.screenOf(this.sheet!);
+    return outline.polygon.map((p) => ({ x: x + p.x * scale, y: y + p.y * scale }));
+  }
+
+  /** Pick or drop the outline whose line is nearest, or else the smallest one around `position`. */
+  private pickOutline(position: ScreenPoint): void {
+    let best: Outline | null = null;
+    let bestRank: [number, number, number] = [Infinity, 0, 0];
+    for (const outline of this.outlines ?? []) {
+      const polygon = this.outlineOnScreen(outline);
+      const inside = pointInPolygon(position, polygon);
+      let gap = Infinity;
+      polygon.forEach((a, i) => {
+        const b = polygon[(i + 1) % polygon.length]!;
+        gap = Math.min(gap, distancePointToSegment(position.x, position.y, a.x, a.y, b.x, b.y).dist);
+      });
+      const onLine = gap <= this.reach(EDGE_HIT_RADIUS);
+      if (!onLine && !inside) continue;
+      // Whole pixels, so that two outlines sharing a line rank by the side the pointer is on.
+      const rank: [number, number, number] = [onLine ? Math.round(gap) : 1e3, inside ? 0 : 1, outline.area];
+      const order = rank.map((v, i) => v - bestRank[i]!).find((d) => d !== 0) ?? 0;
+      if (order < 0) {
+        best = outline;
+        bestRank = rank;
+      }
+    }
+    if (best && !this.pickedOutlines.delete(best)) this.pickedOutlines.add(best);
+    this.requestRender();
+  }
+
   private drawSheetLine(ctx: CanvasRenderingContext2D): void {
     const start = this.sheetLine[0];
     if (!start) return;
@@ -2731,6 +2857,10 @@ export class PatternEditor2D {
       this.handleDrawClick(position);
       return;
     }
+    if (this.tool === 'sheet' && this.outlines) {
+      this.pickOutline(position);
+      return;
+    }
     if (this.tool === 'sheet') {
       this.addSheetLinePoint(position);
       this.capturePointer(event);
@@ -3117,6 +3247,45 @@ export class PatternEditor2D {
     this.requestRender();
   }
 
+  /** Add a piece with this counter-clockwise outline, given in table positions. */
+  private addPanel(points: PatternPoint[]): PatternPanel {
+    let minX = Infinity;
+    let maxX = -Infinity;
+    let minY = Infinity;
+    let maxY = -Infinity;
+    for (const pt of points) {
+      if (pt.x < minX) minX = pt.x;
+      if (pt.x > maxX) maxX = pt.x;
+      if (pt.y < minY) minY = pt.y;
+      if (pt.y > maxY) maxY = pt.y;
+    }
+    const cx = roundCm((minX + maxX) * 0.5);
+    const cy = roundCm((minY + maxY) * 0.5);
+
+    const halfHeightM = (maxY - minY) * 0.5 * 0.01;
+    // Keep top edge cleanly below the avatar's neck/chin (<= 0.34 m)
+    const placementY = Math.min(0.14, 0.34 - halfHeightM);
+    const zLayer = 0.22 + (this.panels.length % 4) * 0.025;
+    const panel: PatternPanel = {
+      id: makeId('panel'),
+      name: `Panel ${this.nextPanelNumber}`,
+      points: points.map((point) => ({ ...point, x: point.x - cx, y: point.y - cy })),
+      fabricId: this.fabrics[0]?.id ?? '',
+      canvasOffset: { x: cx, y: cy },
+      placement: {
+        zone: 'front',
+        position: { x: 0, y: placementY, z: zLayer },
+        rotationY: 0,
+        curvature: 0.18,
+      },
+    };
+
+    this.nextPanelNumber += 1;
+    this.panels.push(panel);
+    this.hasData = true;
+    return panel;
+  }
+
   private closeDraftAsPanel(): void {
     const minPts = this.symmetryMode ? 2 : 3;
     if (this.draftPoints.length < minPts) return;
@@ -3133,45 +3302,9 @@ export class PatternEditor2D {
 
     if (polygonArea(worldPoints) < 0) worldPoints.reverse();
 
-    let minX = Infinity;
-    let maxX = -Infinity;
-    let minY = Infinity;
-    let maxY = -Infinity;
-    for (const pt of worldPoints) {
-      if (pt.x < minX) minX = pt.x;
-      if (pt.x > maxX) maxX = pt.x;
-      if (pt.y < minY) minY = pt.y;
-      if (pt.y > maxY) maxY = pt.y;
-    }
-    const cx = roundCm((minX + maxX) * 0.5);
-    const cy = roundCm((minY + maxY) * 0.5);
-
-    const halfHeightM = (maxY - minY) * 0.5 * 0.01;
-    // Keep top edge cleanly below the avatar's neck/chin (<= 0.34 m)
-    const placementY = Math.min(0.14, 0.34 - halfHeightM);
-    const zLayer = 0.22 + (this.panels.length % 4) * 0.025;
-    const panel: PatternPanel = {
-      id: makeId('panel'),
-      name: `Panel ${this.nextPanelNumber}`,
-      points: worldPoints.map((point) => ({
-        x: roundCm(point.x - cx),
-        y: roundCm(point.y - cy),
-      })),
-      fabricId: this.fabrics[0]?.id ?? '',
-      canvasOffset: { x: cx, y: cy },
-      placement: {
-        zone: 'front',
-        position: { x: 0, y: placementY, z: zLayer },
-        rotationY: 0,
-        curvature: 0.18,
-      },
-    };
-
     const wasFirstPanel = this.panels.length === 0;
-    this.nextPanelNumber += 1;
-    this.panels.push(panel);
+    const panel = this.addPanel(worldPoints.map((p) => ({ x: roundCm(p.x), y: roundCm(p.y) })));
     if (this.mirrorPairMode) this.createTwin(panel);
-    this.hasData = true;
     this.selectedPanelId = panel.id;
     this.draftPoints = [];
     this.pendingSeam = null;
@@ -3603,6 +3736,7 @@ export class PatternEditor2D {
     if (drag.kind === 'tap') {
       if (drag.label) this.openEdgeLengthEditor(drag.label);
       else if (this.tool === 'draw') this.handleDrawClick(position);
+      else if (this.tool === 'sheet' && this.outlines) this.pickOutline(position);
       else if (this.tool === 'sheet') this.addSheetLinePoint(position);
       else if (this.tool === 'seam') this.handleSeamClick(position, event.shiftKey);
     }

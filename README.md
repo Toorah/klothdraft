@@ -46,6 +46,8 @@ All colours, fonts and sizes are in `src/theme.css`.
 
 **File > Import Reference** shows a PDF page, an SVG or an image behind the pieces. With the **Reference** tool (`R`), draw a line over a known length and enter that length to size the reference. The pieces keep their size. The file stays on the device and is included in saved project files.
 
+**Make pieces**, in the same tool, turns closed outlines in a PDF into pieces: tap the outlines, then **Make pieces**. They lie on top of the reference and follow its lines to within 0.5 mm. It needs a PDF that stores lines, not a scan; set the size first. For SVG files, use **Import SVG as pieces**.
+
 ## Local Development
 
 ```bash

@@ -3,7 +3,7 @@
 // Dropdown Menus, Project Storage, and 3D WebGPU NeDO Solver
 // Changed from upstream Atelier 3D: Seam Colours toggle; snapping and linked mirrored pieces; separate workspace modes;
 // messages shown in any mode; pen and finger controls; piece actions in ActionBar.ts; fabric library shared by all
-// open projects; reference file behind the pieces; move and turn handles in 3D.
+// open projects; reference file behind the pieces, and pieces made from it; move and turn handles in 3D.
 import type { AvatarMeasurements, FabricPreset, GarmentProject, PatternPanel, PlacementZone, SheetReference } from './types';
 import { createBodiceALineDress, createSimpleTop } from './pattern/presets';
 import { exportPanelsToSvg, importSvgToPanels } from './pattern/svgIO';
@@ -591,6 +591,9 @@ async function main(): Promise<void> {
       console.error('Reference:', error);
       showNotice('The reference of this project could not be shown. Import the file again.');
     },
+    onNoOutlines: () =>
+      showNotice('This page has no closed outlines to make pieces from. It may be a scan. Draw over it instead.'),
+    onOutlinesUsed: () => setTool('select'),
     onSelectPanel(panelId) {
       getProject().selectedPanelId = panelId;
       syncUI();
