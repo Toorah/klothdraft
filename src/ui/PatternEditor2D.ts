@@ -3,6 +3,7 @@
 // hints moved out of the canvas; finger and pen rules; selectable edges; public actions for ActionBar.ts;
 // reference sheet behind the pieces, sized with a reference line.
 import type { FabricPreset, PatternPanel, PatternPoint, PlacementZone, Seam, SheetReference, Vec2 } from '../types';
+import { placementRotation, rotate } from '../pattern/placement';
 import { findTwin, mirrorEdge, mirrorPoints, placeTwin, syncTwin } from '../pattern/mirrorLink';
 import { scaleSheetToLine, sheetSize, CM_PER_POINT } from '../pattern/reference';
 import { seamColor } from '../pattern/seamColors';
@@ -359,16 +360,7 @@ function clonePanel(panel: PatternPanel): PatternPanel {
     points: panel.points.map(clonePoint),
     fabricId: panel.fabricId,
     canvasOffset: { x: panel.canvasOffset.x, y: panel.canvasOffset.y },
-    placement: {
-      zone: panel.placement.zone,
-      position: {
-        x: panel.placement.position.x,
-        y: panel.placement.position.y,
-        z: panel.placement.position.z,
-      },
-      rotationY: panel.placement.rotationY,
-      curvature: panel.placement.curvature,
-    },
+    placement: { ...panel.placement, position: { ...panel.placement.position } },
   };
   if (panel.pinnedEdges) out.pinnedEdges = panel.pinnedEdges.slice();
   if (panel.mirrorId) out.mirrorId = panel.mirrorId;
@@ -2871,13 +2863,8 @@ export class PatternEditor2D {
       x = r * Math.sin(theta);
       z = -r * (1 - Math.cos(theta));
     }
-    const cosR = Math.cos(p.rotationY);
-    const sinR = Math.sin(p.rotationY);
-    return {
-      x: p.position.x + cosR * x - sinR * z,
-      y: p.position.y + ym,
-      z: p.position.z + sinR * x + cosR * z,
-    };
+    const r = rotate(placementRotation(p), [x, ym, z]);
+    return { x: p.position.x + r[0], y: p.position.y + r[1], z: p.position.z + r[2] };
   }
 
   private autoSeamReversed(
