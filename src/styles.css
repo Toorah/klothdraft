@@ -68,7 +68,11 @@ input[type="number"], .length-input { width: 84px; padding: 0 8px; text-align: r
   flex-shrink: 0;
   z-index: 30;
 }
-.brand-name { font-weight: 600; margin-right: 8px; white-space: nowrap; }
+.brand-name { font: 700 22px/1 'Hanken Grotesk Variable', var(--font-ui); margin-right: 8px; white-space: nowrap; }
+.brand-name svg { width: 0.7em; height: 0.7em; margin-right: 0.02em; color: var(--accent); vertical-align: baseline; }
+/* The scissors stand in for the K of the name. */
+.brand-name span { display: inline-block; }
+.brand-name span::first-letter { font-size: 0; }
 .topbar-end { display: flex; align-items: center; gap: 4px; margin-left: auto; }
 .segmented {
   display: flex;
