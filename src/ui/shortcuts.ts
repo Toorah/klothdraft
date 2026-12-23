@@ -34,6 +34,7 @@ export const SHORTCUTS: ReadonlyArray<{ title: string; items: readonly Shortcut[
     items: [
       { label: 'Select', keys: 'V', button: '[data-tool="select"]' },
       { label: 'Draw', keys: 'P', button: '[data-tool="draw"]' },
+      { label: 'Inner line', keys: 'B', button: '[data-tool="line"]' },
       { label: 'Sew', keys: 'S', button: '[data-tool="seam"]' },
       { label: 'Curve', keys: 'C', button: '[data-tool="curve"]' },
       { label: 'Reference', keys: 'R', button: '[data-tool="sheet"]' },
@@ -78,7 +79,7 @@ export const SHORTCUTS: ReadonlyArray<{ title: string; items: readonly Shortcut[
     ],
   },
   {
-    title: 'Point, notch and dart',
+    title: 'Point, line, notch and dart',
     items: [
       { label: 'Corner', keys: '5' },
       { label: 'Free', keys: '6' },
@@ -86,13 +87,13 @@ export const SHORTCUTS: ReadonlyArray<{ title: string; items: readonly Shortcut[
       { label: 'Symmetric', keys: '8' },
       { label: 'Set position', keys: 'Q' },
       { label: 'Set width', keys: 'W' },
-      { label: ['Delete point', 'Delete notch', 'Delete dart'], keys: 'Backspace' },
+      { label: ['Delete point', 'Delete notch', 'Delete dart', 'Delete line'], keys: 'Backspace' },
     ],
   },
   {
     title: 'Drawing and sewing',
     items: [
-      { label: ['Finish piece', 'Finish curve', 'Sew edges'], keys: 'Enter' },
+      { label: ['Finish piece', 'Finish line', 'Finish curve', 'Sew edges'], keys: 'Enter' },
       { label: 'Undo point', keys: 'Backspace' },
       { label: 'Several edges', keys: 'Shift+click' },
       { label: 'Reverse direction', keys: 'X' },
