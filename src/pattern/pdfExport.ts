@@ -1,7 +1,11 @@
 // 1:1 Physical Scale Pattern PDF Exporter (Tiled US Letter / A4 & Single-Sheet A0 Plotter)
 // Pure TypeScript PDF 1.4 vector generator — zero external dependencies, exact 1 cm = 72/2.54 pt.
 
-import type { PatternPanel, Vec2 } from '../types';
+// Changed from upstream Atelier 3D: draws each piece's own seam allowance, darts, notches and grainline;
+// curves with a single handle print as drawn.
+import type { PatternPanel } from '../types';
+import { edgeCurve } from './curve';
+import { allowanceOf, markLines, maxAllowance, type MarkKind } from './marks';
 
 export type PaperFormat = 'letter' | 'a4' | 'a0';
 
@@ -40,7 +44,12 @@ export const PAPER_SPECS: Record<PaperFormat, PaperSpec> = {
 export interface PdfExportOptions {
   projectName: string;
   paper: PaperFormat;
-  seamAllowanceCm: number;
+  /** Sewing marks to print. */
+  marks: ReadonlySet<MarkKind>;
+}
+
+function padFor(panels: PatternPanel[], marks: ReadonlySet<MarkKind>): number {
+  return (marks.has('allowance') ? maxAllowance(panels) : 0) + 1.0;
 }
 
 export interface PdfTilePlan {
@@ -115,85 +124,10 @@ function panelWorldBBox(panel: PatternPanel, padCm: number): BBox {
   };
 }
 
-function samplePanelWorldPolyline(panel: PatternPanel): Vec2[] {
-  const pts: Vec2[] = [];
-  const n = panel.points.length;
-  const ox = panel.canvasOffset.x;
-  const oy = panel.canvasOffset.y;
-  for (let i = 0; i < n; i++) {
-    const a = panel.points[i]!;
-    const b = panel.points[(i + 1) % n]!;
-    const p0 = { x: a.x + ox, y: a.y + oy };
-    const p3 = { x: b.x + ox, y: b.y + oy };
-    if (a.outHandle || b.inHandle) {
-      const p1 = { x: p0.x + (a.outHandle?.x ?? 0), y: p0.y + (a.outHandle?.y ?? 0) };
-      const p2 = { x: p3.x + (b.inHandle?.x ?? 0), y: p3.y + (b.inHandle?.y ?? 0) };
-      const steps = 12;
-      for (let s = 0; s < steps; s++) {
-        const t = s / steps;
-        const u = 1 - t;
-        pts.push({
-          x: u * u * u * p0.x + 3 * u * u * t * p1.x + 3 * u * t * t * p2.x + t * t * t * p3.x,
-          y: u * u * u * p0.y + 3 * u * u * t * p1.y + 3 * u * t * t * p2.y + t * t * t * p3.y,
-        });
-      }
-    } else {
-      pts.push(p0);
-    }
-  }
-  return pts;
-}
-
-function offsetPolylineCCW(poly: Vec2[], offsetCm: number): Vec2[] {
-  const n = poly.length;
-  if (n < 3 || offsetCm <= 0) return [];
-  // Ensure CCW orientation so outward normal of edge (dx, dy) is (dy, -dx)
-  let area2 = 0;
-  for (let i = 0; i < n; i++) {
-    const a = poly[i]!;
-    const b = poly[(i + 1) % n]!;
-    area2 += a.x * b.y - b.x * a.y;
-  }
-  const sign = area2 >= 0 ? 1 : -1;
-
-  const out: Vec2[] = [];
-  for (let i = 0; i < n; i++) {
-    const prev = poly[(i - 1 + n) % n]!;
-    const curr = poly[i]!;
-    const next = poly[(i + 1) % n]!;
-
-    const e1x = curr.x - prev.x;
-    const e1y = curr.y - prev.y;
-    const l1 = Math.hypot(e1x, e1y) || 1;
-    const n1x = (sign * e1y) / l1;
-    const n1y = (-sign * e1x) / l1;
-
-    const e2x = next.x - curr.x;
-    const e2y = next.y - curr.y;
-    const l2 = Math.hypot(e2x, e2y) || 1;
-    const n2x = (sign * e2y) / l2;
-    const n2y = (-sign * e2x) / l2;
-
-    let bx = n1x + n2x;
-    let by = n1y + n2y;
-    const bl = Math.hypot(bx, by);
-    if (bl < 1e-4) {
-      out.push({ x: curr.x + n1x * offsetCm, y: curr.y + n1y * offsetCm });
-    } else {
-      bx /= bl;
-      by /= bl;
-      const denom = Math.max(0.35, bx * n1x + by * n1y);
-      const miter = Math.min(offsetCm / denom, offsetCm * 2.5);
-      out.push({ x: curr.x + bx * miter, y: curr.y + by * miter });
-    }
-  }
-  return out;
-}
-
 export function planPdfTiles(
   panels: PatternPanel[],
   paper: PaperFormat,
-  seamAllowanceCm: number,
+  marks: ReadonlySet<MarkKind>,
 ): PdfTilePlan {
   const spec = PAPER_SPECS[paper];
   const validPanels = panels.filter((p) => p.points.length >= 3);
@@ -201,7 +135,7 @@ export function planPdfTiles(
     return { cols: 1, rows: 1, totalPages: 0, nonEmptyTiles: [], patternWidthCm: 0, patternHeightCm: 0 };
   }
 
-  const pad = Math.max(0, seamAllowanceCm) + 1.0;
+  const pad = padFor(validPanels, marks);
   const boxes = validPanels.map((p) => panelWorldBBox(p, pad));
   let minX = Infinity;
   let minY = Infinity;
@@ -334,62 +268,38 @@ function buildPageStream(
     const oy = panel.canvasOffset.y;
     const n = panel.points.length;
 
-    // Seam allowance (dashed red)
-    if (opts.seamAllowanceCm > 0) {
-      const poly = samplePanelWorldPolyline(panel);
-      const offsetPoly = offsetPolylineCCW(poly, opts.seamAllowanceCm);
-      if (offsetPoly.length >= 3) {
-        cmds.push('0.85 0.14 0.24 RG 0.65 w [5 3] 0 d 1 J 1 j');
-        const p0 = offsetPoly[0]!;
-        cmds.push(`${fmt(toX(p0.x))} ${fmt(toY(p0.y))} m`);
-        for (let k = 1; k < offsetPoly.length; k++) {
-          const pk = offsetPoly[k]!;
-          cmds.push(`${fmt(toX(pk.x))} ${fmt(toY(pk.y))} l`);
-        }
-        cmds.push('h S');
-      }
-    }
-
-    // Cut line (solid crisp black with true cubic Bezier curves)
+    // Outline (solid crisp black with true cubic Bezier curves)
     cmds.push('0.08 0.08 0.10 RG 1.0 w [] 0 d 1 J 1 j');
     const first = panel.points[0]!;
     cmds.push(`${fmt(toX(first.x + ox))} ${fmt(toY(first.y + oy))} m`);
     for (let i = 0; i < n; i++) {
       const a = panel.points[i]!;
       const b = panel.points[(i + 1) % n]!;
-      const ax = a.x + ox;
-      const ay = a.y + oy;
-      const bx = b.x + ox;
-      const by = b.y + oy;
-      if (a.outHandle || b.inHandle) {
-        const c1x = ax + (a.outHandle?.x ?? 0);
-        const c1y = ay + (a.outHandle?.y ?? 0);
-        const c2x = bx + (b.inHandle?.x ?? 0);
-        const c2y = by + (b.inHandle?.y ?? 0);
+      const { c1, c2, p1, curved } = edgeCurve(a, b);
+      if (curved) {
         cmds.push(
-          `${fmt(toX(c1x))} ${fmt(toY(c1y))} ${fmt(toX(c2x))} ${fmt(toY(c2y))} ${fmt(toX(bx))} ${fmt(toY(by))} c`,
+          [c1, c2, p1].map((p) => `${fmt(toX(p.x + ox))} ${fmt(toY(p.y + oy))}`).join(' ') + ' c',
         );
       } else {
-        cmds.push(`${fmt(toX(bx))} ${fmt(toY(by))} l`);
+        cmds.push(`${fmt(toX(p1.x + ox))} ${fmt(toY(p1.y + oy))} l`);
       }
     }
     cmds.push('h S');
 
-    // Grainline arrow + Panel Name centered in panel bbox
-    const cx = (box.minX + box.maxX) * 0.5;
-    const cy = (box.minY + box.maxY) * 0.5;
-    const halfGrain = Math.min(8.0, (box.maxY - box.minY) * 0.22);
-    if (halfGrain >= 2.0) {
-      const gx = toX(cx);
-      const gy0 = toY(cy - halfGrain);
-      const gy1 = toY(cy + halfGrain);
-      cmds.push('0.45 0.45 0.48 RG 0.55 w [] 0 d');
-      cmds.push(`${fmt(gx)} ${fmt(gy0)} m ${fmt(gx)} ${fmt(gy1)} l S`);
-      cmds.push(`${fmt(gx - 3)} ${fmt(gy1 - 5)} m ${fmt(gx)} ${fmt(gy1)} l ${fmt(gx + 3)} ${fmt(gy1 - 5)} l S`);
-      cmds.push(`${fmt(gx - 3)} ${fmt(gy0 + 5)} m ${fmt(gx)} ${fmt(gy0)} l ${fmt(gx + 3)} ${fmt(gy0 + 5)} l S`);
+    // Sewing marks: seam allowance in red, the rest in dark grey
+    for (const { kind, points, dashed, closed } of markLines(panel, opts.marks)) {
+      cmds.push(kind === 'allowance' ? '0.85 0.14 0.24 RG 0.65 w' : '0.3 0.3 0.33 RG 0.7 w');
+      cmds.push(dashed ? '[5 3] 0 d' : '[] 0 d');
+      points.forEach((p, k) => cmds.push(`${fmt(toX(p.x + ox))} ${fmt(toY(p.y + oy))} ${k ? 'l' : 'm'}`));
+      cmds.push(closed ? 'h S' : 'S');
     }
 
-    const label = `${panel.name}${opts.seamAllowanceCm > 0 ? ` (+${opts.seamAllowanceCm.toFixed(1)}cm SA)` : ''}`;
+    // Panel name centered in panel bbox
+    const cx = (box.minX + box.maxX) * 0.5;
+    const cy = (box.minY + box.maxY) * 0.5;
+    const allowances = opts.marks.has('allowance') ? [...new Set(panel.points.map(allowanceOf))] : [0];
+    const allowanceText = allowances.length > 1 ? 'varying' : `${allowances[0]!.toFixed(1)}cm`;
+    const label = `${panel.name}${Math.max(...allowances) > 0 ? ` (+${allowanceText} SA)` : ''}`;
     cmds.push('BT /F1 10 Tf 0.12 0.12 0.14 rg');
     cmds.push(`${fmt(toX(cx) - label.length * 2.6)} ${fmt(toY(cy) + 6)} Td`);
     cmds.push(`(${escapePdfText(label)}) Tj`);
@@ -407,8 +317,8 @@ function buildPageStream(
 export function exportPanelsToPdf(panels: PatternPanel[], opts: PdfExportOptions): Uint8Array {
   const validPanels = panels.filter((p) => p.points.length >= 3);
   const spec = PAPER_SPECS[opts.paper];
-  const plan = planPdfTiles(validPanels, opts.paper, opts.seamAllowanceCm);
-  const pad = Math.max(0, opts.seamAllowanceCm) + 1.0;
+  const plan = planPdfTiles(validPanels, opts.paper, opts.marks);
+  const pad = padFor(validPanels, opts.marks);
   const panelBoxes = validPanels.map((p) => panelWorldBBox(p, pad));
 
   const pageW = pt(spec.widthCm);

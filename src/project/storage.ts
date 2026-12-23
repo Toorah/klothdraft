@@ -1,5 +1,5 @@
 // Changed from upstream Atelier 3D: reads the mirrorId and mirrorTurn of linked mirrored pieces; saves only the added fabrics a project uses;
-// reads the reference sheet, tilted placements and point types.
+// reads the reference sheet, tilted placements and point types; sewing marks and grain.
 // Local autosave persistence for Atelier 3D garment projects.
 //
 // The on-disk format is a plain GarmentProject with a top-level `version`
@@ -18,6 +18,8 @@ import type {
   SheetReference,
   Vec2,
   Vec3,
+  Dart,
+  EdgeMarks,
 } from '../types';
 import { isBuiltInFabric } from '../fabric/presets';
 
@@ -66,6 +68,26 @@ function isFabricCategory(value: unknown): value is FabricPreset['category'] {
   return typeof value === 'string' && (FABRIC_CATEGORIES as readonly string[]).includes(value);
 }
 
+/** Sewing marks of one edge; anything unreadable is left out. */
+function parseEdgeMarks(value: unknown): EdgeMarks | undefined {
+  if (!isRecord(value)) return undefined;
+  const isFraction = (at: unknown): at is number => typeof at === 'number' && at >= 0 && at <= 1;
+  const marks: EdgeMarks = {};
+  const allowance = asFiniteNumber(value.allowance);
+  if (allowance !== null && allowance >= 0) marks.allowance = allowance;
+  if (Array.isArray(value.notches)) marks.notches = value.notches.filter(isFraction);
+  if (Array.isArray(value.darts)) {
+    marks.darts = value.darts.flatMap((dart): Dart[] => {
+      const tip = isRecord(dart) ? parseVec2(dart.tip) : null;
+      const width = isRecord(dart) ? asFiniteNumber(dart.width) : null;
+      return isRecord(dart) && isFraction(dart.at) && tip && width !== null && width > 0
+        ? [{ at: dart.at, width, tip }]
+        : [];
+    });
+  }
+  return marks;
+}
+
 function parsePatternPoint(value: unknown): PatternPoint | null {
   if (!isRecord(value)) return null;
 
@@ -90,6 +112,8 @@ function parsePatternPoint(value: unknown): PatternPoint | null {
   if (point.inHandle && point.outHandle && (value.handleType === 'smooth' || value.handleType === 'symmetric')) {
     point.handleType = value.handleType;
   }
+  const edge = parseEdgeMarks(value.edge);
+  if (edge) point.edge = edge;
 
   return point;
 }
@@ -165,6 +189,8 @@ function parsePanel(value: unknown): PatternPanel | null {
   if (typeof value.mirrorId === 'string') panel.mirrorId = value.mirrorId;
   const mirrorTurn = asFiniteNumber(value.mirrorTurn);
   if (mirrorTurn !== null) panel.mirrorTurn = mirrorTurn;
+  const grain = asFiniteNumber(value.grain);
+  if (grain !== null) panel.grain = grain;
 
   return panel;
 }

@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- Changed from upstream Atelier 3D: separate Pattern, Fit, Mannequin and Fabrics modes; Duplicate piece; Seam colours toggle; snapping and linked mirrored pieces; back icon; reference files; curve tool. -->
+<!-- Changed from upstream Atelier 3D: separate Pattern, Fit, Mannequin and Fabrics modes; Duplicate piece; Seam colours toggle; snapping and linked mirrored pieces; back icon; reference files; curve tool; sewing marks. -->
 <html lang="en">
 <head>
   <meta charset="utf-8" />
@@ -90,6 +90,15 @@
         </div>
         <div class="pane-main">
           <div id="pattern-editor-host" class="pane-body">
+            <div class="dropdown align-end marks-menu">
+              <button class="btn menu-trigger" aria-expanded="false">Marks</button>
+              <div class="dropdown-menu" id="marks-menu">
+                <button class="menu-item menu-toggle" data-mark="allowance" aria-pressed="false">Seam allowance<svg class="check"><use href="#i-check" /></svg></button>
+                <button class="menu-item menu-toggle" data-mark="darts" aria-pressed="false">Darts<svg class="check"><use href="#i-check" /></svg></button>
+                <button class="menu-item menu-toggle" data-mark="notches" aria-pressed="false">Notches<svg class="check"><use href="#i-check" /></svg></button>
+                <button class="menu-item menu-toggle" data-mark="grain" aria-pressed="false">Grainlines<svg class="check"><use href="#i-check" /></svg></button>
+              </div>
+            </div>
             <div class="zoom-controls">
               <button class="btn icon" id="btn-zoom-in" aria-label="Zoom in" title="Zoom in"><svg><use href="#i-plus" /></svg></button>
               <button class="btn icon" id="btn-zoom-out" aria-label="Zoom out" title="Zoom out"><svg><use href="#i-minus" /></svg></button>
@@ -199,10 +208,13 @@
             <option value="a0">A0 plotter</option>
           </select>
         </div>
-        <div class="modal-field">
-          <label for="print-sa-input">Seam allowance (cm)</label>
-          <input id="print-sa-input" type="number" min="0" max="3" step="0.5" value="1.0" />
-        </div>
+        <fieldset class="modal-marks" id="print-marks">
+          <legend>Print with</legend>
+          <label><input type="checkbox" value="allowance" checked /> Seam allowance</label>
+          <label><input type="checkbox" value="darts" checked /> Darts</label>
+          <label><input type="checkbox" value="notches" checked /> Notches</label>
+          <label><input type="checkbox" value="grain" checked /> Grainlines</label>
+        </fieldset>
         <div id="print-summary" class="modal-summary"></div>
         <p class="modal-note">Print at <strong>100% (actual size)</strong>, then measure the 5 cm square on the first page before cutting.</p>
       </div>

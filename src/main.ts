@@ -3,11 +3,13 @@
 // Dropdown Menus, Project Storage, and 3D WebGPU NeDO Solver
 // Changed from upstream Atelier 3D: Seam Colours toggle; snapping and linked mirrored pieces; separate workspace modes;
 // messages shown in any mode; pen and finger controls; piece actions in ActionBar.ts; fabric library shared by all
-// open projects; reference file behind the pieces, and pieces made from it; move and turn handles in 3D.
+// open projects; reference file behind the pieces, and pieces made from it; move and turn handles in 3D;
+// switches for the sewing marks, also when printing.
 import type { AvatarMeasurements, FabricPreset, GarmentProject, PatternPanel, PlacementZone, SheetReference } from './types';
 import { createBodiceALineDress, createSimpleTop } from './pattern/presets';
 import { exportPanelsToSvg, importSvgToPanels } from './pattern/svgIO';
 import { exportPanelsToPdf, planPdfTiles, type PaperFormat } from './pattern/pdfExport';
+import { MARK_KINDS, type MarkKind } from './pattern/marks';
 import { CM_PER_POINT } from './pattern/reference';
 import { movePlacement } from './pattern/placement';
 import { buildGarmentMesh } from './pattern/triangulate';
@@ -860,21 +862,22 @@ async function main(): Promise<void> {
     closeMenus();
     const project = getProject();
     const slug = project.name.toLowerCase().replace(/[^a-z0-9]+/g, '-');
-    downloadText(`${slug || 'pattern'}.svg`, exportPanelsToSvg(project.panels, 1.0));
+    downloadText(`${slug || 'pattern'}.svg`, exportPanelsToSvg(project.panels));
   });
 
   // 1:1 Print Export (PDF) modal
   const printModal = document.getElementById('print-modal') as HTMLElement;
   const printPaperSelect = document.getElementById('print-paper-select') as HTMLSelectElement;
-  const printSaInput = document.getElementById('print-sa-input') as HTMLInputElement;
+  const printMarksEl = document.getElementById('print-marks')!;
+  const printMarks = () =>
+    new Set(Array.from(printMarksEl.querySelectorAll<HTMLInputElement>(':checked'), (el) => el.value as MarkKind));
   const printSummaryEl = document.getElementById('print-summary') as HTMLElement;
   const printDownloadBtn = document.getElementById('btn-print-download') as HTMLButtonElement;
 
   const updatePrintSummary = () => {
     const project = getProject();
     const paper = printPaperSelect.value as PaperFormat;
-    const sa = Math.max(0, Math.min(3, Number.parseFloat(printSaInput.value) || 0));
-    const plan = planPdfTiles(project.panels, paper, sa);
+    const plan = planPdfTiles(project.panels, paper, printMarks());
     if (plan.totalPages === 0) {
       printSummaryEl.textContent = 'There are no pieces to print.';
       printDownloadBtn.disabled = true;
@@ -893,7 +896,7 @@ async function main(): Promise<void> {
     printModal.hidden = false;
   });
   printPaperSelect.addEventListener('change', updatePrintSummary);
-  printSaInput.addEventListener('input', updatePrintSummary);
+  printMarksEl.addEventListener('change', updatePrintSummary);
   document.getElementById('btn-print-close')!.addEventListener('click', closePrintModal);
   document.getElementById('btn-print-cancel')!.addEventListener('click', closePrintModal);
   printModal.addEventListener('click', (e) => {
@@ -902,11 +905,10 @@ async function main(): Promise<void> {
   printDownloadBtn.addEventListener('click', () => {
     const project = getProject();
     const paper = printPaperSelect.value as PaperFormat;
-    const sa = Math.max(0, Math.min(3, Number.parseFloat(printSaInput.value) || 0));
     const pdfBytes = exportPanelsToPdf(project.panels, {
       projectName: project.name,
       paper,
-      seamAllowanceCm: sa,
+      marks: printMarks(),
     });
     const slug = project.name.toLowerCase().replace(/[^a-z0-9]+/g, '-');
     const blob = new Blob([pdfBytes.buffer as ArrayBuffer], { type: 'application/pdf' });
@@ -1015,6 +1017,23 @@ async function main(): Promise<void> {
   symBtn.addEventListener('click', toggleSymmetry);
   pairBtn.addEventListener('click', toggleMirrorPair);
   snapBtn.addEventListener('click', toggleSnapping);
+
+  // Sewing marks shown in the 2D view; hidden ones stay on the pieces.
+  const MARKS_KEY = 'atelier-3d-marks';
+  const markButtons = Array.from(document.querySelectorAll<HTMLButtonElement>('#marks-menu [data-mark]'));
+  const setShownMarks = (kinds: ReadonlySet<string>) => {
+    editor2d.showMarks(new Set(MARK_KINDS.filter((kind) => kinds.has(kind))));
+    for (const b of markButtons) setToggle(b, kinds.has(b.dataset.mark!));
+    localStorage.setItem(MARKS_KEY, [...kinds].join(' '));
+  };
+  const shownMarks = new Set((localStorage.getItem(MARKS_KEY) ?? '').split(' ').filter(Boolean));
+  for (const b of markButtons) {
+    b.addEventListener('click', () => {
+      if (!shownMarks.delete(b.dataset.mark!)) shownMarks.add(b.dataset.mark!);
+      setShownMarks(shownMarks);
+    });
+  }
+  setShownMarks(shownMarks);
 
   undoBtn.addEventListener('click', undo);
   redoBtn.addEventListener('click', redo);

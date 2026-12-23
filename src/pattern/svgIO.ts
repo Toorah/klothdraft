@@ -7,7 +7,11 @@
 // Units: internal pattern space is centimetres with +Y up.  SVG is +Y down, so
 // the importer flips Y while scaling to centimetres.
 
+// Changed from upstream Atelier 3D: exports each piece's own seam allowance, darts, notches and grainline;
+// curves with a single handle export as drawn.
 import type { PatternPanel, PatternPoint, Vec2 } from '../types';
+import { edgeCurve } from './curve';
+import { MARK_KINDS, markLines, maxAllowance } from './marks';
 
 const CM_PER_PX = 1 / 37.79527559055118;
 const EPS = 1e-3;
@@ -962,9 +966,9 @@ export function importSvgToPanels(svgText: string, defaultFabricId: string): Pat
       style.includes('display:none');
 
     if (tag === 'path' || tag === 'polygon' || tag === 'rect') {
-      // Ignore seam-allowance guide paths emitted by exportPanelsToSvg.
-      const isAllowanceGuide = tag === 'path' && attrs['data-seam-allowance'] === 'true';
-      if (!hidden && !isAllowanceGuide) {
+      // Ignore the sewing marks drawn by exportPanelsToSvg, also in files from before `data-mark`.
+      const isMark = tag === 'path' && (attrs['data-mark'] || attrs['data-seam-allowance'] === 'true');
+      if (!hidden && !isMark) {
         const subpaths: RawSubpath[] =
           tag === 'path'
             ? subpathsFromPath(attrs.d ?? '')
@@ -994,93 +998,6 @@ export function importSvgToPanels(svgText: string, defaultFabricId: string): Pat
 /* ------------------------------------------------------------------ */
 /* SVG export                                                          */
 /* ------------------------------------------------------------------ */
-
-interface OffsetSampled {
-  pts: Vec2[];
-}
-
-function edgeSampleCount(p: PatternPoint, q: PatternPoint, step: number): number {
-  const p0: Vec2 = { x: p.x, y: p.y };
-  const p1: Vec2 = { x: q.x, y: q.y };
-  const c1: Vec2 = {
-    x: p.x + (p.outHandle?.x ?? 0),
-    y: p.y + (p.outHandle?.y ?? 0),
-  };
-  const c2: Vec2 = {
-    x: q.x + (q.inHandle?.x ?? 0),
-    y: q.y + (q.inHandle?.y ?? 0),
-  };
-  let length = 0;
-  let prev = p0;
-  const subdivisions = 8;
-  for (let i = 1; i <= subdivisions; i += 1) {
-    const t = i / subdivisions;
-    const current = cubicPoint(p0, c1, c2, p1, t);
-    length += dist(prev, current);
-    prev = current;
-  }
-  return Math.max(1, Math.ceil(length / Math.max(step, 0.05)));
-}
-
-function sampleOutlineForOffset(points: PatternPoint[], offset: Vec2, step: number): OffsetSampled {
-  const pts: Vec2[] = [];
-  const n = points.length;
-  for (let i = 0; i < n; i += 1) {
-    const p = points[i];
-    const q = points[(i + 1) % n];
-    if (!p || !q) continue;
-    const p0: Vec2 = { x: p.x + offset.x, y: p.y + offset.y };
-    const p1: Vec2 = { x: q.x + offset.x, y: q.y + offset.y };
-    const c1: Vec2 = {
-      x: p0.x + (p.outHandle?.x ?? 0),
-      y: p0.y + (p.outHandle?.y ?? 0),
-    };
-    const c2: Vec2 = {
-      x: p1.x + (q.inHandle?.x ?? 0),
-      y: p1.y + (q.inHandle?.y ?? 0),
-    };
-    const segments = edgeSampleCount(p, q, step);
-    for (let j = 0; j < segments; j += 1) {
-      const t = j / segments;
-      pts.push(cubicPoint(p0, c1, c2, p1, t));
-    }
-  }
-  return { pts };
-}
-
-function offsetOutline(points: PatternPoint[], offset: Vec2, allowance: number): Vec2[] {
-  const sampled = sampleOutlineForOffset(points, offset, Math.min(0.5, Math.max(0.15, allowance / 3)));
-  const pts = sampled.pts;
-  const n = pts.length;
-  if (n < 3 || allowance <= 0) return [];
-
-  let area2 = 0;
-  for (let i = 0; i < n; i += 1) {
-    const p = pts[i];
-    const q = pts[(i + 1) % n];
-    if (p && q) area2 += p.x * q.y - q.x * p.y;
-  }
-  const outwardSign = area2 >= 0 ? 1 : -1;
-
-  const out: Vec2[] = [];
-  for (let i = 0; i < n; i += 1) {
-    const prev = pts[(i - 1 + n) % n];
-    const cur = pts[i];
-    const next = pts[(i + 1) % n];
-    if (!prev || !cur || !next) continue;
-    const tx = next.x - prev.x;
-    const ty = next.y - prev.y;
-    const len = Math.hypot(tx, ty);
-    if (len < 1e-9) {
-      out.push({ x: cur.x, y: cur.y });
-      continue;
-    }
-    const nx = (outwardSign * ty) / len;
-    const ny = (-outwardSign * tx) / len;
-    out.push({ x: cur.x + nx * allowance, y: cur.y + ny * allowance });
-  }
-  return out;
-}
 
 function formatNumber(n: number): string {
   if (!Number.isFinite(n)) return '0';
@@ -1113,35 +1030,24 @@ function panelOutlinePath(panel: PatternPanel): string {
     const p = pts[i];
     const q = pts[(i + 1) % pts.length];
     if (!p || !q) continue;
-    const pSvg = svgPoint(p, offset);
-    const qSvg = svgPoint(q, offset);
-    const hasCurve = Boolean(p.outHandle || q.inHandle);
-    if (hasCurve) {
-      const c1 = p.outHandle
-        ? { x: pSvg.x + p.outHandle.x, y: pSvg.y - p.outHandle.y }
-        : pSvg;
-      const c2 = q.inHandle
-        ? { x: qSvg.x + q.inHandle.x, y: qSvg.y - q.inHandle.y }
-        : qSvg;
-      d += ` C ${formatNumber(c1.x)} ${formatNumber(c1.y)} ${formatNumber(c2.x)} ${formatNumber(
-        c2.y,
-      )} ${formatNumber(qSvg.x)} ${formatNumber(qSvg.y)}`;
-    } else {
-      d += ` L ${formatNumber(qSvg.x)} ${formatNumber(qSvg.y)}`;
-    }
+    const { c1, c2, p1, curved } = edgeCurve(p, q);
+    const path = (curved ? [c1, c2, p1] : [p1]).map((v) => {
+      const { x, y } = svgPoint(v, offset);
+      return `${formatNumber(x)} ${formatNumber(y)}`;
+    });
+    d += ` ${curved ? 'C' : 'L'} ${path.join(' ')}`;
   }
   return `${d} Z`;
 }
 
 /**
  * Serialise panels into a valid 1:1 centimetre SVG.  Outlines are stroked,
- * optional seam allowance is drawn as a red dashed offset, and each panel gets
- * a name label.  Panels are laid out using `canvasOffset` so they do not
+ * sewing marks are drawn (seam allowance dashed red), and each panel gets a
+ * name label.  Panels are laid out using `canvasOffset` so they do not
  * overlap on the drafting table.
  */
-export function exportPanelsToSvg(panels: PatternPanel[], seamAllowanceCm = 0): string {
-  const allowance = Number.isFinite(seamAllowanceCm) ? Math.max(0, seamAllowanceCm) : 0;
-  const margin = 2 + allowance;
+export function exportPanelsToSvg(panels: PatternPanel[]): string {
+  const margin = 2 + maxAllowance(panels);
 
   let minX = 0;
   let minY = 0;
@@ -1212,7 +1118,7 @@ export function exportPanelsToSvg(panels: PatternPanel[], seamAllowanceCm = 0): 
   );
   lines.push('     preserveAspectRatio="xMinYMin meet">');
   lines.push('  <title>Atelier 3D pattern</title>');
-  lines.push('  <desc>1:1 centimetre scale pattern with seam allowance.</desc>');
+  lines.push('  <desc>1:1 centimetre scale pattern with sewing marks.</desc>');
 
   for (const { panel } of panelBounds) {
     const d = panelOutlinePath(panel);
@@ -1223,22 +1129,16 @@ export function exportPanelsToSvg(panels: PatternPanel[], seamAllowanceCm = 0): 
       `    <path d="${d}" data-name="${escapeXml(panel.name)}" fill="#f8fafc" fill-opacity="0.55" stroke="#1f2937" stroke-width="0.12" stroke-linejoin="round" stroke-linecap="round"/>`,
     );
 
-    if (allowance > 0) {
-      const offsetPts = offsetOutline(panel.points, panel.canvasOffset, allowance);
-      if (offsetPts.length >= 3) {
-        let offsetD = `M ${formatNumber(offsetPts[0]?.x ?? 0)} ${formatNumber(
-          -(offsetPts[0]?.y ?? 0),
-        )}`;
-        for (let i = 1; i < offsetPts.length; i += 1) {
-          const p = offsetPts[i];
-          if (!p) continue;
-          offsetD += ` L ${formatNumber(p.x)} ${formatNumber(-p.y)}`;
-        }
-        offsetD += ' Z';
-        lines.push(
-          `    <path d="${offsetD}" data-seam-allowance="true" fill="none" stroke="#e11d48" stroke-width="0.12" stroke-dasharray="0.8 0.55" stroke-linejoin="round"/>`,
-        );
-      }
+    for (const { kind, points, dashed, closed } of markLines(panel, new Set(MARK_KINDS))) {
+      const marks = points.map((p) => {
+        const { x, y } = svgPoint(p, panel.canvasOffset);
+        return `${formatNumber(x)} ${formatNumber(y)}`;
+      });
+      lines.push(
+        `    <path d="M ${marks.join(' L ')}${closed ? ' Z' : ''}" data-mark="${kind}" fill="none" stroke="${
+          kind === 'allowance' ? '#e11d48' : '#334155'
+        }" stroke-width="0.12"${dashed ? ' stroke-dasharray="0.8 0.55"' : ''} stroke-linejoin="round"/>`,
+      );
     }
 
     // Label at the panel centre in SVG space.

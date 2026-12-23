@@ -1,4 +1,5 @@
-// Changed from upstream Atelier 3D: emits coloured seam lines and connectors; tilted placements.
+// Changed from upstream Atelier 3D: emits coloured seam lines and connectors; tilted placements;
+// darts are cut out and sewn shut; the print follows the grainline.
 // Pattern outline sampling, constrained Delaunay triangulation and garment
 // mesh assembly for the Atelier 3D solver.
 //
@@ -9,7 +10,9 @@
 //     as [dm00, dm10, dm01, dm11] (matching ModelBuilder._build_geometry).
 
 import { placementRotation, rotate } from './placement';
-import { bodyOutline } from './turn';
+import { curvePoint, edgeCurve, type EdgeCurve } from './curve';
+import { edgePath, grainOf, pointOn, sewnDarts, toSewn, type DartShape, type EdgePath } from './marks';
+import { bodyOutline, turnPoints } from './turn';
 import type {
   FabricPreset,
   GarmentMeshData,
@@ -24,11 +27,15 @@ interface EdgeRange {
   edgeIdx: number;
   start: number;
   count: number;
+  /** Only on an edge with darts: the outline points left once the darts are closed, and where along the seam. */
+  sewn?: Array<{ local: number; at: number }>;
 }
 
 export interface SampledOutline {
   pts: Vec2[];
   edgeRanges: EdgeRange[];
+  /** Outline points on the two sides of a dart that are sewn together. */
+  dartPairs: Array<[number, number]>;
 }
 
 interface Triangle {
@@ -41,6 +48,7 @@ interface PanelInfo {
   globalStart: number;
   boundaryCount: number;
   edgeRanges: EdgeRange[];
+  dartPairs: Array<[number, number]>;
 }
 
 const FALLBACK_FABRIC: FabricPreset = {
@@ -63,38 +71,55 @@ const FALLBACK_FABRIC: FabricPreset = {
 /* Outline sampling                                                    */
 /* ------------------------------------------------------------------ */
 
-function cubicAt(p0: Vec2, c1: Vec2, c2: Vec2, p1: Vec2, t: number): Vec2 {
-  const mt = 1 - t;
-  const a = mt * mt * mt;
-  const b = 3 * mt * mt * t;
-  const c = 3 * mt * t * t;
-  const d = t * t * t;
-  return {
-    x: a * p0.x + b * c1.x + c * c2.x + d * p1.x,
-    y: a * p0.y + b * c1.y + c * c2.y + d * p1.y,
-  };
-}
-
-function edgeCurve(p: Vec2, q: Vec2, outHandle?: Vec2, inHandle?: Vec2): {
-  c1: Vec2;
-  c2: Vec2;
-  curved: boolean;
-} {
-  const c1 = { x: p.x + (outHandle?.x ?? 0), y: p.y + (outHandle?.y ?? 0) };
-  const c2 = { x: q.x + (inHandle?.x ?? 0), y: q.y + (inHandle?.y ?? 0) };
-  return { c1, c2, curved: Boolean(outHandle || inHandle) };
-}
-
-function approximateEdgeLength(p: Vec2, q: Vec2, c1: Vec2, c2: Vec2, curved: boolean): number {
+function approximateEdgeLength(curve: EdgeCurve): number {
+  const { p0: p, p1: q, curved } = curve;
   if (!curved) return Math.hypot(q.x - p.x, q.y - p.y);
   let length = 0;
   let prev = p;
   for (let i = 1; i <= 8; i += 1) {
-    const current = cubicAt(p, c1, c2, q, i / 8);
+    const current = curvePoint(curve, i / 8);
     length += Math.hypot(current.x - prev.x, current.y - prev.y);
     prev = current;
   }
   return length;
+}
+
+/** Sample an edge with darts, going down one side of each dart and up the other. */
+function sampleDartedEdge(
+  path: EdgePath,
+  darts: DartShape[],
+  step: number,
+  pts: Vec2[],
+  dartPairs: Array<[number, number]>,
+): NonNullable<EdgeRange['sewn']> {
+  const sewn: NonNullable<EdgeRange['sewn']> = [];
+  const addStretch = (from: number, to: number): void => {
+    const count = Math.max(1, Math.ceil(((to - from) * path.length) / step));
+    for (let k = 0; k < count; k += 1) {
+      const at = from + ((to - from) * k) / count;
+      sewn.push({ local: pts.length, at: toSewn(darts, at) });
+      pts.push(pointOn(path, at).point);
+    }
+  };
+  let reached = 0;
+  for (const { from, to, start, end, tip } of darts) {
+    if (from > reached + 1e-6) addStretch(reached, from);
+    // Both sides get the same number of points, so that each point has its partner.
+    const longest = Math.max(Math.hypot(tip.x - start.x, tip.y - start.y), Math.hypot(tip.x - end.x, tip.y - end.y));
+    const count = Math.max(1, Math.ceil(longest / step));
+    const first = pts.length;
+    sewn.push({ local: first, at: toSewn(darts, from) });
+    for (let k = 0; k < 2 * count; k += 1) {
+      const side = k < count ? start : end;
+      const down = k < count ? k / count : 2 - k / count;
+      pts.push({ x: side.x + (tip.x - side.x) * down, y: side.y + (tip.y - side.y) * down });
+      if (k < count) dartPairs.push([first + k, first + 2 * count - k]);
+    }
+    reached = to;
+  }
+  if (reached < 1 - 1e-6) addStretch(reached, 1);
+  sewn.push({ local: pts.length, at: 1 }); // the next edge starts here
+  return sewn;
 }
 
 /**
@@ -109,7 +134,8 @@ export function samplePanelOutline(panel: PatternPanel, stepCm: number): Sampled
   const n = points.length;
   const pts: Vec2[] = [];
   const edgeRanges: EdgeRange[] = [];
-  if (n < 3) return { pts, edgeRanges };
+  const dartPairs: Array<[number, number]> = [];
+  if (n < 3) return { pts, edgeRanges, dartPairs };
 
   const step = Math.max(Number.isFinite(stepCm) ? stepCm : 3, 0.05);
 
@@ -121,24 +147,33 @@ export function samplePanelOutline(panel: PatternPanel, stepCm: number): Sampled
       continue;
     }
 
-    const p0: Vec2 = { x: p.x, y: p.y };
-    const p1: Vec2 = { x: q.x, y: q.y };
-    const { c1, c2, curved } = edgeCurve(p0, p1, p.outHandle, q.inHandle);
-    const length = approximateEdgeLength(p0, p1, c1, c2, curved);
-    const count = Math.max(1, Math.ceil(length / step));
     const start = pts.length;
-
-    for (let j = 0; j < count; j += 1) {
-      const t = j / count;
-      pts.push(curved ? cubicAt(p0, c1, c2, p1, t) : {
-        x: p0.x + (p1.x - p0.x) * t,
-        y: p0.y + (p1.y - p0.y) * t,
-      });
+    if (p.edge?.darts?.length) {
+      const path = edgePath(points, edgeIdx);
+      const sewn = sampleDartedEdge(path, sewnDarts(path, p.edge), step, pts, dartPairs);
+      edgeRanges.push({ edgeIdx, start, count: pts.length - start, sewn });
+      continue;
     }
+
+    const curve = edgeCurve(p, q);
+    const count = Math.max(1, Math.ceil(approximateEdgeLength(curve) / step));
+    for (let j = 0; j < count; j += 1) pts.push(curvePoint(curve, j / count));
     edgeRanges.push({ edgeIdx, start, count });
   }
 
-  return { pts, edgeRanges };
+  return { pts, edgeRanges, dartPairs };
+}
+
+/** Outline points along an edge, from corner to corner and without the sides of its darts. */
+function edgePoints({ start, count, sewn }: EdgeRange, boundaryCount: number): number[] {
+  const locals = sewn?.map((s) => s.local) ?? Array.from({ length: count + 1 }, (_, k) => start + k);
+  return locals.map((local) => local % boundaryCount);
+}
+
+/** The outline point nearest to fraction `t` of the sewn edge. */
+function seamPoint({ start, count, sewn }: EdgeRange, t: number): number {
+  if (!sewn) return start + Math.round(t * count);
+  return sewn.reduce((best, s) => (Math.abs(s.at - t) < Math.abs(best.at - t) ? s : best)).local;
 }
 
 /* ------------------------------------------------------------------ */
@@ -486,9 +521,11 @@ export function buildGarmentMesh(
     let bboxMinY = Infinity;
     let bboxMaxX = -Infinity;
     let bboxMaxY = -Infinity;
-    for (const p of boundary) {
-      const xm = p.x * 0.01;
-      if (Math.abs(xm) > maxAbsXm) maxAbsXm = Math.abs(xm);
+    // The print runs along the grainline.
+    const printTurn = Math.PI / 2 - (grainOf(source) - (source.placement.turn ?? 0));
+    const onFabric = (p: Vec2): Vec2 => (Math.abs(printTurn) < 1e-9 ? p : turnPoints([p], printTurn)[0]!);
+    for (const p of boundary) maxAbsXm = Math.max(maxAbsXm, Math.abs(p.x * 0.01));
+    for (const p of boundary.map(onFabric)) {
       if (p.x < bboxMinX) bboxMinX = p.x;
       if (p.y < bboxMinY) bboxMinY = p.y;
       if (p.x > bboxMaxX) bboxMaxX = p.x;
@@ -504,7 +541,8 @@ export function buildGarmentMesh(
     const addVertex = (p: Vec2): void => {
       const p3 = map3D(p);
       positionValues.push(p3.x, p3.y, p3.z, 1);
-      uvValues.push((p.x - bboxMinX) * invW, (p.y - bboxMinY) * invH);
+      const print = onFabric(p);
+      uvValues.push((print.x - bboxMinX) * invW, (print.y - bboxMinY) * invH);
       panelIdValues.push(panelIndex);
     };
 
@@ -515,12 +553,7 @@ export function buildGarmentMesh(
       const pinnedSet = new Set(panel.pinnedEdges);
       for (const range of sampled.edgeRanges) {
         if (!pinnedSet.has(range.edgeIdx) || range.count <= 0) continue;
-        for (let k = 0; k < range.count; k += 1) {
-          pinned.add(globalStart + range.start + k);
-        }
-        // The edge's end corner is the next edge's start point.
-        const endLocal = (range.start + range.count) % boundaryCount;
-        pinned.add(globalStart + endLocal);
+        for (const local of edgePoints(range, boundaryCount)) pinned.add(globalStart + local);
       }
     }
 
@@ -588,6 +621,7 @@ export function buildGarmentMesh(
       globalStart,
       boundaryCount,
       edgeRanges: sampled.edgeRanges,
+      dartPairs: sampled.dartPairs,
     });
   }
 
@@ -603,6 +637,17 @@ export function buildGarmentMesh(
 
   const seamLineValues: number[] = [];
 
+  const addStitch = (idxA: number, idxB: number): void => {
+    if (idxA === idxB) return;
+    const key = idxA < idxB ? `${idxA}:${idxB}` : `${idxB}:${idxA}`;
+    if (seenStitches.has(key)) return;
+    seenStitches.add(key);
+    stitchValues.push(idxA, idxB);
+  };
+  for (const { globalStart, dartPairs } of panelInfoByPanelId.values()) {
+    for (const [a, b] of dartPairs) addStitch(globalStart + a, globalStart + b);
+  }
+
   for (const [seamIndex, seam] of seams.entries()) {
     const infoA = panelInfoByPanelId.get(seam.panelA);
     const infoB = panelInfoByPanelId.get(seam.panelB);
@@ -613,21 +658,16 @@ export function buildGarmentMesh(
 
     const color = seamColorRgba8(seamIndex);
     for (const [info, range] of [[infoA, rangeA], [infoB, rangeB]] as const) {
-      for (let k = 0; k < range.count; k += 1) {
-        const local = range.start + k;
-        seamLineValues.push(
-          info.globalStart + local,
-          info.globalStart + ((local + 1) % info.boundaryCount),
-          color,
-        );
-      }
+      edgePoints(range, info.boundaryCount).forEach((local, k, locals) => {
+        if (k > 0) seamLineValues.push(info.globalStart + locals[k - 1]!, info.globalStart + local, color);
+      });
     }
 
     // The two mesh vertices sewn together at fraction `t` along the seam.
     const sewnPair = (t: number): [number, number] => {
       const tB = seam.reversed ? 1 - t : t;
-      const localA = (rangeA.start + Math.round(t * rangeA.count)) % infoA.boundaryCount;
-      const localB = (rangeB.start + Math.round(tB * rangeB.count)) % infoB.boundaryCount;
+      const localA = seamPoint(rangeA, t) % infoA.boundaryCount;
+      const localB = seamPoint(rangeB, tB) % infoB.boundaryCount;
       return [infoA.globalStart + localA, infoB.globalStart + localB];
     };
 
@@ -639,15 +679,11 @@ export function buildGarmentMesh(
     const intervals = Math.max(rangeA.count, rangeB.count);
     const pairCount = intervals + 1;
     for (let k = 0; k < pairCount; k += 1) {
-      const t = pairCount <= 1 ? 0 : k / (pairCount - 1);
-      const [idxA, idxB] = sewnPair(t);
-
-      if (idxA === idxB) continue;
-      const key = idxA < idxB ? `${idxA}:${idxB}` : `${idxB}:${idxA}`;
-      if (seenStitches.has(key)) continue;
-      seenStitches.add(key);
-      stitchValues.push(idxA, idxB);
+      addStitch(...sewnPair(pairCount <= 1 ? 0 : k / (pairCount - 1)));
     }
+    // Points beside a dart are not evenly spaced, so make sure each of them is sewn.
+    for (const { at } of rangeA.sewn ?? []) addStitch(...sewnPair(at));
+    for (const { at } of rangeB.sewn ?? []) addStitch(...sewnPair(seam.reversed ? 1 - at : at));
   }
 
   const numStitches = stitchValues.length / 2;

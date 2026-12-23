@@ -2,6 +2,7 @@
 // without double-clicks, right-clicks or keys.
 import type { PlacementZone } from '../types';
 import type { PointType } from '../pattern/pointType';
+import type { MarkKind } from '../pattern/marks';
 import type { EditorContext, PatternEditor2D } from './PatternEditor2D';
 
 export interface ActionBarCallbacks {
@@ -210,13 +211,15 @@ export class ActionBar {
     input.select();
   }
 
-  private renderSelection({ piece, point, edge, group }: EditorContext): void {
+  private renderSelection({ piece, point, edge, mark, shownMarks, group }: EditorContext): void {
     const { editor } = this;
+    const shown = (kind: MarkKind) => shownMarks.includes(kind);
     if (group !== null) {
       if (group === 0) this.text('Tap the pieces to move, rotate or scale together.', true);
       else {
         this.text(group === 1 ? '1 piece' : `${group} pieces`);
         this.transformButtons();
+        if (shown('allowance')) this.allowanceButton('every edge of these pieces');
       }
       this.severalButton(true);
     } else if (!piece) {
@@ -231,8 +234,40 @@ export class ActionBar {
         disabled: !point.canDelete,
         title: point.canDelete ? 'Backspace' : 'A piece needs at least three points',
       });
+    } else if (mark) {
+      const place = `${mark.distance} cm from the end`;
+      if (mark.kind === 'notch') this.text(`Notch, ${place}`, true);
+      else {
+        const [a, b] = mark.legs;
+        this.text(`Dart, ${mark.width} cm wide, sides ${a === b ? a : `${a} and ${b}`} cm, ${place}`, true);
+        this.button('Set width', () => editor.editDartWidth());
+        this.button('Set length', () => editor.editDartLength());
+      }
+      this.button('Set position', () => editor.editMarkPosition(), {
+        title: 'Enter the distance from the highlighted end of the edge',
+      });
+      this.button(mark.kind === 'notch' ? 'Delete notch' : 'Delete dart', () => editor.deleteSelectedMark(), {
+        title: 'Backspace',
+      });
     } else if (edge) {
-      this.text(`Edge, ${edge.length} cm`);
+      this.text(`Edge, ${edge.length} cm${edge.sewn ? `, ${edge.sewn} cm with darts closed` : ''}`, true);
+      if (shown('allowance')) this.allowanceButton('this edge');
+      if (shown('darts')) {
+        this.button('Add dart', () => editor.addMark('dart'), { title: 'Add a dart where you chose the edge' });
+      }
+      if (shown('notches')) {
+        this.button('Add notch', () => editor.addMark('notch'), { title: 'Add a notch where you chose the edge' });
+        if (edge.canMatch) {
+          this.button('Copy notches to sewn edge', () => editor.matchNotches(), {
+            title: 'Replace the notches of the edge this one is sewn to, so that they meet',
+          });
+        }
+      }
+      if (shown('grain')) {
+        this.button('Grain along edge', () => editor.grainAlongEdge(), {
+          title: 'Turn the grainline of this piece parallel to this edge',
+        });
+      }
       this.button('Set length', () => editor.editSelectedEdgeLength());
       this.button('Add point', () => editor.addPointToSelectedEdge(), { title: 'Double-click the edge' });
       this.button('Level edge', () => editor.levelSelectedEdge(), {
@@ -250,6 +285,10 @@ export class ActionBar {
     } else {
       this.text(piece.name);
       this.placementSelect(piece.zone);
+      if (shown('allowance')) this.allowanceButton('every edge of this piece');
+      if (shown('grain')) {
+        this.button('Set grain', () => editor.editGrain(), { title: 'Enter the direction of the grainline' });
+      }
       this.button('Duplicate', () => this.callbacks.onDuplicate(), { title: 'Separate copy, not linked' });
       this.transformButtons();
       this.button('Flip', () => editor.mirrorSelectedPanel(), { title: 'Turn this piece over, left to right' });
@@ -265,6 +304,10 @@ export class ActionBar {
       this.severalButton(false);
       this.button('Delete', () => editor.deleteSelectedPanel());
     }
+  }
+
+  private allowanceButton(target: string): void {
+    this.button('Seam allowance', () => this.editor.editAllowance(), { title: `Seam allowance of ${target}` });
   }
 
   private transformButtons(): void {
