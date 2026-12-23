@@ -1,13 +1,17 @@
 // Changed from upstream Atelier 3D: two-finger pan/pinch; touch taps act on release; seam colours moved to seamColors.ts;
 // reverse button for sewn edges; optional snapping; linked mirrored pieces; colours and font come from theme.css;
-// hints moved out of the canvas; finger and pen rules; selectable edges; public actions for ActionBar.ts.
-import type { FabricPreset, PatternPanel, PatternPoint, PlacementZone, Seam, Vec2 } from '../types';
+// hints moved out of the canvas; finger and pen rules; selectable edges; public actions for ActionBar.ts;
+// reference sheet behind the pieces, sized with a reference line.
+import type { FabricPreset, PatternPanel, PatternPoint, PlacementZone, Seam, SheetReference, Vec2 } from '../types';
+import { placementRotation, rotate } from '../pattern/placement';
 import { findTwin, mirrorEdge, mirrorPoints, placeTwin, syncTwin } from '../pattern/mirrorLink';
+import { scaleSheetToLine, sheetSize, CM_PER_POINT } from '../pattern/reference';
 import { seamColor } from '../pattern/seamColors';
+import { SheetLayer } from './SheetLayer';
 import { themeValue } from './theme';
 import { TouchPinch, type ClientPoint } from './touchPinch';
 
-export type EditorTool = 'select' | 'draw' | 'seam';
+export type EditorTool = 'select' | 'draw' | 'seam' | 'sheet';
 
 export interface PatternEditorCallbacks {
   onSelectPanel(panelId: string | null): void;
@@ -16,6 +20,9 @@ export interface PatternEditorCallbacks {
   onContext(context: EditorContext): void;
   /** A finger tapped the canvas while fingers only move the view. */
   onIgnoredTap(): void;
+  /** The sheet was resized with a reference line. */
+  onResizeSheet(sheet: SheetReference): void;
+  onSheetError(error: unknown): void;
 }
 
 /** What is picked in the editor, for the action bar. */
@@ -27,6 +34,8 @@ export interface EditorContext {
   point: { curved: boolean; canDelete: boolean } | null;
   edge: { curved: boolean; length: string } | null;
   seam: { picked: number; other: number; sewn: boolean; multi: boolean };
+  /** `line` is the length of the finished reference line in cm, `started` is true once it has a first point. */
+  sheet: { size: string; page: number; pageCount: number; hidden: boolean; started: boolean; line: number | null } | null;
 }
 
 /* -------------------------------------------------------------------------- */
@@ -127,7 +136,12 @@ interface Bounds {
   maxY: number;
 }
 
-type DragState = NoDrag | TapDrag | PanDrag | VertexDrag | HandleDrag | PanelDrag;
+/** The end of the reference line follows the pointer. */
+interface LineDrag {
+  kind: 'line';
+}
+
+type DragState = NoDrag | TapDrag | LineDrag | PanDrag | VertexDrag | HandleDrag | PanelDrag;
 
 const RULER_TOP = 24;
 const RULER_LEFT = 40;
@@ -346,16 +360,7 @@ function clonePanel(panel: PatternPanel): PatternPanel {
     points: panel.points.map(clonePoint),
     fabricId: panel.fabricId,
     canvasOffset: { x: panel.canvasOffset.x, y: panel.canvasOffset.y },
-    placement: {
-      zone: panel.placement.zone,
-      position: {
-        x: panel.placement.position.x,
-        y: panel.placement.position.y,
-        z: panel.placement.position.z,
-      },
-      rotationY: panel.placement.rotationY,
-      curvature: panel.placement.curvature,
-    },
+    placement: { ...panel.placement, position: { ...panel.placement.position } },
   };
   if (panel.pinnedEdges) out.pinnedEdges = panel.pinnedEdges.slice();
   if (panel.mirrorId) out.mirrorId = panel.mirrorId;
@@ -447,12 +452,17 @@ export class PatternEditor2D {
   private mirrorPairMode = false;
   private snapping = false;
   private snap: Snap | null = null;
+  private sheet: SheetReference | null = null;
+  private readonly sheetLayer: SheetLayer;
+  /** Reference line on the sheet: no points, a start, or both ends. */
+  private sheetLine: Vec2[] = [];
   private edgeLabelHits: EdgeLabelHit[] = [];
   private activeLengthInput: HTMLInputElement | null = null;
 
   constructor(container: HTMLElement, callbacks: PatternEditorCallbacks) {
     this.container = container;
     this.callbacks = callbacks;
+    this.sheetLayer = new SheetLayer(() => this.requestRender(), callbacks.onSheetError);
 
     this.adjustedContainerPosition = window.getComputedStyle(container).position === 'static';
     if (this.adjustedContainerPosition) {
@@ -516,6 +526,7 @@ export class PatternEditor2D {
     seams: Seam[],
     fabrics: FabricPreset[],
     selectedPanelId: string | null,
+    sheet: SheetReference | null,
   ): void {
     if (this.destroyed) return;
 
@@ -528,6 +539,10 @@ export class PatternEditor2D {
       selectedPanelId && this.panels.some((panel) => panel.id === selectedPanelId)
         ? selectedPanelId
         : null;
+
+    this.sheet = sheet;
+    this.sheetLayer.show(sheet);
+    this.sheetLine = [];
 
     this.nextPanelNumber = nextPanelNumberFor(this.panels);
     this.draftPoints = [];
@@ -547,10 +562,15 @@ export class PatternEditor2D {
     this.requestRender();
   }
 
+  public get activeTool(): EditorTool {
+    return this.tool;
+  }
+
   public setTool(tool: EditorTool): void {
     if (this.destroyed || this.tool === tool) return;
     this.tool = tool;
     this.multiEdge = false;
+    this.sheetLine = [];
     this.draftPoints = [];
     this.pendingSeam = null;
     this.hoverEdge = null;
@@ -650,7 +670,7 @@ export class PatternEditor2D {
     return this.snapping;
   }
 
-  /** Add a mirrored piece that stays linked to the selected one, sewn the mirrored way. */
+  /** Add an unsewn mirrored piece whose shape stays linked to the selected one. */
   public addLinkedMirror(): void {
     const panel = this.getSelectedPanel();
     if (!panel || panel.points.length < 3 || findTwin(this.panels, panel)) return;
@@ -680,9 +700,6 @@ export class PatternEditor2D {
     const axisX = this.pairAxisX(this.boundsOf(this.flattenPanel(panel)));
     twin.canvasOffset.x = roundCm(2 * axisX - panel.canvasOffset.x);
     this.panels.push(twin);
-    for (const seam of this.seams.filter((s) => s.panelA === panel.id || s.panelB === panel.id)) {
-      this.addMirroredSeam(seam);
-    }
   }
 
   private boundsOf(points: Vec2[]): Bounds {
@@ -718,7 +735,9 @@ export class PatternEditor2D {
 
   /** Drop the outline or edges being picked, or the selection if there are none. */
   public cancel(): void {
-    if (this.draftPoints.length > 0) {
+    if (this.tool === 'sheet') {
+      this.sheetLine = [];
+    } else if (this.draftPoints.length > 0) {
       this.draftPoints = [];
     } else if (this.pendingSeam || this.pendingSeamB) {
       this.pendingSeam = null;
@@ -728,6 +747,15 @@ export class PatternEditor2D {
     }
     this.hoverEdge = null;
     this.requestRender();
+  }
+
+  /** Resize the sheet so the reference line on it becomes `lengthCm` long. Returns false if it cannot. */
+  public setSheetLineLength(lengthCm: number): boolean {
+    const [a, b] = this.sheetLine;
+    const sheet = this.sheet && a && b && scaleSheetToLine(this.sheet, a, b, lengthCm);
+    if (!sheet) return false;
+    this.callbacks.onResizeSheet(sheet);
+    return true;
   }
 
   public setMultiEdge(enabled: boolean): void {
@@ -746,14 +774,9 @@ export class PatternEditor2D {
   }
 
   public removePickedSeams(): void {
-    const removed = new Set<Seam>();
-    for (const seam of this.pickedSeams()) {
-      removed.add(seam);
-      const mirrored = this.findMirroredSeam(seam);
-      if (mirrored) removed.add(mirrored);
-    }
-    if (removed.size === 0) return;
-    this.seams = this.seams.filter((seam) => !removed.has(seam));
+    const removed = this.pickedSeams();
+    if (removed.length === 0) return;
+    this.seams = this.seams.filter((seam) => !removed.includes(seam));
     this.pendingSeam = null;
     this.emitChange(true);
     this.requestRender();
@@ -840,7 +863,26 @@ export class PatternEditor2D {
         sewn: this.pickedSeams().length > 0,
         multi: this.multiEdge,
       },
+      sheet: this.sheetContext(),
     };
+  }
+
+  private sheetContext(): EditorContext['sheet'] {
+    if (!this.sheet) return null;
+    const { width, height } = sheetSize(this.sheet);
+    return {
+      size: `${width.toFixed(1)} × ${height.toFixed(1)} cm`,
+      page: this.sheet.page,
+      pageCount: this.sheet.pageCount,
+      hidden: this.sheet.hidden ?? false,
+      started: this.sheetLine.length > 0,
+      line: this.finishedSheetLineLength(),
+    };
+  }
+
+  private finishedSheetLineLength(): number | null {
+    const [a, b] = this.sheetLine;
+    return a && b && this.drag.kind !== 'line' ? distance(a, b) : null;
   }
 
   public undoDraftPoint(): boolean {
@@ -884,6 +926,7 @@ export class PatternEditor2D {
     }
 
     this.resizeObserver?.disconnect();
+    this.sheetLayer.destroy();
     this.canvas.removeEventListener('pointerdown', this.handlePointerDown);
     this.canvas.removeEventListener('pointermove', this.handlePointerMove);
     this.canvas.removeEventListener('pointerup', this.handlePointerUp);
@@ -977,6 +1020,11 @@ export class PatternEditor2D {
     ctx.fillRect(0, 0, width, height);
 
     this.drawGrid(ctx, width, height);
+    if (this.sheet && !this.sheet.hidden) {
+      const scale = this.sheet.scale * CM_PER_POINT * this.scale;
+      const { x, y } = this.screenOf(this.sheet);
+      this.sheetLayer.draw(ctx, { x, y, scale, width, height, dpr: this.dpr });
+    }
 
     for (const panel of this.panels) {
       this.drawPanelBase(ctx, panel);
@@ -989,6 +1037,7 @@ export class PatternEditor2D {
     if (this.tool === 'draw') this.snap = this.pointerScreen && this.snapDraft(this.pointerScreen);
     else if (this.drag.kind === 'none') this.snap = null;
     this.drawDraft(ctx);
+    this.drawSheetLine(ctx);
     this.drawSnap(ctx);
     this.drawRulers(ctx, width, height);
     this.drawHud(ctx, width, height);
@@ -1912,6 +1961,43 @@ export class PatternEditor2D {
     return this.snapWorld(this.screenToWorld(position.x, position.y), this.draftPoints, []);
   }
 
+  private drawSheetLine(ctx: CanvasRenderingContext2D): void {
+    const start = this.sheetLine[0];
+    if (!start) return;
+    const a = this.screenOf(start);
+    const end = this.sheetLine[1];
+    const b = end ? this.screenOf(end) : this.pointerScreen;
+
+    ctx.save();
+    ctx.strokeStyle = themeValue('draft-pick');
+    ctx.lineWidth = 1.5;
+    if (b) {
+      ctx.setLineDash(end ? [] : [6, 4]);
+      ctx.beginPath();
+      ctx.moveTo(a.x, a.y);
+      ctx.lineTo(b.x, b.y);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+    // Open crosses, so the point being measured stays visible.
+    for (const p of end && b ? [a, b] : [a]) {
+      ctx.beginPath();
+      for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as const) {
+        ctx.moveTo(p.x + dx * 4, p.y + dy * 4);
+        ctx.lineTo(p.x + dx * 12, p.y + dy * 12);
+      }
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  private addSheetLinePoint(position: ScreenPoint): void {
+    if (!this.sheet || this.sheet.hidden) return;
+    const point = this.screenToWorld(position.x, position.y);
+    this.sheetLine = this.sheetLine.length === 1 ? [this.sheetLine[0]!, point] : [point];
+    this.requestRender();
+  }
+
   private drawSnap(ctx: CanvasRenderingContext2D): void {
     if (!this.snap) return;
     const p = this.screenOf(this.snap);
@@ -2105,6 +2191,12 @@ export class PatternEditor2D {
           include(wx + point.inHandle.x, wy + point.inHandle.y);
         }
       }
+    }
+
+    if (this.sheet && !this.sheet.hidden) {
+      const { width, height } = sheetSize(this.sheet);
+      include(this.sheet.x, this.sheet.y);
+      include(this.sheet.x + width, this.sheet.y - height);
     }
 
     if (!Number.isFinite(minX) || !Number.isFinite(maxX) || !Number.isFinite(minY) || !Number.isFinite(maxY)) {
@@ -2320,6 +2412,12 @@ export class PatternEditor2D {
     }
     if (this.tool === 'draw') {
       this.handleDrawClick(position);
+      return;
+    }
+    if (this.tool === 'sheet') {
+      this.addSheetLinePoint(position);
+      this.capturePointer(event);
+      this.drag = { kind: 'line' };
       return;
     }
     if (this.tool === 'seam') {
@@ -2765,13 +2863,8 @@ export class PatternEditor2D {
       x = r * Math.sin(theta);
       z = -r * (1 - Math.cos(theta));
     }
-    const cosR = Math.cos(p.rotationY);
-    const sinR = Math.sin(p.rotationY);
-    return {
-      x: p.position.x + cosR * x - sinR * z,
-      y: p.position.y + ym,
-      z: p.position.z + sinR * x + cosR * z,
-    };
+    const r = rotate(placementRotation(p), [x, ym, z]);
+    return { x: p.position.x + r[0], y: p.position.y + r[1], z: p.position.z + r[2] };
   }
 
   private autoSeamReversed(
@@ -2815,19 +2908,16 @@ export class PatternEditor2D {
     });
     for (const { edgeA, edgeB, existing } of pairs) {
       if (existing) {
-        const mirrored = this.findMirroredSeam(existing);
-        this.seams = this.seams.filter((seam) => seam !== existing && seam !== mirrored);
+        this.seams = this.seams.filter((seam) => seam !== existing);
       } else if (!this.findSeamForEdgePair(panelAId, edgeA, panelBId, edgeB)) {
-        const seam: Seam = {
+        this.seams.push({
           id: makeId('seam'),
           panelA: panelAId,
           edgeA,
           panelB: panelBId,
           edgeB,
           reversed: this.autoSeamReversed(panelA, edgeA, panelB, edgeB),
-        };
-        this.seams.push(seam);
-        this.addMirroredSeam(seam);
+        });
       }
     }
 
@@ -2836,41 +2926,6 @@ export class PatternEditor2D {
     this.pendingSeamB = null;
     this.emitChange(true);
     this.requestRender();
-  }
-
-  /**
-   * The same seam on the other side of a mirrored pair. A piece without a twin takes part through
-   * its own symmetry (e.g. two linked sleeves on one bodice). Null when there is no counterpart.
-   */
-  private mirroredSeamOf(seam: Seam): Omit<Seam, 'id'> | null {
-    const panelA = this.findPanel(seam.panelA);
-    const panelB = this.findPanel(seam.panelB);
-    if (!panelA || !panelB) return null;
-    const twinA = findTwin(this.panels, panelA);
-    const twinB = findTwin(this.panels, panelB);
-    if (!twinA && !twinB) return null;
-    const edgeA = twinA ? mirrorEdge(seam.edgeA, panelA.points.length) : this.findMirrorEdgeIndex(panelA, seam.edgeA);
-    const edgeB = twinB ? mirrorEdge(seam.edgeB, panelB.points.length) : this.findMirrorEdgeIndex(panelB, seam.edgeB);
-    if (edgeA === null || edgeB === null) return null;
-    // Both edges flip direction, so `reversed` stays the same.
-    return { panelA: (twinA ?? panelA).id, edgeA, panelB: (twinB ?? panelB).id, edgeB, reversed: seam.reversed };
-  }
-
-  private findMirroredSeam(seam: Seam): Seam | undefined {
-    const m = this.mirroredSeamOf(seam);
-    return m ? this.findSeamForEdgePair(m.panelA, m.edgeA, m.panelB, m.edgeB) : undefined;
-  }
-
-  /** Sew the mirrored counterpart too, unless one of its edges is already sewn. */
-  private addMirroredSeam(seam: Seam): void {
-    const mirrored = this.mirroredSeamOf(seam);
-    if (!mirrored) return;
-    const sewn = (panelId: string, edge: number): boolean =>
-      this.seams.some(
-        (s) => (s.panelA === panelId && s.edgeA === edge) || (s.panelB === panelId && s.edgeB === edge),
-      );
-    if (sewn(mirrored.panelA, mirrored.edgeA) || sewn(mirrored.panelB, mirrored.edgeB)) return;
-    this.seams.push({ id: makeId('seam'), ...mirrored });
   }
 
   /** Seams already sewn to the edge(s) picked with the Seam tool. */
@@ -2886,12 +2941,7 @@ export class PatternEditor2D {
 
   public reversePickedSeams(): void {
     const picked = this.pendingSeam;
-    const seams = new Set(this.pickedSeams());
-    for (const seam of [...seams]) {
-      const mirrored = this.findMirroredSeam(seam);
-      if (mirrored) seams.add(mirrored);
-    }
-    for (const seam of seams) seam.reversed = !seam.reversed;
+    for (const seam of this.pickedSeams()) seam.reversed = !seam.reversed;
     this.emitChange(true);
     this.pendingSeam = picked; // emitting clears it; keep the edge picked so it can be flipped back
     this.requestRender();
@@ -3001,6 +3051,17 @@ export class PatternEditor2D {
       // A press that barely moves only selects, so tapping a point never nudges it.
       const travel = pressedAt ? Math.hypot(position.x - pressedAt.x, position.y - pressedAt.y) : Infinity;
       if (travel < (DRAG_START[event.pointerType] ?? 0)) return;
+    }
+
+    if (this.drag.kind === 'line') {
+      const start = this.sheetLine[0];
+      const travel = pressedAt ? Math.hypot(position.x - pressedAt.x, position.y - pressedAt.y) : Infinity;
+      // Either drag the line in one go, or tap its two ends and zoom in between.
+      if (start && (this.sheetLine.length === 2 || travel >= (DRAG_START[event.pointerType] ?? 0))) {
+        this.sheetLine = [start, this.screenToWorld(position.x, position.y)];
+      }
+      this.requestRender();
+      return;
     }
 
     if (this.drag.kind === 'pan') {
@@ -3159,6 +3220,7 @@ export class PatternEditor2D {
     if (drag.kind === 'tap') {
       if (drag.label) this.openEdgeLengthEditor(drag.label);
       else if (this.tool === 'draw') this.handleDrawClick(position);
+      else if (this.tool === 'sheet') this.addSheetLinePoint(position);
       else if (this.tool === 'seam') this.handleSeamClick(position, event.shiftKey);
     }
     this.hoverEdge =

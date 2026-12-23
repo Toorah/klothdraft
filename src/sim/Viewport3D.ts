@@ -1,10 +1,13 @@
 // Atelier 3D — 3D WebGPU Studio Viewport (Orbit + 3D Grab/Pin, Skinned MakeHuman Avatars, Fit Heatmap, PNG Snapshot)
 // Changed from upstream Atelier 3D: single-pointer drag tracking, two-finger pan/pinch, seam colours, body-only view,
-// pen moves cloth while fingers move the view, sideways panning, front/side/back buttons.
+// pen moves cloth while fingers move the view, sideways panning, front/side/back buttons,
+// move and turn handles on the selected piece.
 import type { AvatarMeasurements } from '../types';
 import { type AvatarGender } from './avatar';
 import { deformSkinnedVertices, SKINNED_VERTEX_STRIDE, type LoadedAvatarMesh } from './avatarLoader';
 import type { NedoSolver } from './NedoSolver';
+import { NO_ROTATION, type PieceMove, type Triple } from '../pattern/placement';
+import { intersectPlane, PieceGizmo, startHandleDrag, type GizmoView, type Ray, type ScreenPoint } from './gizmo';
 import { TouchPinch } from '../ui/touchPinch';
 import {
   getFigureColor,
@@ -121,7 +124,10 @@ export class Viewport3D {
   turntable = false;
   heatmapMode = false;
   showSeamColors = true;
+  /** The pieces are held still at their start positions, so they can be moved and turned. */
   arrangeMode = false;
+  /** Piece that gets the move and turn handles; -1 for none. */
+  selectedPanel = -1;
   /** Mannequin mode: the garment is hidden, so it cannot be moved either. */
   bodyOnly = false;
   /** Off: fingers only turn the view; the pen or mouse moves pieces and cloth. */
@@ -131,7 +137,9 @@ export class Viewport3D {
   private targetZ = 0;
   tool: Viewport3DTool = 'orbit';
   onPanelSelect?: (panelIndex: number) => void;
-  onPanelArrangeCommit?: (panelIndex: number, dx: number, dy: number, dz: number) => void;
+  onPanelArrangeCommit?: (panelIndex: number, move: PieceMove) => void;
+  /** A finger touched a handle while fingers only move the view. */
+  onIgnoredTouch?: () => void;
 
   readonly grab: GrabState = {
     active: false,
@@ -142,6 +150,7 @@ export class Viewport3D {
 
   private pendingSnapshot: string | null = null;
   private grabDepth = 1.5;
+  private gizmo: PieceGizmo;
 
   constructor(device: GPUDevice, canvas: HTMLCanvasElement, renderWgsl: string) {
     this.device = device;
@@ -395,6 +404,7 @@ export class Viewport3D {
       ],
     });
 
+    this.gizmo = new PieceGizmo(canvas);
     this._attachControls();
   }
 
@@ -459,10 +469,7 @@ export class Viewport3D {
     return { eye, fwd: [fx, fy, fz], right: [rx, ry, rz], up: [ux, uy, uz] };
   }
 
-  private _screenRay(clientX: number, clientY: number): {
-    origin: [number, number, number];
-    dir: [number, number, number];
-  } {
+  private _screenRay(clientX: number, clientY: number): Ray {
     const rect = this.canvas.getBoundingClientRect();
     const ndcX = ((clientX - rect.left) / Math.max(rect.width, 1)) * 2 - 1;
     const ndcY = 1 - ((clientY - rect.top) / Math.max(rect.height, 1)) * 2;
@@ -474,6 +481,40 @@ export class Viewport3D {
     let dz = fwd[2] + right[2] * ndcX * aspect * tanHalf + up[2] * ndcY * tanHalf;
     const dl = Math.hypot(dx, dy, dz) || 1;
     return { origin: eye, dir: [dx / dl, dy / dl, dz / dl] };
+  }
+
+  private _gizmoView(): GizmoView {
+    const { eye, fwd, right, up } = this._cameraBasis();
+    const { clientWidth: width, clientHeight: height } = this.canvas;
+    const pxPerSlope = height / 2 / Math.tan(Math.PI / 8);
+    const inView = (p: Triple) => {
+      const d = [p[0] - eye[0], p[1] - eye[1], p[2] - eye[2]];
+      const along = (v: Triple) => d[0]! * v[0] + d[1]! * v[1] + d[2]! * v[2];
+      return { x: along(right), y: along(up), depth: Math.max(0.05, along(fwd)) };
+    };
+    return {
+      eye,
+      toScreen: (p) => {
+        const v = inView(p);
+        return { x: width / 2 + (v.x / v.depth) * pxPerSlope, y: height / 2 - (v.y / v.depth) * pxPerSlope };
+      },
+      metresPerPx: (p) => inView(p).depth / Math.max(pxPerSlope, 1),
+    };
+  }
+
+  /** Average vertex position of the piece that has the handles, or null when there is none. */
+  private _gizmoCenter(): Triple | null {
+    const solver = this.boundSolver;
+    if (!this.arrangeMode || this.bodyOnly || !solver) return null;
+    const positions = solver.getArrangePositions();
+    const sum: Triple = [0, 0, 0];
+    let count = 0;
+    solver.panelIds.forEach((panel, i) => {
+      if (panel !== this.selectedPanel) return;
+      for (const k of [0, 1, 2] as const) sum[k] += positions[i * 4 + k]!;
+      count++;
+    });
+    return count > 0 ? [sum[0] / count, sum[1] / count, sum[2] / count] : null;
   }
 
   lookFrom(side: 'front' | 'side' | 'back'): void {
@@ -503,41 +544,28 @@ export class Viewport3D {
     let panMode = false;
     let lastX = 0;
     let lastY = 0;
-    let arrangeDrag: {
+    let pieceDrag: {
       panelIndex: number;
-      planeNormal: [number, number, number];
-      planePoint: [number, number, number];
-      lastHit: [number, number, number];
-      totalDelta: [number, number, number];
+      base: Float32Array;
+      follow: (ray: Ray, at: ScreenPoint) => PieceMove;
+      move: PieceMove | null;
     } | null = null;
 
-    const intersectPlane = (
-      ray: { origin: [number, number, number]; dir: [number, number, number] },
-      planePt: [number, number, number],
-      planeN: [number, number, number],
-    ): [number, number, number] | null => {
-      const denom = ray.dir[0] * planeN[0] + ray.dir[1] * planeN[1] + ray.dir[2] * planeN[2];
-      if (Math.abs(denom) < 1e-4) return null;
-      const t =
-        ((planePt[0] - ray.origin[0]) * planeN[0] +
-          (planePt[1] - ray.origin[1]) * planeN[1] +
-          (planePt[2] - ray.origin[2]) * planeN[2]) /
-        denom;
-      if (t <= 0.05) return null;
-      return [
-        ray.origin[0] + ray.dir[0] * t,
-        ray.origin[1] + ray.dir[1] * t,
-        ray.origin[2] + ray.dir[2] * t,
-      ];
+    const inCanvas = (e: PointerEvent): ScreenPoint => {
+      const rect = this.canvas.getBoundingClientRect();
+      return { x: e.clientX - rect.left, y: e.clientY - rect.top };
     };
+    const hitHandle = (e: PointerEvent) => this.gizmo.hit(inCanvas(e), e.pointerType === 'mouse' ? 9 : 18);
+    const restCursor = () => (this.tool === 'grab' ? 'crosshair' : 'grab');
 
     // Drop the current drag without committing it (a second finger or the pen took over).
     const cancelDrag = () => {
-      if (arrangeDrag) {
-        const [dx, dy, dz] = arrangeDrag.totalDelta;
-        this.boundSolver?.translatePanel(arrangeDrag.panelIndex, -dx, -dy, -dz);
-        arrangeDrag = null;
-        this.canvas.style.cursor = this.tool === 'grab' ? 'crosshair' : 'grab';
+      if (pieceDrag) {
+        const { panelIndex, base } = pieceDrag;
+        this.boundSolver?.movePanel(panelIndex, base, { rotation: NO_ROTATION, pivot: [0, 0, 0], offset: [0, 0, 0] });
+        pieceDrag = null;
+        this.gizmo.active = null;
+        this.canvas.style.cursor = restCursor();
       }
       dragging = false;
       this.grab.active = false;
@@ -554,11 +582,12 @@ export class Viewport3D {
 
       const viewOnly = this.bodyOnly || (e.pointerType === 'touch' && !this.fingerEdits);
 
-      // In Arrange mode (simulation paused), left-dragging a floating panel moves it on its hanging plane
+      if (viewOnly && this.arrangeMode && hitHandle(e)) this.onIgnoredTouch?.();
+
+      // While arranging, dragging a handle moves or turns the selected piece, and dragging a piece moves it freely
       if (
         this.arrangeMode &&
         !viewOnly &&
-        this.tool !== 'grab' &&
         e.button === 0 &&
         !e.altKey &&
         !e.shiftKey &&
@@ -567,6 +596,19 @@ export class Viewport3D {
         const solver = this.boundSolver;
         const ray = this._screenRay(e.clientX, e.clientY);
         const positions = solver.getArrangePositions();
+        const handle = hitHandle(e);
+        const center = this._gizmoCenter();
+        if (handle && center) {
+          pieceDrag = {
+            panelIndex: this.selectedPanel,
+            base: positions.slice(),
+            follow: startHandleDrag(handle, center, this._gizmoView(), ray, inCanvas(e)),
+            move: null,
+          };
+          this.gizmo.active = handle;
+          this.canvas.style.cursor = 'grabbing';
+          return;
+        }
         let bestIdx = -1;
         let bestScore = Infinity;
         let bestPos: [number, number, number] = [0, 0, 0];
@@ -582,8 +624,10 @@ export class Viewport3D {
           const cy = ray.origin[1] + ray.dir[1] * t - py;
           const cz = ray.origin[2] + ray.dir[2] * t - pz;
           const perpDist = Math.hypot(cx, cy, cz);
-          if (perpDist < 0.065 && perpDist + t * 0.015 < bestScore) {
-            bestScore = perpDist + t * 0.015;
+          // Within a mesh cell of the pointer, the piece in front wins over the one behind it.
+          const score = Math.max(0, perpDist - 0.025) + t * 0.015;
+          if (perpDist < 0.065 && score < bestScore) {
+            bestScore = score;
             bestIdx = i;
             bestPos = [px, py, pz];
           }
@@ -595,12 +639,18 @@ export class Viewport3D {
           const planeNormal: [number, number, number] =
             Math.abs(Math.cos(this.yaw)) >= Math.abs(Math.sin(this.yaw)) ? [0, 0, 1] : [1, 0, 0];
           const hit = intersectPlane(ray, bestPos, planeNormal) ?? bestPos;
-          arrangeDrag = {
+          pieceDrag = {
             panelIndex,
-            planeNormal,
-            planePoint: [...bestPos],
-            lastHit: [...hit],
-            totalDelta: [0, 0, 0],
+            base: positions.slice(),
+            follow: (r) => {
+              const to = intersectPlane(r, bestPos, planeNormal) ?? hit;
+              return {
+                rotation: NO_ROTATION,
+                pivot: bestPos,
+                offset: [to[0] - hit[0], to[1] - hit[1], to[2] - hit[2]],
+              };
+            },
+            move: null,
           };
           this.onPanelSelect?.(panelIndex);
           this.canvas.style.cursor = 'grabbing';
@@ -669,20 +719,14 @@ export class Viewport3D {
         this._pan(step.to.clientX - step.from.clientX, step.to.clientY - step.from.clientY);
         return;
       }
+      if (activeId === null && this.arrangeMode && e.pointerType !== 'touch') {
+        this.gizmo.active = hitHandle(e);
+        this.canvas.style.cursor = this.gizmo.active ? 'pointer' : restCursor();
+      }
       if (e.pointerId !== activeId) return;
-      if (arrangeDrag && this.boundSolver) {
-        const ray = this._screenRay(e.clientX, e.clientY);
-        const hit = intersectPlane(ray, arrangeDrag.planePoint, arrangeDrag.planeNormal);
-        if (hit) {
-          const dx = hit[0] - arrangeDrag.lastHit[0];
-          const dy = hit[1] - arrangeDrag.lastHit[1];
-          const dz = hit[2] - arrangeDrag.lastHit[2];
-          arrangeDrag.lastHit = hit;
-          arrangeDrag.totalDelta[0] += dx;
-          arrangeDrag.totalDelta[1] += dy;
-          arrangeDrag.totalDelta[2] += dz;
-          this.boundSolver.translatePanel(arrangeDrag.panelIndex, dx, dy, dz);
-        }
+      if (pieceDrag && this.boundSolver) {
+        pieceDrag.move = pieceDrag.follow(this._screenRay(e.clientX, e.clientY), inCanvas(e));
+        this.boundSolver.movePanel(pieceDrag.panelIndex, pieceDrag.base, pieceDrag.move);
         return;
       }
       if (this.grab.active) {
@@ -711,13 +755,12 @@ export class Viewport3D {
       pinch.up(e);
       if (e.pointerId !== activeId) return;
       activeId = null;
-      if (arrangeDrag) {
-        const { panelIndex, totalDelta } = arrangeDrag;
-        arrangeDrag = null;
-        this.canvas.style.cursor = this.tool === 'grab' ? 'crosshair' : 'grab';
-        if (Math.hypot(totalDelta[0], totalDelta[1], totalDelta[2]) > 1e-4) {
-          this.onPanelArrangeCommit?.(panelIndex, totalDelta[0], totalDelta[1], totalDelta[2]);
-        }
+      if (pieceDrag) {
+        const { panelIndex, move } = pieceDrag;
+        pieceDrag = null;
+        this.gizmo.active = null;
+        this.canvas.style.cursor = restCursor();
+        if (move) this.onPanelArrangeCommit?.(panelIndex, move);
       }
       dragging = false;
       this.grab.active = false;
@@ -783,6 +826,8 @@ export class Viewport3D {
     if (this.turntable) {
       this.yaw += dtSec * 0.55;
     }
+
+    this.gizmo.update(this._gizmoCenter(), this._gizmoView());
 
     const { eye } = this._cameraBasis();
     const proj = mat4Perspective(Math.PI / 4, this.canvas.width / this.canvas.height, 0.02, 20.0);

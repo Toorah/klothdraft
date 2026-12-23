@@ -1,4 +1,4 @@
-// Changed from upstream Atelier 3D: seamLines in GarmentMeshData; mirrorId in PatternPanel.
+// Changed from upstream Atelier 3D: seamLines in GarmentMeshData; mirrorId in PatternPanel; rotationX and rotationZ in PanelPlacement; SheetReference.
 // Shared domain contracts for Atelier 3D (OSS CLO 3D alternative powered by NeDO WebGPU)
 
 export interface Vec2 {
@@ -29,6 +29,9 @@ export interface PanelPlacement {
   zone: PlacementZone;
   position: Vec3;   // center position in meters (y up, dress form waist ~ 1.0m)
   rotationY: number; // radians around Y axis
+  /** Tilt set with the 3D handles (radians, default 0); see pattern/placement.ts for the order. */
+  rotationX?: number;
+  rotationZ?: number;
   curvature: number; // gentle cylindrical wrap radius (0 = flat, >0 = wrap around Y)
 }
 
@@ -117,6 +120,21 @@ export interface AvatarMeasurements {
   heightCm: number; // default 168 (F) / 178 (M)
 }
 
+/** A page of an imported PDF or image shown behind the pieces. The file itself is in project/referenceStore.ts. */
+export interface SheetReference {
+  fileId: string;
+  name: string;
+  page: number; // from 1
+  pageCount: number;
+  pageWidth: number; // cm, as stored in the file
+  pageHeight: number;
+  scale: number; // 1 = the size stored in the file
+  /** Top-left corner on the drafting table (cm, y up). */
+  x: number;
+  y: number;
+  hidden?: boolean;
+}
+
 export interface GarmentProject {
   name: string;
   panels: PatternPanel[];
@@ -125,4 +143,7 @@ export interface GarmentProject {
   selectedPanelId: string | null;
   avatarGender?: 'female' | 'male';
   measurements?: AvatarMeasurements;
+  reference?: SheetReference;
+  /** The file of `reference` as a data URL. Only in saved project files, never in the autosave. */
+  referenceFile?: string;
 }

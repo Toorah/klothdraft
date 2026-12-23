@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- Changed from upstream Atelier 3D: separate Pattern, Fit, Mannequin and Fabrics modes; Duplicate piece; Seam colours toggle; snapping and linked mirrored pieces; back icon. -->
+<!-- Changed from upstream Atelier 3D: separate Pattern, Fit, Mannequin and Fabrics modes; Duplicate piece; Seam colours toggle; snapping and linked mirrored pieces; back icon; reference files. -->
 <html lang="en">
 <head>
   <meta charset="utf-8" />
@@ -17,6 +17,7 @@
     <symbol id="i-symmetry" viewBox="0 0 24 24"><path d="M12 3v18" stroke-dasharray="3 2.5" /><path d="M9 7 4 17h5zM15 7l5 10h-5z" /></symbol>
     <symbol id="i-pair" viewBox="0 0 24 24"><path d="M9 5 3 9v10h6zM15 5l6 4v10h-6z" /><path d="M9 12h6" /></symbol>
     <symbol id="i-snap" viewBox="0 0 24 24"><path d="M6 4v8a6 6 0 0 0 12 0V4h-4v8a2 2 0 0 1-4 0V4zM6 8h4M14 8h4" /></symbol>
+    <symbol id="i-sheet" viewBox="0 0 24 24"><path d="M6 3h9l4 4v14H6z" /><path d="M9 16.5h7M9 14.5v4M16 14.5v4" /></symbol>
     <symbol id="i-undo" viewBox="0 0 24 24"><path d="M8 5 4 9l4 4" /><path d="M4 9h10a5 5 0 0 1 0 10h-4" /></symbol>
     <symbol id="i-redo" viewBox="0 0 24 24"><path d="m16 5 4 4-4 4" /><path d="M20 9H10a5 5 0 0 0 0 10h4" /></symbol>
     <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19 7.5" /></symbol>
@@ -42,7 +43,8 @@
           <button class="menu-item" id="mi-save-proj">Save project</button>
           <div class="menu-sep"></div>
           <button class="menu-item" id="mi-print-pdf">Print pattern at full size…</button>
-          <button class="menu-item" id="mi-import-svg">Import SVG…</button>
+          <button class="menu-item" id="mi-import-svg">Import SVG as pieces…</button>
+          <button class="menu-item" id="mi-import-reference">Import Reference…</button>
           <button class="menu-item" id="mi-export-svg">Export SVG</button>
           <button class="menu-item" id="mi-snapshot">Save picture of 3D view</button>
         </div>
@@ -62,6 +64,7 @@
       </div>
 
       <input id="svg-file-input" type="file" accept=".svg,image/svg+xml" hidden />
+      <input id="reference-file-input" type="file" accept=".pdf,.svg,application/pdf,image/*" hidden />
       <input id="proj-file-input" type="file" accept=".json,.atelier.json" hidden />
     </header>
 
@@ -77,6 +80,7 @@
             <button class="btn quiet tool" data-tool="select" title="Select and edit (V)"><svg><use href="#i-select" /></svg>Select</button>
             <button class="btn quiet tool" data-tool="draw" title="Draw a new piece (P)"><svg><use href="#i-draw" /></svg>Draw</button>
             <button class="btn quiet tool" data-tool="seam" title="Join two edges with a seam (S)"><svg><use href="#i-seam" /></svg>Sew</button>
+            <button class="btn quiet tool" id="btn-sheet" data-tool="sheet" title="Set the size of the reference (R)" hidden><svg><use href="#i-sheet" /></svg>Reference</button>
           </div>
           <button class="btn quiet tool" id="btn-symmetry" aria-pressed="false" title="Edit both halves of a piece together (M)"><svg><use href="#i-symmetry" /></svg>Symmetry</button>
           <button class="btn quiet tool" id="btn-mirror-pair" aria-pressed="false" title="Draw a piece together with its linked mirror image (L)"><svg><use href="#i-pair" /></svg>Mirror pair</button>
@@ -98,7 +102,7 @@
         <div class="pane-toolbar" id="sim-toolbar">
           <button id="btn-sim-reset" class="btn primary" title="Place the pieces around the body and sew them">Sew and fit</button>
           <button id="btn-sim-toggle" class="btn" title="Pause or continue the cloth (Space)">Pause</button>
-          <button id="btn-sim-arrange" class="btn" title="Hold the pieces still around the body so they can be moved">Arrange pieces</button>
+          <button id="btn-sim-arrange" class="btn" aria-pressed="false" title="Hold the pieces still around the body so they can be moved and turned">Arrange pieces</button>
           <button id="btn-grab3d" class="btn" aria-pressed="false" title="Drag the sewn cloth on the body">Pull cloth</button>
           <div class="dropdown align-end">
             <button class="btn quiet menu-trigger" aria-expanded="false">View</button>

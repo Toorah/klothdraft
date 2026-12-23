@@ -6,6 +6,10 @@ import type { EditorContext, PatternEditor2D } from './PatternEditor2D';
 export interface ActionBarCallbacks {
   onPlace(zone: PlacementZone): void;
   onDuplicate(): void;
+  onSheetPage(page: number): void;
+  onSheetHidden(hidden: boolean): void;
+  onSheetRemove(): void;
+  onSheetSizeRejected(): void;
 }
 
 const ZONES: ReadonlyArray<[PlacementZone, string]> = [
@@ -14,6 +18,9 @@ const ZONES: ReadonlyArray<[PlacementZone, string]> = [
   ['left', 'Body left'],
   ['right', 'Body right'],
 ];
+
+const UNITS = { mm: 0.1, cm: 1, in: 2.54 } as const;
+type Unit = keyof typeof UNITS;
 
 interface ButtonOptions {
   title?: string;
@@ -24,6 +31,7 @@ interface ButtonOptions {
 
 export class ActionBar {
   private shown = '';
+  private unit: Unit = 'cm';
 
   constructor(
     private readonly host: HTMLElement,
@@ -39,6 +47,7 @@ export class ActionBar {
 
     if (context.tool === 'draw') this.renderDraw(context);
     else if (context.tool === 'seam') this.renderSeam(context);
+    else if (context.tool === 'sheet') this.renderSheet(context);
     else this.renderSelection(context);
   }
 
@@ -85,6 +94,71 @@ export class ActionBar {
     if (seam.picked > 0) this.button('Cancel', () => editor.cancel(), { title: 'Choose nothing (Esc)' });
   }
 
+  private renderSheet({ sheet }: EditorContext): void {
+    const { editor, callbacks } = this;
+    if (!sheet) return;
+    if (sheet.line !== null) {
+      this.sheetLengthForm(sheet.line);
+      return;
+    }
+    if (sheet.started) {
+      this.text('Now choose the other end.', true);
+      this.button('Cancel', () => editor.cancel(), { title: 'Discard this line (Esc)' });
+      return;
+    }
+    if (!sheet.hidden) this.text(`Reference is ${sheet.size}. To correct that, draw a line over a known length.`, true);
+    if (sheet.pageCount > 1) {
+      this.button('Previous page', () => callbacks.onSheetPage(sheet.page - 1), { disabled: sheet.page === 1 });
+      this.text(`Page ${sheet.page} of ${sheet.pageCount}`);
+      this.button('Next page', () => callbacks.onSheetPage(sheet.page + 1), { disabled: sheet.page === sheet.pageCount });
+    }
+    this.button(sheet.hidden ? 'Show reference' : 'Hide reference', () => callbacks.onSheetHidden(!sheet.hidden));
+    this.button('Remove reference', () => callbacks.onSheetRemove());
+  }
+
+  /** Asks for the real length of the reference line, starting from its present length. */
+  private sheetLengthForm(lineCm: number): void {
+    this.text('Real length of this line', true);
+    const input = document.createElement('input');
+    input.type = 'text';
+    input.inputMode = 'decimal';
+    input.className = 'length-input';
+    input.setAttribute('aria-label', 'Real length of this line');
+    const unit = document.createElement('select');
+    unit.setAttribute('aria-label', 'Unit');
+    for (const name of Object.keys(UNITS)) unit.add(new Option(name, name));
+    unit.value = this.unit;
+    let typed = false;
+    const suggest = () => {
+      if (!typed) input.value = (lineCm / UNITS[this.unit]).toFixed(1);
+    };
+    const apply = () => {
+      const length = Number(input.value.trim().replace(',', '.')) * UNITS[this.unit];
+      if (length > 0 && this.editor.setSheetLineLength(length)) this.editor.focus();
+      else this.callbacks.onSheetSizeRejected();
+    };
+    input.addEventListener('input', () => {
+      typed = true;
+    });
+    input.addEventListener('keydown', (event) => {
+      if (event.key === 'Enter') apply();
+      else if (event.key === 'Escape') {
+        this.editor.focus();
+        this.editor.cancel();
+      }
+    });
+    unit.addEventListener('change', () => {
+      this.unit = unit.value as Unit;
+      suggest();
+    });
+    suggest();
+    this.host.append(input, unit);
+    this.button('Set size', apply, { primary: true, title: 'Resize the reference to match (Enter)' });
+    this.button('Cancel', () => this.editor.cancel(), { title: 'Discard this line (Esc)' });
+    input.focus();
+    input.select();
+  }
+
   private renderSelection({ piece, point, edge }: EditorContext): void {
     const { editor } = this;
     if (!piece) {
@@ -116,16 +190,17 @@ export class ActionBar {
         });
       } else {
         this.button('Add mirror', () => editor.addLinkedMirror(), {
-          title: 'Add a mirrored piece that follows every change to this one',
+          title: 'Add a mirrored piece whose shape follows this one. Seams, fabric and 3D position stay separate',
         });
       }
       this.button('Delete', () => editor.deleteSelectedPanel());
     }
   }
 
-  private text(content: string): void {
+  /** `hint` text is shown in full instead of being shortened. */
+  private text(content: string, hint = false): void {
     const el = document.createElement('span');
-    el.className = 'action-label';
+    el.className = `action-label${hint ? ' hint' : ''}`;
     el.textContent = content;
     this.host.append(el);
   }

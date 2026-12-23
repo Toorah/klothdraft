@@ -1,4 +1,5 @@
-// Changed from upstream Atelier 3D: reads the mirrorId of linked mirrored pieces; saves only the added fabrics a project uses.
+// Changed from upstream Atelier 3D: reads the mirrorId of linked mirrored pieces; saves only the added fabrics a project uses;
+// reads the reference sheet and tilted placements.
 // Local autosave persistence for Atelier 3D garment projects.
 //
 // The on-disk format is a plain GarmentProject with a top-level `version`
@@ -14,6 +15,7 @@ import type {
   PatternPoint,
   PlacementZone,
   Seam,
+  SheetReference,
   Vec2,
   Vec3,
 } from '../types';
@@ -103,6 +105,8 @@ function parsePlacement(value: unknown): PanelPlacement | null {
     zone: value.zone,
     position,
     rotationY,
+    rotationX: asFiniteNumber(value.rotationX) ?? 0,
+    rotationZ: asFiniteNumber(value.rotationZ) ?? 0,
     curvature,
   };
 }
@@ -252,6 +256,21 @@ function parseMeasurements(value: unknown): AvatarMeasurements | null {
   return { bustCm, waistCm, hipCm, heightCm };
 }
 
+function parseReference(value: unknown): SheetReference | null {
+  if (!isRecord(value) || typeof value.fileId !== 'string' || typeof value.name !== 'string') return null;
+  const page = asNonNegativeInteger(value.page);
+  const pageCount = asNonNegativeInteger(value.pageCount);
+  const pageWidth = asFiniteNumber(value.pageWidth);
+  const pageHeight = asFiniteNumber(value.pageHeight);
+  const scale = asFiniteNumber(value.scale);
+  const x = asFiniteNumber(value.x);
+  const y = asFiniteNumber(value.y);
+  if (!page || !pageCount || page > pageCount || x === null || y === null) return null;
+  if (!(pageWidth && pageWidth > 0 && pageHeight && pageHeight > 0 && scale && scale > 0)) return null;
+  const { fileId, name } = value;
+  return { fileId, name, page, pageCount, pageWidth, pageHeight, scale, x, y, hidden: value.hidden === true };
+}
+
 function parseProject(value: unknown): GarmentProject | null {
   if (!isRecord(value)) return null;
 
@@ -312,6 +331,15 @@ function parseProject(value: unknown): GarmentProject | null {
     const measurements = parseMeasurements(source.measurements);
     if (!measurements) return null;
     project.measurements = measurements;
+  }
+
+  // A broken reference sheet is dropped; the pieces are worth more than the sheet.
+  const reference = parseReference(source.reference);
+  if (reference) {
+    project.reference = reference;
+    if (typeof source.referenceFile === 'string' && source.referenceFile.startsWith('data:')) {
+      project.referenceFile = source.referenceFile;
+    }
   }
 
   return project;

@@ -3,12 +3,13 @@
 // Dropdown Menus, Project Storage, and 3D WebGPU NeDO Solver
 // Changed from upstream Atelier 3D: Seam Colours toggle; snapping and linked mirrored pieces; separate workspace modes;
 // messages shown in any mode; pen and finger controls; piece actions in ActionBar.ts; fabric library shared by all
-// open projects.
-import type { AvatarMeasurements, FabricPreset, GarmentProject, PatternPanel, PlacementZone } from './types';
+// open projects; reference file behind the pieces; move and turn handles in 3D.
+import type { AvatarMeasurements, FabricPreset, GarmentProject, PatternPanel, PlacementZone, SheetReference } from './types';
 import { createBodiceALineDress, createSimpleTop } from './pattern/presets';
 import { exportPanelsToSvg, importSvgToPanels } from './pattern/svgIO';
 import { exportPanelsToPdf, planPdfTiles, type PaperFormat } from './pattern/pdfExport';
-import { findTwin, placeTwin } from './pattern/mirrorLink';
+import { CM_PER_POINT } from './pattern/reference';
+import { movePlacement } from './pattern/placement';
 import { buildGarmentMesh } from './pattern/triangulate';
 import { isBuiltInFabric } from './fabric/presets';
 import {
@@ -21,6 +22,7 @@ import {
 import { FabricPanel } from './ui/FabricPanel';
 import { ActionBar } from './ui/ActionBar';
 import { AvatarPanel } from './ui/AvatarPanel';
+import { openReference } from './ui/referenceSource';
 import { PatternEditor2D, type EditorTool } from './ui/PatternEditor2D';
 import { getDefaultMeasurements, measurementScales, type AvatarGender } from './sim/avatar';
 import { loadAvatar, type LoadedAvatar } from './sim/avatarLoader';
@@ -28,6 +30,7 @@ import { computeSkinMatrices, evaluateSkeletalClip } from './sim/skeleton';
 import { NedoSolver, type NedoShaderBundle } from './sim/NedoSolver';
 import { Viewport3D } from './sim/Viewport3D';
 import type { FigureFinishId, StudioSceneId } from './sim/studioScenes';
+import { blobToDataUrl, dataUrlToBlob, getReferenceFile, pruneReferenceFiles, putReferenceFile } from './project/referenceStore';
 import { loadAutosave, parseProjectJson, saveAutosave, serializeProject } from './project/storage';
 
 interface GarmentTab {
@@ -44,6 +47,7 @@ function snapshotPatternState(project: GarmentProject): string {
     panels: project.panels,
     seams: project.seams,
     selectedPanelId: project.selectedPanelId,
+    reference: project.reference,
   });
 }
 
@@ -52,10 +56,12 @@ function applyPatternSnapshot(project: GarmentProject, snap: string): void {
     panels: PatternPanel[];
     seams: GarmentProject['seams'];
     selectedPanelId: string | null;
+    reference?: SheetReference;
   };
   project.panels = parsed.panels;
   project.seams = parsed.seams;
   project.selectedPanelId = parsed.selectedPanelId;
+  project.reference = parsed.reference;
 }
 
 async function fetchText(url: string): Promise<string> {
@@ -176,6 +182,8 @@ async function main(): Promise<void> {
     }
   };
   const saved = loadAutosave();
+  // Files of projects that were closed or replaced before this visit.
+  pruneReferenceFiles(saved?.reference?.fileId).catch((err) => console.error('Reference storage:', err));
   let initialProject: GarmentProject;
   if (saved) {
     const known = library.length;
@@ -277,19 +285,11 @@ async function main(): Promise<void> {
           syncUI();
         }
       };
-      viewport.onPanelArrangeCommit = (panelIndex, dx, dy, dz) => {
-        const project = getProject();
-        const panel = project.panels[panelIndex];
+      viewport.onPanelArrangeCommit = (panelIndex, move) => {
+        const panel = getProject().panels[panelIndex];
         if (!panel) return;
         pushUndoState();
-        panel.placement = {
-          ...panel.placement,
-          position: {
-            x: Math.round((panel.placement.position.x + dx) * 1000) / 1000,
-            y: Math.round((panel.placement.position.y + dy) * 1000) / 1000,
-            z: Math.round((panel.placement.position.z + dz) * 1000) / 1000,
-          },
-        };
+        panel.placement = movePlacement(panel.placement, move);
         syncUI();
         scheduleAutosave();
       };
@@ -330,7 +330,26 @@ async function main(): Promise<void> {
   function setSimPaused(paused: boolean): void {
     simPaused = paused;
     simToggleBtn.textContent = simPaused ? 'Continue' : 'Pause';
-    if (viewport) viewport.arrangeMode = simPaused;
+    syncArranging();
+  }
+
+  const arrangeBtn = document.getElementById('btn-sim-arrange')!;
+  const grabBtn = document.getElementById('btn-grab3d') as HTMLButtonElement;
+  /** Pieces can be moved only at their start positions: paused, with no simulation step taken yet. */
+  function syncArranging(): void {
+    if (!viewport) return;
+    const arranging = simPaused && simStepsSinceReset === 0 && solver !== null;
+    viewport.arrangeMode = arranging;
+    setToggle(arrangeBtn, arranging);
+    grabBtn.disabled = arranging; // there is no moving cloth to pull
+    if (arranging && viewport.tool === 'grab') setPullCloth(false);
+  }
+
+  function setPullCloth(on: boolean): void {
+    if (!viewport) return;
+    viewport.tool = on ? 'grab' : 'orbit';
+    setToggle(grabBtn, on);
+    canvas3d.style.cursor = on ? 'crosshair' : 'grab';
   }
 
   type WorkspaceMode = 'pattern' | 'fit' | 'mannequin' | 'fabrics';
@@ -350,6 +369,7 @@ async function main(): Promise<void> {
     if (project.panels.length === 0) {
       solver?.destroy();
       solver = null;
+      syncArranging();
       statsEl.textContent = 'No pieces yet. Draw one in Pattern.';
       return;
     }
@@ -383,6 +403,7 @@ async function main(): Promise<void> {
         // Hold unsewn / newly drawn panels floating in place until the user clicks Sew & Fit or Simulate
         setSimPaused(true);
       }
+      syncArranging();
     } catch (err) {
       console.error('Mesh/Solver build failed:', err);
       showError(`These pieces could not be sewn: ${err instanceof Error ? err.message : String(err)}`);
@@ -437,7 +458,10 @@ async function main(): Promise<void> {
   function syncUI(): void {
     const project = getProject();
     const sel = project.panels.find((p) => p.id === project.selectedPanelId) ?? null;
-    editor2d.setData(project.panels, project.seams, project.fabrics, project.selectedPanelId);
+    editor2d.setData(project.panels, project.seams, project.fabrics, project.selectedPanelId, project.reference ?? null);
+    document.getElementById('btn-sheet')!.hidden = !project.reference;
+    if (!project.reference && editor2d.activeTool === 'sheet') setTool('select');
+    if (viewport) viewport.selectedPanel = project.panels.findIndex((p) => p.id === project.selectedPanelId);
     avatarPanel.render(avatarGender, measurements);
     fabricPanel.render(library, new Set(fabricTargets().map((p) => p.fabricId)), sel?.name ?? null, project.panels.length);
     renderTabs();
@@ -555,6 +579,17 @@ async function main(): Promise<void> {
       redoBtn.disabled = getActiveTab().redoStack.length === 0;
     },
     onIgnoredTap: showFingerTip,
+    onResizeSheet(sheet) {
+      const before = getProject().reference!.scale;
+      changeSheet(sheet);
+      hideNotice();
+      // A big change can push the reference out of view.
+      if (sheet.scale > before * 1.5 || sheet.scale < before / 1.5) editor2d.fitToView();
+    },
+    onSheetError(error) {
+      console.error('Reference:', error);
+      showNotice('The reference of this project could not be shown. Import the file again.');
+    },
     onSelectPanel(panelId) {
       getProject().selectedPanelId = panelId;
       syncUI();
@@ -578,7 +613,12 @@ async function main(): Promise<void> {
       const sel = project.panels.find((p) => p.id === project.selectedPanelId);
       if (sel) insertPanelCopy(sel);
     },
+    onSheetPage: (page) => void showSheetPage(page),
+    onSheetHidden: (hidden) => changeSheet({ ...getProject().reference!, hidden }),
+    onSheetRemove: () => changeSheet(undefined),
+    onSheetSizeRejected: () => showNotice('Enter the length of the line as a number above zero.'),
   });
+  if (viewport) viewport.onIgnoredTouch = showFingerTip;
   setFingerEdits(localStorage.getItem(FINGER_KEY) === '1');
 
   // Avatar Measurements Panel
@@ -729,6 +769,85 @@ async function main(): Promise<void> {
     svgInput.value = '';
   });
 
+  // Reference file behind the pieces
+  function changeSheet(sheet: SheetReference | undefined): void {
+    pushUndoState();
+    getProject().reference = sheet;
+    syncUI();
+    scheduleAutosave();
+  }
+
+  async function showSheetPage(page: number): Promise<void> {
+    const sheet = getProject().reference!;
+    try {
+      const file = await getReferenceFile(sheet.fileId);
+      if (!file) throw new Error('The file is no longer stored on this device');
+      const size = await readReferencePage(file, page);
+      if (getProject().reference === sheet) changeSheet({ ...sheet, ...size, page });
+    } catch (err) {
+      console.error('Reference page:', err);
+      showNotice('That page could not be read.');
+    }
+  }
+
+  async function readReferencePage(file: Blob, number: number) {
+    const source = await openReference(file);
+    try {
+      const page = await source.openPage(number);
+      return {
+        pageWidth: page.width * CM_PER_POINT,
+        pageHeight: page.height * CM_PER_POINT,
+        pageCount: source.pageCount,
+      };
+    } finally {
+      source.close();
+    }
+  }
+
+  const referenceInput = document.getElementById('reference-file-input') as HTMLInputElement;
+  document.getElementById('mi-import-reference')!.addEventListener('click', () => {
+    closeMenus();
+    referenceInput.click();
+  });
+  referenceInput.addEventListener('change', async () => {
+    const file = referenceInput.files?.[0];
+    referenceInput.value = '';
+    if (!file) return;
+    const project = getProject();
+    let page: Awaited<ReturnType<typeof readReferencePage>>;
+    try {
+      page = await readReferencePage(file, 1);
+    } catch (err) {
+      console.error('Reference import:', err);
+      const locked = err instanceof Error && err.name === 'PasswordException';
+      showNotice(locked ? 'That PDF needs a password. Import a copy without one.' : 'That file could not be read. Use a PDF, an SVG or an image such as PNG or JPG.');
+      return;
+    }
+    let fileId: string;
+    try {
+      fileId = await putReferenceFile(file);
+    } catch (err) {
+      console.error('Reference storage:', err);
+      showNotice('This device could not store the file. Its browser storage may be full.');
+      return;
+    }
+    if (getProject() !== project) return;
+    const points = project.panels.flatMap((p) => p.points.map((pt) => ({ x: pt.x + p.canvasOffset.x, y: pt.y + p.canvasOffset.y })));
+    changeSheet({
+      fileId,
+      name: file.name,
+      page: 1,
+      ...page,
+      scale: 1,
+      // To the right of the pieces, level with their top.
+      x: points.length > 0 ? Math.max(...points.map((p) => p.x)) + 12 : 0,
+      y: points.length > 0 ? Math.max(...points.map((p) => p.y)) : 0,
+    });
+    if (mode !== 'pattern') setMode('pattern');
+    setTool('sheet');
+    requestAnimationFrame(() => editor2d.fitToView());
+  });
+
   document.getElementById('mi-export-svg')!.addEventListener('click', () => {
     closeMenus();
     const project = getProject();
@@ -802,6 +921,15 @@ async function main(): Promise<void> {
     if (!file) return;
     const parsed = parseProjectJson(await file.text());
     if (parsed) {
+      const { reference, referenceFile } = parsed;
+      delete parsed.referenceFile;
+      if (reference && referenceFile) {
+        try {
+          reference.fileId = await putReferenceFile(await dataUrlToBlob(referenceFile));
+        } catch (err) {
+          console.error('Reference storage:', err); // the reference then reports itself missing
+        }
+      }
       openNewTab(parsed);
     } else {
       showError('That file is not a saved project.');
@@ -809,13 +937,24 @@ async function main(): Promise<void> {
     projInput.value = '';
   });
 
-  document.getElementById('mi-save-proj')!.addEventListener('click', () => {
+  document.getElementById('mi-save-proj')!.addEventListener('click', async () => {
     closeMenus();
     const project = getProject();
     project.avatarGender = avatarGender;
     project.measurements = measurements;
     const slug = project.name.toLowerCase().replace(/[^a-z0-9]+/g, '-');
-    downloadText(`${slug || 'garment'}.atelier.json`, serializeProject(project), 'application/json');
+    let referenceFile: string | undefined;
+    if (project.reference) {
+      try {
+        const file = await getReferenceFile(project.reference.fileId);
+        if (!file) throw new Error('The file is no longer stored on this device');
+        referenceFile = await blobToDataUrl(file);
+      } catch (err) {
+        console.error('Reference storage:', err);
+        showNotice('The project was saved without its reference, which could not be read.');
+      }
+    }
+    downloadText(`${slug || 'garment'}.atelier.json`, serializeProject({ ...project, referenceFile }), 'application/json');
   });
 
   document.getElementById('mi-snapshot')!.addEventListener('click', () => {
@@ -839,8 +978,6 @@ async function main(): Promise<void> {
     } else {
       sel.placement = { zone: 'front', position: { x: 0, y, z: 0.22 }, rotationY: 0, curvature: 0.18 };
     }
-    const twin = findTwin(project.panels, sel);
-    if (twin) placeTwin(sel, twin);
     syncUI();
     scheduleAutosave();
     rebuildSimulation();
@@ -878,12 +1015,12 @@ async function main(): Promise<void> {
 
   // 2D Tool segmented buttons
   const toolGroup = document.getElementById('tool-group')!;
-  const setTool = (tool: EditorTool) => {
+  function setTool(tool: EditorTool): void {
     editor2d.setTool(tool);
     toolGroup.querySelectorAll<HTMLButtonElement>('button[data-tool]').forEach((b) => {
       setToggle(b, b.dataset.tool === tool);
     });
-  };
+  }
   toolGroup.addEventListener('click', (e) => {
     const btn = (e.target as HTMLElement).closest<HTMLButtonElement>('button[data-tool]');
     if (btn?.dataset.tool) setTool(btn.dataset.tool as EditorTool);
@@ -1008,6 +1145,7 @@ async function main(): Promise<void> {
     else if (e.key === 'v' || e.key === 'V') setTool('select');
     else if (e.key === 'p' || e.key === 'P') setTool('draw');
     else if (e.key === 's' || e.key === 'S') setTool('seam');
+    else if ((e.key === 'r' || e.key === 'R') && getProject().reference) setTool('sheet');
     else if (e.key === 'm' || e.key === 'M') toggleSymmetry();
     else if (e.key === 'l' || e.key === 'L') toggleMirrorPair();
     else if (e.key === 'n' || e.key === 'N') toggleSnapping();
@@ -1085,13 +1223,10 @@ async function main(): Promise<void> {
     rebuildSimulation();
   });
 
-  const grabBtn = document.getElementById('btn-grab3d')!;
   grabBtn.addEventListener('click', (e) => {
     if (!viewport) return;
     if ((e as PointerEvent).pointerType === 'touch' && viewport.tool !== 'grab') showFingerTip();
-    viewport.tool = viewport.tool === 'grab' ? 'orbit' : 'grab';
-    setToggle(grabBtn, viewport.tool === 'grab');
-    canvas3d.style.cursor = viewport.tool === 'grab' ? 'crosshair' : 'grab';
+    setPullCloth(viewport.tool !== 'grab');
   });
 
   const heatBtn = document.getElementById('btn-heatmap')!;
@@ -1126,7 +1261,7 @@ async function main(): Promise<void> {
     setSimPaused(!simPaused);
   });
 
-  document.getElementById('btn-sim-arrange')!.addEventListener('click', () => rebuildSimulation({ forcePause: true }));
+  arrangeBtn.addEventListener('click', () => rebuildSimulation({ forcePause: true }));
   document.getElementById('btn-sim-reset')!.addEventListener('click', () => rebuildSimulation({ startSim: true }));
 
   for (const btn of document.querySelectorAll<HTMLButtonElement>('[data-view]')) {

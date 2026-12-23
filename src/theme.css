@@ -53,6 +53,11 @@
   --draft-new-fill: rgba(105, 230, 193, 0.08);
   --draft-symmetry: #c4a8ff;
   --draft-symmetry-fill: rgba(165, 130, 255, 0.08);
+
+  --gizmo-x: #e5383b;
+  --gizmo-y: #2b9348;
+  --gizmo-z: #2667ff;
+  --gizmo-outline: rgba(255, 255, 255, 0.85);
 }
 
 /* Fingers and pens need larger targets than a mouse. */

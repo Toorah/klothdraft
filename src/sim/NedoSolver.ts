@@ -1,5 +1,6 @@
-// Changed from upstream Atelier 3D: seam line vertex buffer.
+// Changed from upstream Atelier 3D: seam line vertex buffer; pieces can be turned as well as moved.
 // Atelier 3D — Multi-Panel Garment + Stitch + 3D SDF Texture WebGPU NeDO Solver
+import { movePoint, type PieceMove } from '../pattern/placement';
 import type { GarmentMeshData } from '../types';
 import type { LoadedAvatarSdf } from './avatarLoader';
 
@@ -490,20 +491,20 @@ export class NedoSolver {
     return this.arrangePositionsCPU;
   }
 
-  /** Shift all vertices of a panel in-place on the GPU (for 60 FPS 3D Arrange dragging). */
-  translatePanel(panelIndex: number, dx: number, dy: number, dz: number): void {
+  /** Put a panel where `move` takes it from its `base` positions (while arranging, before any simulation step). */
+  movePanel(panelIndex: number, base: Float32Array, move: PieceMove): void {
     const pos = this.arrangePositionsCPU;
-    const ids = this.panelIds;
+    const pins = this.pinTargetsCPU;
     for (let i = 0; i < this.numVerts; i++) {
-      if (ids[i] === panelIndex) {
-        pos[i * 4 + 0] = pos[i * 4 + 0]! + dx;
-        pos[i * 4 + 1] = pos[i * 4 + 1]! + dy;
-        pos[i * 4 + 2] = pos[i * 4 + 2]! + dz;
-      }
+      if (this.panelIds[i] !== panelIndex) continue;
+      const moved = movePoint(move, [base[i * 4]!, base[i * 4 + 1]!, base[i * 4 + 2]!]);
+      pos.set(moved, i * 4);
+      pins.set(moved, i * 4);
     }
-    this.device.queue.writeBuffer(this.posBuf, 0, pos.buffer, pos.byteOffset, pos.byteLength);
-    this.device.queue.writeBuffer(this.candidateBuf, 0, pos.buffer, pos.byteOffset, pos.byteLength);
-    this.device.queue.writeBuffer(this.inertialBuf, 0, pos.buffer, pos.byteOffset, pos.byteLength);
+    for (const buf of [this.posBuf, this.candidateBuf, this.inertialBuf]) {
+      this.device.queue.writeBuffer(buf, 0, pos.buffer, pos.byteOffset, pos.byteLength);
+    }
+    this.device.queue.writeBuffer(this.pinTargetsBuf, 0, pins.buffer, pins.byteOffset, pins.byteLength);
   }
 
   updateLimbCapsules(limbCapsules: Float32Array): void {
