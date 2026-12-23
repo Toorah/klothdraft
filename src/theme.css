@@ -62,8 +62,8 @@
 
   --font-ui: var(--font-design), system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
   --text-s: 12px;
-  --text-m: 14px;
-  --text-l: 16px;
+  --text-m: 13px;
+  --text-l: 15px;
 
   --surface-3: color-mix(in srgb, var(--surface-2), var(--text) 8%);
   --border-strong: color-mix(in srgb, var(--border), var(--text) 25%);
@@ -73,7 +73,7 @@
   --backdrop: rgba(8, 10, 15, 0.6);
 
   --radius: 6px;
-  --control: 34px;
+  --control: 28px;
 
   --draft-bg: var(--canvas);
   --draft-grid: color-mix(in srgb, var(--grid) 50%, transparent);
@@ -108,11 +108,10 @@
 [data-appearance="light"] { color-scheme: light; }
 [data-appearance="dark"] { color-scheme: dark; }
 
-/* Fingers and pens need larger targets than a mouse. */
-@media (any-pointer: coarse) {
-  :root {
-    --control: 44px;
-    --text-m: 15px;
-    --text-s: 13px;
-  }
+/* The values above are for a mouse. Fingers and pens need larger targets. index.html chooses the layout. */
+[data-layout="tablet"] {
+  --control: 44px;
+  --text-s: 13px;
+  --text-m: 15px;
+  --text-l: 16px;
 }
