@@ -1,10 +1,16 @@
-// What changed in the app, newest first, shown under Preferences > What’s new.
+// What changed in the app, newest first, shown under Help > What’s new.
 // Every pull request that people using the app will notice adds a line at the top, in plain words.
 export const CHANGES: ReadonlyArray<{ date: string; items: readonly string[] }> = [
   {
     date: '2026-12-23',
     items: [
-      'Build number and this list, under Preferences.',
+      'New layout: pattern and garment side by side, each with a fullscreen button. A side panel has Details, Fabrics and Mannequin.',
+      'All actions are in the menus File, Edit, Piece, Garment, View and Help. Preferences are under Edit, and this list is under Help.',
+      'Simulate starts and pauses the garment, and Reset puts the pieces back around the body. Changing the pattern also resets it.',
+      'Points of a piece only show while Edit points is on.',
+      'Pieces can be renamed under Details.',
+      'Undo also covers the body measurements.',
+      'Build number and this list.',
       'The app is now called Klothdraft and has a new logo.',
       'Buttons with buttonholes, and zippers. They can be open or closed on the body.',
       'A smaller layout for computers, with a list of keyboard shortcuts. Tablets keep the larger buttons.',

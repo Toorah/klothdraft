@@ -129,7 +129,7 @@ export class Viewport3D {
   arrangeMode = false;
   /** Piece that gets the move and turn handles; -1 for none. */
   selectedPanel = -1;
-  /** Mannequin mode: the garment is hidden, so it cannot be moved either. */
+  /** The garment is hidden, so it cannot be moved either. */
   bodyOnly = false;
   /** Off: fingers only turn the view; the pen or mouse moves pieces and cloth. */
   fingerEdits = false;

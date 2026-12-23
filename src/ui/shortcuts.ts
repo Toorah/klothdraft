@@ -6,7 +6,7 @@ export interface Shortcut {
   label: string | string[];
   /** One key, or a mouse action, which is only listed. */
   keys: string;
-  /** The button it presses, unless ActionBar.ts makes that button. */
+  /** Selector of the button it presses, unless ActionBar.ts makes that button. */
   button?: string;
 }
 
@@ -17,10 +17,9 @@ export const SHORTCUTS: ReadonlyArray<{ title: string; items: readonly Shortcut[
   {
     title: 'General',
     items: [
-      { label: 'Pattern', keys: '1', button: '[data-mode="pattern"].btn' },
-      { label: 'Fit', keys: '2', button: '[data-mode="fit"].btn' },
-      { label: 'Mannequin', keys: '3', button: '[data-mode="mannequin"].btn' },
-      { label: 'Fabrics', keys: '4', button: '[data-mode="fabrics"].btn' },
+      { label: '2D fullscreen', keys: '1', button: '[data-fullscreen="2d"]' },
+      { label: '3D fullscreen', keys: '2', button: '[data-fullscreen="3d"]' },
+      { label: 'Side panel', keys: '3', button: '#btn-panel' },
       { label: 'Undo', keys: 'Mod+Z', button: '#mi-undo' },
       { label: 'Redo', keys: 'Shift+Mod+Z', button: '#mi-redo' },
       { label: 'Open project', keys: 'Mod+O', button: '#mi-open-proj' },
@@ -39,6 +38,7 @@ export const SHORTCUTS: ReadonlyArray<{ title: string; items: readonly Shortcut[
       { label: 'Button', keys: 'Y', button: '[data-tool="button"]' },
       { label: 'Curve', keys: 'C', button: '[data-tool="curve"]' },
       { label: 'Reference', keys: 'R', button: '[data-tool="sheet"]' },
+      { label: 'Edit points', keys: 'Shift+V', button: '#btn-points' },
       { label: 'Symmetry', keys: 'M', button: '#btn-symmetry' },
       { label: 'Mirror pair', keys: 'L', button: '#btn-mirror-pair' },
       { label: 'Snap', keys: 'N', button: '#btn-snap' },
@@ -50,9 +50,10 @@ export const SHORTCUTS: ReadonlyArray<{ title: string; items: readonly Shortcut[
   {
     title: 'Piece',
     items: [
+      { label: 'Rename', keys: 'F2' },
       { label: 'Duplicate', keys: 'Mod+D' },
-      { label: 'Copy', keys: 'Mod+C' },
-      { label: 'Paste', keys: 'Mod+V' },
+      { label: 'Copy', keys: 'Mod+C', button: '#mi-copy' },
+      { label: 'Paste', keys: 'Mod+V', button: '#mi-paste' },
       { label: 'Rotate by', keys: 'T' },
       { label: 'Rotate 90°', keys: 'Shift+T' },
       { label: 'Scale by', keys: 'K' },
@@ -116,15 +117,14 @@ export const SHORTCUTS: ReadonlyArray<{ title: string; items: readonly Shortcut[
   {
     title: '3D view',
     items: [
-      { label: 'Sew and fit', keys: 'Mod+Enter', button: '#btn-sim-reset' },
-      { label: 'Pause or continue', keys: 'Space', button: '#btn-sim-toggle' },
-      { label: 'Arrange pieces', keys: 'Shift+A', button: '#btn-sim-arrange' },
+      { label: 'Simulate', keys: 'Space', button: '#btn-sim-toggle' },
+      { label: 'Reset', keys: 'Shift+A', button: '#btn-sim-arrange' },
       { label: 'Fastened', keys: 'Shift+Y', button: '#btn-fasten' },
       { label: 'Pull cloth', keys: 'Shift+P', button: '#btn-grab3d' },
       { label: 'Front', keys: 'Shift+F', button: '[data-view="front"]' },
       { label: 'Side', keys: 'Shift+S', button: '[data-view="side"]' },
       { label: 'Back', keys: 'Shift+B', button: '[data-view="back"]' },
-      { label: 'Mannequin on or off', keys: 'Shift+M', button: '#btn-show-body' },
+      { label: 'Show mannequin', keys: 'Shift+M', button: '#btn-show-body' },
       { label: 'Tight and loose areas', keys: 'Shift+H', button: '#btn-heatmap' },
     ],
   },
@@ -168,27 +168,43 @@ export function attachKeys(button: HTMLElement, keys = ACTION_KEYS.get(button.te
 
 export function attachStaticKeys(): void {
   for (const { items } of SHORTCUTS) {
-    for (const { button, keys } of items) if (button) attachKeys(document.querySelector<HTMLElement>(button)!, keys);
+    for (const { button, keys } of items) {
+      if (!button) continue;
+      const others = `[data-press="${button.replaceAll('"', "'")}"]`;
+      for (const el of document.querySelectorAll<HTMLElement>(`${button}, ${others}`)) attachKeys(el, keys);
+    }
   }
 }
 
-/** Presses the button that has these keys, if it can be used in the current mode. */
+/** The button that does the work: menu items with data-press only pass the click on to another button. */
+export function pressTarget(button: HTMLButtonElement): HTMLButtonElement {
+  return button.dataset.press ? document.querySelector<HTMLButtonElement>(button.dataset.press)! : button;
+}
+
+/** A button in a closed menu can be used, but not one whose part of the window is hidden. */
+export function isUsable(button: HTMLButtonElement): boolean {
+  const target = pressTarget(button);
+  const place = target.closest('.tool-rail, .action-bar, .pane-toolbar, .panel-page, .pane');
+  return !target.hidden && !target.disabled && (!place || place.getClientRects().length > 0);
+}
+
+/** Presses the button that has these keys, if it can be used now. */
 export function pressShortcut(e: KeyboardEvent): void {
   const keys = eventKeys(e);
   if (e.defaultPrevented || EDITOR_KEYS.includes(keys)) return;
   if (keys === 'Space' && e.target instanceof HTMLButtonElement) return;
-  const button = document.querySelector<HTMLButtonElement>(`[data-keys="${CSS.escape(keys)}"]`);
-  // A button in a closed menu counts, but not one whose part of the window is hidden.
-  const place = button?.closest('.tool-rail, .action-bar, .pane-toolbar, .pane');
   const known = SHORTCUTS.some(({ items }) => items.some((s) => s.keys === keys));
   // Also when it cannot be used now, so that the browser does not do something else, such as add a bookmark.
   if (known) e.preventDefault();
-  if (!button || button.hidden || (place && place.getClientRects().length === 0)) return;
   if (e.repeat && keys !== '+' && keys !== '-') return;
-  button.click();
+  const buttons = document.querySelectorAll<HTMLButtonElement>(`[data-keys="${CSS.escape(keys)}"]`);
+  const button = Array.from(buttons).find(isUsable);
+  if (button) pressTarget(button).click();
 }
 
 export function fillShortcutList(host: HTMLElement): void {
+  const columns = document.createElement('div');
+  host.append(columns);
   for (const { title, items } of SHORTCUTS) {
     const section = document.createElement('section');
     const heading = document.createElement('h3');
@@ -201,6 +217,6 @@ export function fillShortcutList(host: HTMLElement): void {
       row.append([first, ...rest.map((l) => l!.toLowerCase())].join(', '), keyCap(keys));
       section.append(row);
     }
-    host.append(section);
+    columns.append(section);
   }
 }

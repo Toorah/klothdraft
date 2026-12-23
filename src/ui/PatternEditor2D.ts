@@ -4,7 +4,7 @@
 // reference sheet behind the pieces, sized with a reference line; rotating, scaling and choosing several pieces;
 // pieces made from outlines in the reference; point types that link the two curve handles;
 // edges turned into curves through sampled points; seam allowance, darts, notches and grainlines; lines, holes and darts inside pieces;
-// buttons, buttonholes and zippers.
+// buttons, buttonholes and zippers; points only shown while they are edited.
 import type { ButtonMark, EdgeMarks, FabricPreset, InnerLine, PatternPanel, PatternPoint, PlacementZone, Seam, SheetReference, Vec2 } from '../types';
 import { allEdges, allPoints, edgeEnd, flipPoints, mapLines, minPoints, placeOf, setLines } from '../pattern/innerLines';
 import {
@@ -82,7 +82,9 @@ export interface EditorContext {
   group: number | null;
   draftPoints: number;
   canFinish: boolean;
-  piece: { name: string; linked: boolean; zone: PlacementZone } | null;
+  piece: { id: string; name: string; linked: boolean; zone: PlacementZone; fabric: { name: string; color: string } } | null;
+  /** Points are shown and can be changed. */
+  editPoints: boolean;
   /** `inner` if it is on a line inside the piece, `end` if it is an open end of one. */
   point: { type: PointType; canDelete: boolean; inner: boolean; end: boolean } | null;
   /** `inner` if it is a line inside the piece; `sewn` is the length once the darts are closed; `canMatch` if it has notches and is sewn to another edge. */
@@ -606,6 +608,9 @@ export class PatternEditor2D {
   private alsoChosen: string[] = [];
   /** Off: fingers only move the view, and drawing is left to the pen or mouse. */
   fingerEdits = false;
+  private pointEditing = false;
+  /** A value given in the side panel, used instead of asking for one on the canvas. */
+  private givenValue: number | null = null;
   private symmetryMode = false;
   /** Draw tool creates two linked mirrored pieces instead of one. */
   private mirrorPairMode = false;
@@ -736,6 +741,20 @@ export class PatternEditor2D {
     return this.tool;
   }
 
+  /** Show the points of the selected piece and let them be changed. Only the Select tool uses them. */
+  public setPointEditing(on: boolean): void {
+    this.pointEditing = on;
+    this.selectedPointIndex = null;
+    this.requestRender();
+  }
+
+  /** Run one of the edit… actions with this value instead of opening its input on the canvas. */
+  public withValue(value: number, edit: () => void): void {
+    this.givenValue = value;
+    edit();
+    this.givenValue = null;
+  }
+
   /** Redraw in the colours and font now in use. */
   themeChanged(): void {
     this.sheetLayer.setLight(isLightTheme());
@@ -745,6 +764,7 @@ export class PatternEditor2D {
   public setTool(tool: EditorTool): void {
     if (this.destroyed || this.tool === tool) return;
     this.tool = tool;
+    this.setPointEditing(false);
     this.setMultiPiece(false);
     this.multiEdge = false;
     this.stopPicking();
@@ -1520,7 +1540,9 @@ export class PatternEditor2D {
 
   public addPointToSelectedEdge(): void {
     const edge = this.pickedEdge();
-    if (edge) this.addPointAt(edge);
+    if (!edge) return;
+    this.setPointEditing(true); // the new point would be out of sight
+    this.addPointAt(edge);
   }
 
   public editSelectedEdgeLength(): void {
@@ -1570,8 +1592,18 @@ export class PatternEditor2D {
       draftPoints: this.draftPoints.length,
       canFinish: this.canFinishDraft(),
       piece: panel
-        ? { name: panel.name, linked: !!findTwin(this.panels, panel), zone: panel.placement.zone }
+        ? {
+            id: panel.id,
+            name: panel.name,
+            linked: !!findTwin(this.panels, panel),
+            zone: panel.placement.zone,
+            fabric: {
+              name: this.fabricsById.get(panel.fabricId)?.name ?? '',
+              color: `rgb(${this.fabricRgb(panel).join(' ')})`,
+            },
+          }
         : null,
+      editPoints: this.pointEditing,
       point:
         place
           ? {
@@ -2375,6 +2407,7 @@ export class PatternEditor2D {
     ctx: CanvasRenderingContext2D,
     panel: PatternPanel,
   ): void {
+    if (!this.pointEditing) return;
     const pointer = this.pointerScreen;
     ctx.save();
 
@@ -3439,6 +3472,7 @@ export class PatternEditor2D {
   }
 
   private hitVertex(panel: PatternPanel, sx: number, sy: number): number | null {
+    if (!this.pointEditing) return null;
     let bestIndex: number | null = null;
     let bestDistance = this.reach(VERTEX_HIT_RADIUS);
     for (const [i, point] of allPoints(panel).entries()) {
@@ -3457,6 +3491,7 @@ export class PatternEditor2D {
     sx: number,
     sy: number,
   ): { pointIndex: number; which: 'in' | 'out'; distance: number } | null {
+    if (!this.pointEditing) return null;
     let best: { pointIndex: number; which: 'in' | 'out'; distance: number } | null = null;
     let bestDistance = this.reach(HANDLE_HIT_RADIUS);
     const handles: Array<'in' | 'out'> = ['in', 'out'];
@@ -3742,6 +3777,10 @@ export class PatternEditor2D {
     label: string,
     apply: (value: number) => void,
   ): void {
+    if (this.givenValue !== null) {
+      apply(this.givenValue);
+      return;
+    }
     this.closeEdgeLengthEditor();
     const input = document.createElement('input');
     input.type = 'text';
@@ -5261,7 +5300,7 @@ export class PatternEditor2D {
   private handleDoubleClick = (event: MouseEvent): void => {
     if (this.destroyed || this.tool !== 'select' || this.multiPiece) return;
     event.preventDefault();
-    if (this.pointerType === 'touch' && !this.fingerEdits) return;
+    if (!this.pointEditing || (this.pointerType === 'touch' && !this.fingerEdits)) return;
     const position = this.eventScreenPosition(event);
 
     // Double-clicking a vertex toggles smooth Bezier curve handles <-> sharp corner
@@ -5353,7 +5392,7 @@ export class PatternEditor2D {
     if (this.destroyed || this.tool !== 'select' || this.multiPiece) return;
     event.preventDefault();
     // Holding a finger or pen still also lands here, and must not delete anything.
-    if (this.pointerType !== 'mouse') return;
+    if (!this.pointEditing || this.pointerType !== 'mouse') return;
     const position = this.eventScreenPosition(event);
 
     // Right-click a vertex on the selected panel to delete it (if > 3 points)

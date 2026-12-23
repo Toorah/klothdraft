@@ -1,8 +1,8 @@
 // Changed from upstream Atelier 3D: Duplicate Selected Panel menu item; copies are placed clear of other panels.
 // Atelier 3D — Multi-tab studio wiring 2D Pattern Editor, Avatar Measurements, Fabric Inspector,
 // Dropdown Menus, Project Storage, and 3D WebGPU NeDO Solver
-// Changed from upstream Atelier 3D: Seam Colours toggle; snapping and linked mirrored pieces; separate workspace modes;
-// messages shown in any mode; pen and finger controls; piece actions in ActionBar.ts; fabric library shared by all
+// Changed from upstream Atelier 3D: Seam Colours toggle; snapping and linked mirrored pieces; 2D and 3D side by side
+// with a side panel; menus; piece names; undo for the body; editing the pattern resets the garment; pen and finger controls; piece actions in ActionBar.ts; fabric library shared by all
 // open projects; reference file behind the pieces, and pieces made from it; move and turn handles in 3D;
 // switches for the sewing marks, also when printing; all open tabs return after a reload;
 // choice of design and light or dark; shortcuts run from the table in ui/shortcuts.ts;
@@ -31,8 +31,8 @@ import { AvatarPanel } from './ui/AvatarPanel';
 import { initChangeList } from './ui/changeList';
 import { openReference } from './ui/referenceSource';
 import { PatternEditor2D, type EditorTool } from './ui/PatternEditor2D';
-import { attachStaticKeys, fillShortcutList, pressShortcut } from './ui/shortcuts';
-import { isLightTheme, onThemeChange, savedLayout, setLayout, setThemeOption } from './ui/theme';
+import { attachStaticKeys, fillShortcutList, isUsable, pressShortcut, pressTarget } from './ui/shortcuts';
+import { isDesktopLayout, isLightTheme, onThemeChange, savedLayout, setLayout, setThemeOption } from './ui/theme';
 import { getDefaultMeasurements, measurementScales, type AvatarGender } from './sim/avatar';
 import { loadAvatar, type LoadedAvatar } from './sim/avatarLoader';
 import { computeSkinMatrices, evaluateSkeletalClip } from './sim/skeleton';
@@ -57,8 +57,17 @@ function snapshotPatternState(project: GarmentProject): string {
     seams: project.seams,
     selectedPanelId: project.selectedPanelId,
     reference: project.reference,
+    avatarGender: project.avatarGender,
+    measurements: project.measurements,
   });
 }
+
+/** The pieces and seams as text, to see whether anything besides `ignored` changed. */
+function patternText({ panels, seams }: GarmentProject, ignored: readonly string[]): string {
+  return JSON.stringify([panels, seams], (key, value) => (ignored.includes(key) ? undefined : value));
+}
+/** Fields that the garment on the body does not depend on. */
+const FLAT_ONLY = ['name', 'canvasOffset', 'mirrorId', 'notches', 'allowance'];
 
 function applyPatternSnapshot(project: GarmentProject, snap: string): void {
   const parsed = JSON.parse(snap) as {
@@ -66,7 +75,11 @@ function applyPatternSnapshot(project: GarmentProject, snap: string): void {
     seams: GarmentProject['seams'];
     selectedPanelId: string | null;
     reference?: SheetReference;
+    avatarGender: AvatarGender;
+    measurements: AvatarMeasurements;
   };
+  project.avatarGender = parsed.avatarGender;
+  project.measurements = parsed.measurements;
   project.panels = parsed.panels;
   project.seams = parsed.seams;
   project.selectedPanelId = parsed.selectedPanelId;
@@ -158,7 +171,23 @@ async function main(): Promise<void> {
 
   // Dropdown menu wiring (click trigger to toggle, click item or outside to close)
   const dropdowns = Array.from(document.querySelectorAll<HTMLElement>('.dropdown'));
+  const pressItems = Array.from(document.querySelectorAll<HTMLButtonElement>('[data-press]'));
+  /** Menu items that stand for another button look like it. */
+  const syncPressItems = () => {
+    for (const item of pressItems) {
+      item.disabled = !isUsable(item);
+      if (item.classList.contains('menu-toggle')) setToggle(item, pressTarget(item).classList.contains('active'));
+    }
+  };
+  for (const item of pressItems) {
+    item.addEventListener('click', () => {
+      pressTarget(item).click();
+      if (item.classList.contains('menu-toggle')) syncPressItems();
+      else closeMenus();
+    });
+  }
   const setMenuOpen = (d: HTMLElement, open: boolean) => {
+    if (open) syncPressItems();
     d.classList.toggle('open', open);
     d.querySelector('.menu-trigger')?.setAttribute('aria-expanded', String(open));
   };
@@ -170,6 +199,13 @@ async function main(): Promise<void> {
       const wasOpen = dd.classList.contains('open');
       closeMenus();
       if (!wasOpen) setMenuOpen(dd, true);
+    });
+    // Once a menu of the menu bar is open, pointing at another one opens that.
+    trigger?.addEventListener('pointerenter', (e) => {
+      if (e.pointerType !== 'mouse' || dd.classList.contains('open')) return;
+      if (!dd.closest('.menubar')?.querySelector('.dropdown.open')) return;
+      closeMenus();
+      setMenuOpen(dd, true);
     });
     dd.querySelector('.dropdown-menu')?.addEventListener('click', (e) => {
       e.stopPropagation();
@@ -215,6 +251,7 @@ async function main(): Promise<void> {
 
   function pushUndoState(): void {
     const tab = getActiveTab();
+    storeBody();
     const snap = snapshotPatternState(tab.project);
     if (tab.undoStack[tab.undoStack.length - 1] === snap) return;
     tab.undoStack.push(snap);
@@ -232,6 +269,23 @@ async function main(): Promise<void> {
     measurementsByGender[avatarGender] = { ...initialProject.measurements };
   }
   let measurements: AvatarMeasurements = measurementsByGender[avatarGender];
+
+  function storeBody(): void {
+    const project = getProject();
+    project.avatarGender = avatarGender;
+    project.measurements = measurements;
+  }
+
+  /** Show the body of the active project. */
+  function loadBody(): void {
+    const project = getProject();
+    avatarGender = project.avatarGender ?? 'female';
+    measurements = { ...(project.measurements ?? measurementsByGender[avatarGender]) };
+    measurementsByGender[avatarGender] = { ...measurements };
+    avatarSelect.value = avatarGender;
+    viewport?.rebuildAvatarMesh(avatarGender, measurements);
+    syncStudioFloor();
+  }
 
   let device: GPUDevice | null = null;
   let shaders: NedoShaderBundle | null = null;
@@ -311,6 +365,7 @@ async function main(): Promise<void> {
   }
 
   let remeshTimer: number | null = null;
+  let remeshRun: boolean | undefined;
   let autosaveTimer: number | null = null;
   let autosaveFailed = false;
 
@@ -318,9 +373,7 @@ async function main(): Promise<void> {
     if (autosaveTimer !== null) window.clearTimeout(autosaveTimer);
     autosaveTimer = window.setTimeout(() => {
       autosaveTimer = null;
-      const proj = getProject();
-      proj.avatarGender = avatarGender;
-      proj.measurements = measurements;
+      storeBody();
       const stored = saveAutosave({ projects: tabs.map((t) => t.project), activeIndex: tabs.indexOf(getActiveTab()) });
       if (!stored && !autosaveFailed) {
         showNotice('This device could not store your open patterns, so a reload would lose recent changes. Use Save project in the File menu.');
@@ -345,7 +398,7 @@ async function main(): Promise<void> {
   const simToggleBtn = document.getElementById('btn-sim-toggle')!;
   function setSimPaused(paused: boolean): void {
     simPaused = paused;
-    simToggleBtn.textContent = simPaused ? 'Continue' : 'Pause';
+    setToggle(simToggleBtn, !simPaused);
     syncArranging();
   }
 
@@ -365,9 +418,9 @@ async function main(): Promise<void> {
     if (!viewport) return;
     const arranging = simPaused && simStepsSinceReset === 0 && solver !== null;
     viewport.arrangeMode = arranging;
-    setToggle(arrangeBtn, arranging);
     grabBtn.disabled = arranging; // there is no moving cloth to pull
     if (arranging && viewport.tool === 'grab') setPullCloth(false);
+    syncStatus();
   }
 
   function setPullCloth(on: boolean): void {
@@ -377,18 +430,35 @@ async function main(): Promise<void> {
     canvas3d.style.cursor = on ? 'crosshair' : 'grab';
   }
 
-  type WorkspaceMode = 'pattern' | 'fit' | 'mannequin' | 'fabrics';
-  let mode: WorkspaceMode = 'pattern';
-  const garmentVisible = () => mode === 'fit' || mode === 'fabrics';
+  /** The view that fills the workspace, or '' while both are shown. */
+  type FullView = '' | '2d' | '3d';
+  const FULL_KEY = 'atelier-3d-fullscreen';
+  let fullView = (['2d', '3d'].find((view) => view === localStorage.getItem(FULL_KEY)) ?? '') as FullView;
+  let showGarment = true;
+  const garmentVisible = () => fullView !== '2d' && showGarment;
   /** Set when the garment must be rebuilt the next time it is on screen. */
-  let pendingRebuild: { startSim?: boolean; forcePause?: boolean } | null = null;
+  let pendingRebuild: { run?: boolean } | null = null;
 
-  function rebuildSimulation(opts: { startSim?: boolean; forcePause?: boolean } = {}): void {
+  function syncStatus(): void {
+    if (!viewport) return; // it says why there is no 3D view
+    if (!garmentVisible()) statsEl.textContent = '';
+    else if (getProject().panels.length === 0) statsEl.textContent = 'No pieces yet. Draw one in the pattern.';
+    else statsEl.textContent = viewport.arrangeMode ? 'Move and turn the pieces here, or press Simulate to sew them.' : '';
+  }
+
+  /** Puts the pieces around the body again and simulates if `run`, pauses if it is false, or else goes on as before. */
+  function rebuildSimulation(run?: boolean): void {
+    if (remeshTimer !== null) {
+      window.clearTimeout(remeshTimer);
+      remeshTimer = null;
+      run ??= remeshRun;
+    }
     if (!device || !shaders || !weightsF32 || !viewport || !avatars) return;
     if (!garmentVisible()) {
-      pendingRebuild = { ...pendingRebuild, ...opts };
+      pendingRebuild = { run: run ?? pendingRebuild?.run };
       return;
     }
+    run ??= pendingRebuild?.run;
     pendingRebuild = null;
     const project = getProject();
     viewport.bindSolver(null);
@@ -396,7 +466,6 @@ async function main(): Promise<void> {
       solver?.destroy();
       solver = null;
       syncArranging();
-      statsEl.textContent = 'No pieces yet. Draw one in Pattern.';
       return;
     }
     try {
@@ -419,16 +488,9 @@ async function main(): Promise<void> {
       viewport.bindSolver(solver);
       simStepsSinceReset = 0;
       if (noticeEl.classList.contains('error')) hideNotice();
-      statsEl.textContent = '';
 
-      if (opts.forcePause) {
-        setSimPaused(true);
-      } else if (opts.startSim) {
-        setSimPaused(false);
-      } else if (project.seams.length === 0) {
-        // Hold unsewn / newly drawn panels floating in place until the user clicks Sew & Fit or Simulate
-        setSimPaused(true);
-      }
+      // Pieces without seams would only fall down, so they stay in place until the user starts the simulation.
+      if (run !== undefined || project.seams.length === 0) setSimPaused(run !== true);
       syncArranging();
     } catch (err) {
       console.error('Mesh/Solver build failed:', err);
@@ -447,23 +509,26 @@ async function main(): Promise<void> {
       return;
     }
     if (closedButtons(getProject().panels) > buttonsBefore) {
-      rebuildSimulation({ startSim: true });
+      rebuildSimulation(true);
       return;
     }
     const cloth = await worn.readPositions().catch(() => null); // fails if the garment is rebuilt meanwhile
     if (!cloth || solver !== worn || remeshTimer !== null) return;
-    rebuildSimulation({ startSim: true });
+    rebuildSimulation(true);
     if (!solver || solver === worn || solver.numVerts * 4 !== cloth.length) return;
     solver.setPositions(cloth);
     simStepsSinceReset = SEWN_STEPS;
     syncArranging();
   }
 
-  function scheduleRemesh(delayMs = 120): void {
+  /** Rebuild the garment shortly; `run` as in rebuildSimulation. */
+  function scheduleRemesh(delayMs = 120, run?: boolean): void {
     if (remeshTimer !== null) window.clearTimeout(remeshTimer);
+    else remeshRun = undefined;
+    remeshRun = run ?? remeshRun;
     remeshTimer = window.setTimeout(() => {
       remeshTimer = null;
-      rebuildSimulation();
+      rebuildSimulation(remeshRun);
     }, delayMs);
   }
 
@@ -521,19 +586,11 @@ async function main(): Promise<void> {
 
   function switchTab(tabId: string): void {
     activeTabId = tabId;
-    const proj = getProject();
-    avatarGender = proj.avatarGender ?? 'female';
-    measurements = proj.measurements
-      ? { ...proj.measurements }
-      : { ...measurementsByGender[avatarGender] };
-    measurementsByGender[avatarGender] = { ...measurements };
-    avatarSelect.value = avatarGender;
-    viewport?.rebuildAvatarMesh(avatarGender, measurements);
-    syncStudioFloor();
+    loadBody();
     syncUI();
     scheduleAutosave();
     requestAnimationFrame(() => editor2d.fitToView());
-    rebuildSimulation({ startSim: proj.seams.length > 0 });
+    rebuildSimulation(getProject().seams.length > 0 ? true : undefined);
   }
 
   function openNewTab(project: GarmentProject): void {
@@ -552,27 +609,39 @@ async function main(): Promise<void> {
 
   function undo(): void {
     if (editor2d.undoDraftPoint()) return;
-    const tab = getActiveTab();
-    const prev = tab.undoStack.pop();
-    if (!prev) return;
-    tab.redoStack.push(snapshotPatternState(tab.project));
-    applyPatternSnapshot(tab.project, prev);
-    normalizePanelFabrics(tab.project.panels, tab.project.fabrics);
-    syncUI();
-    scheduleAutosave();
-    scheduleRemesh(80);
+    const { undoStack, redoStack } = getActiveTab();
+    stepHistory(undoStack, redoStack);
   }
 
   function redo(): void {
-    const tab = getActiveTab();
-    const next = tab.redoStack.pop();
-    if (!next) return;
-    tab.undoStack.push(snapshotPatternState(tab.project));
-    applyPatternSnapshot(tab.project, next);
-    normalizePanelFabrics(tab.project.panels, tab.project.fabrics);
+    const { undoStack, redoStack } = getActiveTab();
+    stepHistory(redoStack, undoStack);
+  }
+
+  /** Go to the last state of `from`, and keep the present one in `to`. */
+  function stepHistory(from: string[], to: string[]): void {
+    const snap = from.pop();
+    if (!snap) return;
+    const project = getProject();
+    const read = () => ({
+      shape: patternText(project, [...FLAT_ONLY, 'open', 'fabricId']),
+      cloth: patternText(project, [...FLAT_ONLY, 'open']),
+      open: patternText(project, FLAT_ONLY),
+      body: JSON.stringify([project.avatarGender, project.measurements]),
+    });
+    storeBody();
+    to.push(snapshotPatternState(project));
+    const before = read();
+    const buttonsBefore = closedButtons(project.panels);
+    applyPatternSnapshot(project, snap);
+    normalizePanelFabrics(project.panels, project.fabrics);
+    const after = read();
+    if (after.body !== before.body) loadBody();
     syncUI();
     scheduleAutosave();
-    scheduleRemesh(80);
+    if (after.shape !== before.shape) scheduleRemesh(80, false);
+    else if (after.cloth !== before.cloth || after.body !== before.body) scheduleRemesh(80);
+    else if (after.open !== before.open) void updateClosures(buttonsBefore);
   }
 
   function closeTab(tabId: string): void {
@@ -624,9 +693,17 @@ async function main(): Promise<void> {
   // 2D Pattern Editor
   const undoBtn = document.getElementById('mi-undo') as HTMLButtonElement;
   const redoBtn = document.getElementById('mi-redo') as HTMLButtonElement;
+  const pointsBtn = document.getElementById('btn-points')!;
+  pointsBtn.addEventListener('click', () => {
+    const on = !pointsBtn.classList.contains('active');
+    if (on) setTool('select');
+    editor2d.setPointEditing(on);
+    setToggle(pointsBtn, on);
+  });
   const editor2d = new PatternEditor2D(editorHost, {
     onContext(context) {
       actionBar.render(context);
+      setToggle(pointsBtn, context.editPoints);
       undoBtn.disabled = getActiveTab().undoStack.length === 0 && context.draftPoints === 0 && !context.curve;
       redoBtn.disabled = getActiveTab().redoStack.length === 0;
     },
@@ -659,7 +736,7 @@ async function main(): Promise<void> {
       syncUI();
       scheduleAutosave();
       if (needsRemesh === 'closures') void updateClosures(buttonsBefore);
-      else if (needsRemesh) scheduleRemesh(140);
+      else if (needsRemesh) scheduleRemesh(140, false);
     },
   });
 
@@ -678,9 +755,37 @@ async function main(): Promise<void> {
   onThemeChange(applyTheme);
   applyTheme();
 
-  const actionMenu = document.getElementById('action-menu')!;
-  actionMenu.addEventListener('click', closeMenus);
-  const actionBar = new ActionBar(document.getElementById('action-bar')!, actionMenu, editor2d, {
+  const pieceMenu = document.getElementById('piece-menu')!;
+  pieceMenu.addEventListener('click', (e) => {
+    if ((e.target as HTMLElement).closest('button')) closeMenus();
+  });
+  pieceMenu.addEventListener('change', closeMenus);
+  const detailsPage = document.getElementById('page-details')!;
+  const actionBar = new ActionBar(document.getElementById('action-bar')!, detailsPage, pieceMenu, editor2d, {
+    onRename(panelId, name) {
+      const panel = getProject().panels.find((p) => p.id === panelId);
+      if (!panel || panel.name === name) return;
+      pushUndoState();
+      panel.name = name;
+      syncUI();
+      scheduleAutosave();
+    },
+    onAskName() {
+      showPanelTab('details');
+      const input = document.getElementById('piece-name') as HTMLInputElement;
+      input.focus();
+      input.select();
+    },
+    onChooseFabric: () => showPanelTab('fabrics'),
+    onNeedCanvas(run) {
+      if (fullView !== '3d') {
+        run();
+        return;
+      }
+      setFullView('');
+      // The view first has to be laid out and drawn at its new size.
+      requestAnimationFrame(() => requestAnimationFrame(run));
+    },
     onPlace: placeSelectedPanel,
     onDuplicate() {
       const project = getProject();
@@ -700,6 +805,7 @@ async function main(): Promise<void> {
   layoutSelect.value = savedLayout();
   layoutSelect.addEventListener('change', () => {
     setLayout(layoutSelect.value);
+    setPanelOpen(savedPanelOpen());
     actionBar.redraw();
   });
   if (viewport) viewport.onIgnoredTouch = showFingerTip;
@@ -707,27 +813,25 @@ async function main(): Promise<void> {
 
   // Avatar Measurements Panel
   const avatarPanel = new AvatarPanel(avatarHost, {
-    onChangeMeasurements(next) {
-      measurements = next;
-      measurementsByGender[avatarGender] = { ...next };
-      getProject().measurements = next;
-      viewport?.rebuildAvatarMesh(avatarGender, measurements);
-      syncStudioFloor();
-      avatarPanel.render(avatarGender, measurements);
-      scheduleAutosave();
-      rebuildSimulation();
+    onChangeMeasurements(next, continued) {
+      if (!continued) pushUndoState();
+      changeBody(avatarGender, next);
     },
     onResetMeasurements() {
-      measurements = getDefaultMeasurements(avatarGender);
-      measurementsByGender[avatarGender] = { ...measurements };
-      getProject().measurements = measurements;
-      viewport?.rebuildAvatarMesh(avatarGender, measurements);
-      syncStudioFloor();
-      avatarPanel.render(avatarGender, measurements);
-      scheduleAutosave();
-      rebuildSimulation();
+      pushUndoState();
+      changeBody(avatarGender, getDefaultMeasurements(avatarGender));
     },
   });
+
+  function changeBody(gender: AvatarGender, next: AvatarMeasurements): void {
+    const project = getProject();
+    project.avatarGender = gender;
+    project.measurements = next;
+    loadBody();
+    syncUI();
+    scheduleAutosave();
+    rebuildSimulation();
+  }
 
   // Fabric manager
   const applyFabric = (pieces: PatternPanel[], fabricId: string) => {
@@ -805,7 +909,7 @@ async function main(): Promise<void> {
   avatarSelect.value = avatarGender;
   syncUI();
   requestAnimationFrame(() => editor2d.fitToView());
-  rebuildSimulation();
+  rebuildSimulation(getProject().seams.length > 0 ? true : undefined);
 
   // Tab "+" button
   document.getElementById('btn-add-tab')!.addEventListener('click', () => {
@@ -927,7 +1031,7 @@ async function main(): Promise<void> {
       x: points.length > 0 ? Math.max(...points.map((p) => p.x)) + 12 : 0,
       y: points.length > 0 ? Math.max(...points.map((p) => p.y)) : 0,
     });
-    if (mode !== 'pattern') setMode('pattern');
+    if (fullView === '3d') setFullView('');
     setTool('sheet');
     requestAnimationFrame(() => editor2d.fitToView());
   });
@@ -1024,9 +1128,8 @@ async function main(): Promise<void> {
 
   document.getElementById('mi-save-proj')!.addEventListener('click', async () => {
     closeMenus();
+    storeBody();
     const project = getProject();
-    project.avatarGender = avatarGender;
-    project.measurements = measurements;
     const slug = project.name.toLowerCase().replace(/[^a-z0-9]+/g, '-');
     let referenceFile: string | undefined;
     if (project.reference) {
@@ -1066,7 +1169,7 @@ async function main(): Promise<void> {
     if (shift) sel.placement.shift = shift;
     syncUI();
     scheduleAutosave();
-    rebuildSimulation();
+    rebuildSimulation(false);
   }
 
   const symBtn = document.getElementById('btn-symmetry')!;
@@ -1130,38 +1233,81 @@ async function main(): Promise<void> {
   });
   setTool('select');
 
-  // Workspace modes
-  const MODE_KEY = 'atelier-3d-mode';
+  // Views and side panel
   const workspace = document.getElementById('workspace')!;
-  const modeButtons = Array.from(document.querySelectorAll<HTMLButtonElement>('#mode-switch [data-mode]'));
-  const setMode = (next: WorkspaceMode) => {
-    mode = next;
-    workspace.dataset.mode = next;
-    localStorage.setItem(MODE_KEY, next);
-    for (const b of modeButtons) setToggle(b, b.dataset.mode === next);
-    if (next === 'fabrics') setTool('select'); // the 2D view is only there to choose a piece
-    if (viewport) {
-      viewport.bodyOnly = next === 'mannequin';
-      syncStatus();
-    }
-    if (pendingRebuild && garmentVisible()) rebuildSimulation(pendingRebuild);
-  };
-  function syncStatus(): void {
-    statsEl.textContent =
-      garmentVisible() && getProject().panels.length === 0 ? 'No pieces yet. Draw one in Pattern.' : '';
+  const fullButtons = Array.from(document.querySelectorAll<HTMLButtonElement>('[data-fullscreen]'));
+  function setFullView(next: FullView): void {
+    fullView = next;
+    workspace.dataset.full = next;
+    localStorage.setItem(FULL_KEY, next);
+    for (const b of fullButtons) setToggle(b, b.dataset.fullscreen === next);
+    syncStatus();
+    if (pendingRebuild && garmentVisible()) rebuildSimulation();
   }
-  for (const b of modeButtons) b.addEventListener('click', () => setMode(b.dataset.mode as WorkspaceMode));
-  const savedMode = localStorage.getItem(MODE_KEY);
-  setMode((modeButtons.find((b) => b.dataset.mode === savedMode)?.dataset.mode ?? 'pattern') as WorkspaceMode);
+  for (const b of fullButtons) {
+    b.addEventListener('click', () => setFullView(b.dataset.fullscreen === fullView ? '' : (b.dataset.fullscreen as FullView)));
+  }
+  setFullView(fullView);
+
+  const PANEL_KEY = 'atelier-3d-panel';
+  const panelBtn = document.getElementById('btn-panel')!;
+  const savedPanelOpen = () => (localStorage.getItem(PANEL_KEY) ?? (isDesktopLayout() ? '1' : '0')) === '1';
+  function setPanelOpen(open: boolean): void {
+    workspace.classList.toggle('panel-open', open);
+    setToggle(panelBtn, open);
+  }
+  const choosePanelOpen = (open: boolean) => {
+    localStorage.setItem(PANEL_KEY, open ? '1' : '0');
+    setPanelOpen(open);
+  };
+  panelBtn.addEventListener('click', () => choosePanelOpen(!workspace.classList.contains('panel-open')));
+  setPanelOpen(savedPanelOpen());
+
+  type PanelTab = 'details' | 'fabrics' | 'mannequin';
+  const PANEL_TABS: readonly PanelTab[] = ['details', 'fabrics', 'mannequin'];
+  const panelTab = (tab: PanelTab) => document.getElementById(`tab-${tab}`)!;
+  function setPanelTab(tab: PanelTab): void {
+    workspace.dataset.tab = tab;
+    for (const t of PANEL_TABS) {
+      panelTab(t).setAttribute('aria-selected', String(t === tab));
+      panelTab(t).tabIndex = t === tab ? 0 : -1;
+      document.getElementById(`page-${t}`)!.hidden = t !== tab;
+    }
+  }
+  function showPanelTab(tab: PanelTab): void {
+    if (!workspace.classList.contains('panel-open')) choosePanelOpen(true);
+    setPanelTab(tab);
+  }
+  PANEL_TABS.forEach((tab, i) => {
+    panelTab(tab).addEventListener('click', () => setPanelTab(tab));
+    panelTab(tab).addEventListener('keydown', (e) => {
+      const step = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? 2 : 0;
+      if (!step) return;
+      const next = PANEL_TABS[(i + step) % PANEL_TABS.length]!;
+      setPanelTab(next);
+      panelTab(next).focus();
+    });
+  });
+  setPanelTab('details');
 
   let copiedPanel: PatternPanel | null = null;
   let pasteSerial = 1;
+
+  document.getElementById('mi-copy')!.addEventListener('click', () => {
+    closeMenus();
+    copySelectedPanel();
+  });
+  document.getElementById('mi-paste')!.addEventListener('click', () => {
+    closeMenus();
+    pastePanel();
+  });
 
   function copySelectedPanel(): void {
     const project = getProject();
     const sel = project.panels.find((p) => p.id === project.selectedPanelId);
     if (!sel) return;
     copiedPanel = JSON.parse(JSON.stringify(sel)) as PatternPanel;
+    (document.getElementById('mi-paste') as HTMLButtonElement).disabled = false;
   }
 
   function pastePanel(): void {
@@ -1211,7 +1357,7 @@ async function main(): Promise<void> {
     syncUI();
     editor2d.fitToView();
     scheduleAutosave();
-    scheduleRemesh(80);
+    scheduleRemesh(80, false);
     return clone;
   }
 
@@ -1252,39 +1398,30 @@ async function main(): Promise<void> {
   initChangeList(closeMenus);
   attachStaticKeys();
   fillShortcutList(document.getElementById('shortcut-list')!);
-  const shortcutsModal = document.getElementById('shortcuts-modal')!;
-  document.getElementById('btn-shortcuts')!.addEventListener('click', () => {
-    shortcutsModal.hidden = false;
-    document.getElementById('shortcut-list')!.focus(); // so that arrow keys scroll it
-  });
-  shortcutsModal.addEventListener('click', (e) => {
-    if (e.target === shortcutsModal) shortcutsModal.hidden = true;
-  });
-  document.getElementById('btn-shortcuts-close')!.addEventListener('click', () => {
-    shortcutsModal.hidden = true;
-  });
+  for (const [name, opener, focused] of [
+    ['shortcuts', 'btn-shortcuts', 'shortcut-list'], // focused so that arrow keys scroll it
+    ['preferences', 'mi-preferences', 'design-select'],
+  ] as const) {
+    const modal = document.getElementById(`${name}-modal`)!;
+    document.getElementById(opener)!.addEventListener('click', () => {
+      closeMenus();
+      modal.hidden = false;
+      document.getElementById(focused)!.focus();
+    });
+    modal.addEventListener('click', (e) => {
+      if (e.target === modal) modal.hidden = true;
+    });
+    document.getElementById(`btn-${name}-close`)!.addEventListener('click', () => {
+      modal.hidden = true;
+    });
+  }
 
   // Studio Menu controls
   avatarSelect.addEventListener('change', () => {
-    if (viewport) {
-      const nextGender: AvatarGender = avatarSelect.value === 'male' ? 'male' : 'female';
-      const changedGender = nextGender !== avatarGender;
-      if (changedGender) {
-        measurementsByGender[avatarGender] = { ...measurements };
-        avatarGender = nextGender;
-        measurements = { ...measurementsByGender[nextGender] };
-        getProject().avatarGender = nextGender;
-        getProject().measurements = measurements;
-      } else {
-        avatarGender = nextGender;
-        getProject().avatarGender = nextGender;
-      }
-      viewport.rebuildAvatarMesh(avatarGender, measurements);
-      syncStudioFloor();
-      avatarPanel.render(avatarGender, measurements);
-      scheduleAutosave();
-      if (changedGender) rebuildSimulation();
-    }
+    const gender: AvatarGender = avatarSelect.value === 'male' ? 'male' : 'female';
+    if (gender === avatarGender) return;
+    pushUndoState();
+    changeBody(gender, { ...measurementsByGender[gender] });
   });
 
   // Studio scene & figure finish selectors
@@ -1359,6 +1496,16 @@ async function main(): Promise<void> {
     setToggle(bodyBtn, viewport.showDressForm);
   });
 
+  const garmentBtn = document.getElementById('btn-show-garment')!;
+  garmentBtn.addEventListener('click', () => {
+    if (!viewport) return;
+    showGarment = !showGarment;
+    viewport.bodyOnly = !showGarment;
+    setToggle(garmentBtn, showGarment);
+    syncStatus();
+    if (pendingRebuild && garmentVisible()) rebuildSimulation();
+  });
+
   const turnBtn = document.getElementById('btn-turntable')!;
   turnBtn.addEventListener('click', () => {
     if (!viewport) return;
@@ -1368,12 +1515,11 @@ async function main(): Promise<void> {
 
   simToggleBtn.addEventListener('click', () => {
     // Pieces moved by hand may cut through each other now; building again puts them in layers.
-    if (viewport?.arrangeMode) rebuildSimulation({ startSim: true });
+    if (viewport?.arrangeMode || remeshTimer !== null) rebuildSimulation(true);
     else setSimPaused(!simPaused);
   });
 
-  arrangeBtn.addEventListener('click', () => rebuildSimulation({ forcePause: true }));
-  document.getElementById('btn-sim-reset')!.addEventListener('click', () => rebuildSimulation({ startSim: true }));
+  arrangeBtn.addEventListener('click', () => rebuildSimulation(false));
 
   for (const btn of document.querySelectorAll<HTMLButtonElement>('[data-view]')) {
     btn.addEventListener('click', () => viewport?.lookFrom(btn.dataset.view as 'front' | 'side' | 'back'));
@@ -1391,7 +1537,7 @@ async function main(): Promise<void> {
     fpsFrames++;
     fpsAccum += dtMs;
 
-    if (mode !== 'pattern' && device && viewport && avatars) {
+    if (fullView !== '2d' && device && viewport && avatars) {
       const shown = garmentVisible() ? solver : null;
       const av = avatars[avatarGender];
       const sc = currentBodyScales();
