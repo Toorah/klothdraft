@@ -24,12 +24,25 @@ The next time your preparing to reluctantly shill out an arm and a leg for your 
 
 ## Features (v0.1)
 
-- **2D Sewing Pattern Drafting**: Interactive cm-scale drafting table with cubic Bézier curves, live edge lengths, pan/zoom, Draw (`P`) & Seam (`S`) tools, Mirror, and 1:1 cm **SVG Import / Export** (with dashed seam allowances).
+- **2D Sewing Pattern Drafting**: Interactive cm-scale drafting table with cubic Bézier curves, live edge lengths, pan/zoom, Draw (`P`) & Seam (`S`) tools, Mirror, linked mirrored pieces (`L`), optional snapping (`N`), and 1:1 cm **SVG Import / Export** (with dashed seam allowances).
 - **Starter Garments**: Built-in **Bodice + A-Line Dress** and **Classic Top** patterns ready to sew and drape live.
-- **Fabric Library**: 8 physically calibrated fashion fabrics (Silk Charmeuse, Cotton Poplin, Belgian Linen, Raw Indigo Denim, Cotton Jersey, Silk Organza, Wool Crepe, Scuba Neoprene) with live Weight, Stretch, Bending Stiffness, Friction, and Color controls.
+- **Fabric Library**: 8 physically calibrated fashion fabrics (Silk Charmeuse, Cotton Poplin, Belgian Linen, Raw Indigo Denim, Cotton Jersey, Silk Organza, Wool Crepe, Scuba Neoprene) plus your own fabrics with name, colour, photo, weight, stretch, stiffness and shine, kept on the device and saved with the projects that use them.
 - **Real-Time WebGPU NeDO Cloth Solver**: 8× register-blocked WGSL compute port of `LearnedOptimizer(width=96, depth=1)` (~113k params, 452 KB) with zero-atomic elasticity/stitch gradients and smooth studio normals.
 - **Fit & Construction**: Full-body parametric Female & Male avatars with live **Bust / Waist / Hips / Height (cm)** sliders, **Fit / Tension Heatmap** overlay, and **3D Grab & Pin** (`Grab 3D` / `Alt+Drag` / `Shift+Click`).
 - **Save, Load & Lookbook Export**: `.atelier.json` project save/load, automatic browser autosave, turntable spin, and 1-click studio **PNG** snapshot.
+
+## Workspace and controls
+
+Four modes (keys `1` to `4`): **Pattern** (fullscreen 2D), **Fit** (2D next to 3D), **Mannequin** (body measurements) and **Fabrics**.
+
+| | Mouse | Pen | Fingers |
+| --- | --- | --- | --- |
+| 2D | Click and drag to draw and edit, wheel to zoom, middle-drag or Alt-drag to pan | Draws and edits | One moves the view, two move and zoom |
+| 3D | Drag to turn, wheel to zoom, middle-drag to pan, Alt-drag to pull cloth | Moves pieces, pulls cloth, turns the view elsewhere | One turns the view, two move and zoom |
+
+**Finger editing** in the top bar lets one finger edit like the pen. The bar under the 2D view shows the actions for the selected piece, point, edge or seam, so nothing needs a double-click, right-click or key.
+
+All colours, fonts and sizes are in `src/theme.css`.
 
 ## Local Development
 

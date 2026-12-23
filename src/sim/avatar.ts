@@ -1,3 +1,4 @@
+// Changed from upstream Atelier 3D: the measurement limits are readable by the UI.
 // Parametric Full-Body Female & Male Fashion Avatars (relaxed A-pose)
 // Coordinates in meters: waist = 0.0m, floor = -0.98m, top of head ≈ +0.69m (total height ~1.68m F / 1.78m M)
 // Proportions & limb capsules match public/shaders/physics.wgsl SDFs exactly.
@@ -11,18 +12,39 @@ export function getDefaultMeasurements(gender: AvatarGender): AvatarMeasurements
     : { bustCm: 88, waistCm: 68, hipCm: 96, heightCm: 168 };
 }
 
+/** How far each measurement can move from the default body, as a factor. */
+const SCALE_LIMITS: Record<keyof AvatarMeasurements, [number, number]> = {
+  bustCm: [0.78, 1.32],
+  waistCm: [0.74, 1.38],
+  hipCm: [0.78, 1.32],
+  heightCm: [0.85, 1.18],
+};
+
+/** Smallest and largest whole centimetres the avatar can actually show. */
+export function measurementLimits(
+  gender: AvatarGender,
+  key: keyof AvatarMeasurements,
+): { min: number; max: number } {
+  const def = getDefaultMeasurements(gender)[key];
+  const [lo, hi] = SCALE_LIMITS[key];
+  return { min: Math.ceil(def * lo), max: Math.floor(def * hi) };
+}
+
 export function measurementScales(
   gender: AvatarGender,
   m?: AvatarMeasurements,
 ): { bust: number; waist: number; hip: number; height: number } {
-  const def = getDefaultMeasurements(gender);
   if (!m) return { bust: 1, waist: 1, hip: 1, height: 1 };
-  const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
+  const def = getDefaultMeasurements(gender);
+  const scale = (key: keyof AvatarMeasurements) => {
+    const [lo, hi] = SCALE_LIMITS[key];
+    return Math.max(lo, Math.min(hi, m[key] / def[key]));
+  };
   return {
-    bust: clamp(m.bustCm / def.bustCm, 0.78, 1.32),
-    waist: clamp(m.waistCm / def.waistCm, 0.74, 1.38),
-    hip: clamp(m.hipCm / def.hipCm, 0.78, 1.32),
-    height: clamp(m.heightCm / def.heightCm, 0.85, 1.18),
+    bust: scale('bustCm'),
+    waist: scale('waistCm'),
+    hip: scale('hipCm'),
+    height: scale('heightCm'),
   };
 }
 

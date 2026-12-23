@@ -1,0 +1,65 @@
+/* All colours, fonts and sizes of the interface. Rebranding means editing this file only,
+   plus src/pattern/seamColors.ts if the background becomes light (its colours are too pale for that).
+   The --draft-* values colour the 2D canvas and are read by src/ui/theme.ts. */
+:root {
+  color-scheme: dark;
+
+  --font-ui: system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  --text-s: 12px;
+  --text-m: 14px;
+  --text-l: 16px;
+
+  --bg: #111319;
+  --surface: #181b23;
+  --surface-2: #232834;
+  --surface-3: #2d3342;
+  --border: #2c313d;
+  --border-strong: #454c5c;
+  --text: #e8ecf4;
+  --muted: #a3acbe;
+  --accent: #5b9cf6;
+  --accent-hover: #7db1f9;
+  --accent-bg: #203350;
+  --on-accent: #0b1120;
+  --danger: #ff9b9b;
+  --danger-bg: #4a1f24;
+  --shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+  --backdrop: rgba(8, 10, 15, 0.72);
+
+  --radius: 6px;
+  --control: 34px;
+
+  --draft-bg: #10141b;
+  --draft-grid: rgba(155, 185, 225, 0.05);
+  --draft-grid-major: rgba(165, 198, 240, 0.12);
+  --draft-origin: rgba(112, 182, 255, 0.24);
+  --draft-ruler-bg: #181b23;
+  --draft-ruler-line: rgba(160, 190, 226, 0.4);
+  --draft-ruler-text: #a3b4c9;
+  --draft-outline: #a9bbd0;
+  --draft-outline-active: #dcf1ff;
+  --draft-label-bg: #0b1017;
+  --draft-label-border: #38475a;
+  --draft-label-text: #dcecff;
+  --draft-point-fill: #0b121b;
+  --draft-point: #8fd3ff;
+  --draft-point-active: #ffcc66;
+  --draft-handle-line: rgba(143, 200, 255, 0.55);
+  --draft-handle-in: #ffb066;
+  --draft-handle-out: #6fd7ff;
+  --draft-pick: #ffd166;
+  --draft-new: #69e6c1;
+  --draft-new-active: #a7ffdf;
+  --draft-new-fill: rgba(105, 230, 193, 0.08);
+  --draft-symmetry: #c4a8ff;
+  --draft-symmetry-fill: rgba(165, 130, 255, 0.08);
+}
+
+/* Fingers and pens need larger targets than a mouse. */
+@media (any-pointer: coarse) {
+  :root {
+    --control: 44px;
+    --text-m: 15px;
+    --text-s: 13px;
+  }
+}

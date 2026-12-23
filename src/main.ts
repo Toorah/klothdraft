@@ -1,14 +1,25 @@
 // Changed from upstream Atelier 3D: Duplicate Selected Panel menu item; copies are placed clear of other panels.
 // Atelier 3D — Multi-tab studio wiring 2D Pattern Editor, Avatar Measurements, Fabric Inspector,
 // Dropdown Menus, Project Storage, and 3D WebGPU NeDO Solver
-// Changed from upstream Atelier 3D: Seam Colours toggle.
+// Changed from upstream Atelier 3D: Seam Colours toggle; snapping and linked mirrored pieces; separate workspace modes;
+// messages shown in any mode; pen and finger controls; piece actions in ActionBar.ts; fabric library shared by all
+// open projects.
 import type { AvatarMeasurements, FabricPreset, GarmentProject, PatternPanel, PlacementZone } from './types';
 import { createBodiceALineDress, createSimpleTop } from './pattern/presets';
 import { exportPanelsToSvg, importSvgToPanels } from './pattern/svgIO';
 import { exportPanelsToPdf, planPdfTiles, type PaperFormat } from './pattern/pdfExport';
+import { findTwin, placeTwin } from './pattern/mirrorLink';
 import { buildGarmentMesh } from './pattern/triangulate';
-import { DEFAULT_FABRICS } from './fabric/presets';
+import { isBuiltInFabric } from './fabric/presets';
+import {
+  addFabricCopy,
+  adoptProjectFabrics,
+  FALLBACK_FABRIC_ID,
+  loadLibrary,
+  saveLibrary,
+} from './fabric/library';
 import { FabricPanel } from './ui/FabricPanel';
+import { ActionBar } from './ui/ActionBar';
 import { AvatarPanel } from './ui/AvatarPanel';
 import { PatternEditor2D, type EditorTool } from './ui/PatternEditor2D';
 import { getDefaultMeasurements, measurementScales, type AvatarGender } from './sim/avatar';
@@ -63,23 +74,14 @@ function downloadText(filename: string, content: string, mime = 'image/svg+xml')
   URL.revokeObjectURL(url);
 }
 
-function cloneDefaultFabrics(): FabricPreset[] {
-  return DEFAULT_FABRICS.map((f) => ({
-    ...f,
-    color: [...f.color] as [number, number, number],
-  }));
-}
-
 function normalizePanelFabrics(panels: PatternPanel[], fabrics: FabricPreset[]): void {
   const valid = new Set(fabrics.map((f) => f.id));
-  const fallback = fabrics[0]?.id ?? 'cotton-poplin';
   for (const p of panels) {
-    if (!valid.has(p.fabricId)) p.fabricId = fallback;
+    if (!valid.has(p.fabricId)) p.fabricId = FALLBACK_FABRIC_ID;
   }
 }
 
-function createPresetProject(kind: 'dress' | 'top' | 'blank'): GarmentProject {
-  const fabrics = cloneDefaultFabrics();
+function createPresetProject(kind: 'dress' | 'top' | 'blank', fabrics: FabricPreset[]): GarmentProject {
   if (kind === 'blank') {
     return {
       name: 'Untitled Pattern',
@@ -92,7 +94,7 @@ function createPresetProject(kind: 'dress' | 'top' | 'blank'): GarmentProject {
     };
   }
   const preset = kind === 'top' ? createSimpleTop() : createBodiceALineDress();
-  for (const p of preset.panels) p.fabricId = 'cotton-poplin';
+  for (const p of preset.panels) p.fabricId = FALLBACK_FABRIC_ID;
   return {
     name: kind === 'top' ? 'Classic Top' : 'Bodice + A-Line Dress',
     panels: preset.panels,
@@ -106,29 +108,53 @@ function createPresetProject(kind: 'dress' | 'top' | 'blank'): GarmentProject {
 
 async function main(): Promise<void> {
   const statsEl = document.getElementById('stats-3d')!;
-  const gpuErrEl = document.getElementById('gpu-error') as HTMLElement;
   const canvas3d = document.getElementById('viewport-3d') as HTMLCanvasElement;
   const editorHost = document.getElementById('pattern-editor-host')!;
   const avatarHost = document.getElementById('avatar-panel-host')!;
   const fabricHost = document.getElementById('fabric-panel-host')!;
   const tabsListEl = document.getElementById('tabs-list')!;
-  const hint2d = document.getElementById('hint-2d')!;
 
+  const noticeEl = document.getElementById('notice')!;
+  const noticeAction = document.getElementById('notice-action') as HTMLButtonElement;
+  const hideNotice = () => {
+    noticeEl.hidden = true;
+  };
+  const showNotice = (msg: string, action?: { label: string; run: () => void }) => {
+    document.getElementById('notice-text')!.textContent = msg;
+    noticeEl.classList.remove('error');
+    noticeEl.hidden = false;
+    noticeAction.hidden = !action;
+    noticeAction.textContent = action?.label ?? '';
+    noticeAction.onclick = () => {
+      hideNotice();
+      action?.run();
+    };
+  };
   const showError = (msg: string) => {
-    gpuErrEl.hidden = false;
-    gpuErrEl.textContent = msg;
+    showNotice(msg);
+    noticeEl.classList.add('error');
+  };
+  document.getElementById('notice-close')!.addEventListener('click', hideNotice);
+
+  const setToggle = (el: HTMLElement, on: boolean) => {
+    el.classList.toggle('active', on);
+    el.setAttribute('aria-pressed', String(on));
   };
 
   // Dropdown menu wiring (click trigger to toggle, click item or outside to close)
   const dropdowns = Array.from(document.querySelectorAll<HTMLElement>('.dropdown'));
-  const closeMenus = () => dropdowns.forEach((d) => d.classList.remove('open'));
+  const setMenuOpen = (d: HTMLElement, open: boolean) => {
+    d.classList.toggle('open', open);
+    d.querySelector('.menu-trigger')?.setAttribute('aria-expanded', String(open));
+  };
+  const closeMenus = () => dropdowns.forEach((d) => setMenuOpen(d, false));
   for (const dd of dropdowns) {
     const trigger = dd.querySelector<HTMLButtonElement>('.menu-trigger');
     trigger?.addEventListener('click', (e) => {
       e.stopPropagation();
       const wasOpen = dd.classList.contains('open');
       closeMenus();
-      if (!wasOpen) dd.classList.add('open');
+      if (!wasOpen) setMenuOpen(dd, true);
     });
     dd.querySelector('.dropdown-menu')?.addEventListener('click', (e) => {
       e.stopPropagation();
@@ -142,13 +168,23 @@ async function main(): Promise<void> {
   // Initialize first tab (restore autosave if present)
   let nextTabNum = 1;
   const makeTabId = () => `tab-${nextTabNum++}`;
+  const library = loadLibrary();
+  const persistLibrary = () => {
+    if (!saveLibrary(library)) {
+      // Not showError: rebuilding the garment clears errors.
+      showNotice('This device could not store your fabrics. Its browser storage may be full. Remove a fabric photo and try again.');
+    }
+  };
   const saved = loadAutosave();
   let initialProject: GarmentProject;
-  if (saved && saved.fabrics.length > 0) {
+  if (saved) {
+    const known = library.length;
+    adoptProjectFabrics(saved, library);
+    if (library.length > known) persistLibrary();
     normalizePanelFabrics(saved.panels, saved.fabrics);
     initialProject = saved;
   } else {
-    initialProject = createPresetProject('dress');
+    initialProject = createPresetProject('dress', library);
   }
 
   const tabs: GarmentTab[] = [
@@ -201,16 +237,15 @@ async function main(): Promise<void> {
   const base = import.meta.env.BASE_URL;
 
   if (!navigator.gpu) {
-    statsEl.textContent = 'WebGPU unavailable';
-    showError('WebGPU is not supported in this browser. Open Atelier 3D in Chrome 113+, Edge, or Safari 18+.');
+    statsEl.textContent = 'This browser cannot show the 3D view. Drafting still works. For 3D, use a current version of Chrome, Edge or Safari.';
   } else {
     try {
       const adapter = await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' });
-      if (!adapter) throw new Error('No WebGPU adapter available');
+      if (!adapter) throw new Error('no usable graphics device');
       device = await adapter.requestDevice();
       device.addEventListener('uncapturederror', (e) => {
         console.error('WebGPU error:', e.error);
-        showError(`WebGPU error: ${e.error?.message ?? String(e.error)}`);
+        showError(`The 3D view ran into a problem: ${e.error?.message ?? String(e.error)}`);
       });
 
       const q = '?v=0.3.2';
@@ -255,12 +290,12 @@ async function main(): Promise<void> {
             z: Math.round((panel.placement.position.z + dz) * 1000) / 1000,
           },
         };
+        syncUI();
         scheduleAutosave();
       };
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
-      statsEl.textContent = 'WebGPU init failed';
-      showError(msg);
+      statsEl.textContent = `The 3D view could not start: ${msg}`;
     }
   }
 
@@ -292,21 +327,30 @@ async function main(): Promise<void> {
   }
 
   const simToggleBtn = document.getElementById('btn-sim-toggle')!;
-  const arrangeBtn = document.getElementById('btn-sim-arrange')!;
   function setSimPaused(paused: boolean): void {
     simPaused = paused;
-    simToggleBtn.textContent = simPaused ? 'Simulate' : 'Pause';
+    simToggleBtn.textContent = simPaused ? 'Continue' : 'Pause';
     if (viewport) viewport.arrangeMode = simPaused;
-    arrangeBtn.classList.toggle('active', simPaused);
   }
+
+  type WorkspaceMode = 'pattern' | 'fit' | 'mannequin' | 'fabrics';
+  let mode: WorkspaceMode = 'pattern';
+  const garmentVisible = () => mode === 'fit' || mode === 'fabrics';
+  /** Set when the garment must be rebuilt the next time it is on screen. */
+  let pendingRebuild: { startSim?: boolean; forcePause?: boolean } | null = null;
 
   function rebuildSimulation(opts: { startSim?: boolean; forcePause?: boolean } = {}): void {
     if (!device || !shaders || !weightsF32 || !viewport || !avatars) return;
+    if (!garmentVisible()) {
+      pendingRebuild = { ...pendingRebuild, ...opts };
+      return;
+    }
+    pendingRebuild = null;
     const project = getProject();
     if (project.panels.length === 0) {
       solver?.destroy();
       solver = null;
-      statsEl.textContent = 'Empty pattern · Use Draw (P) or Import SVG';
+      statsEl.textContent = 'No pieces yet. Draw one in Pattern.';
       return;
     }
     try {
@@ -328,7 +372,8 @@ async function main(): Promise<void> {
       });
       viewport.bindSolver(solver);
       simStepsSinceReset = 0;
-      gpuErrEl.hidden = true;
+      if (noticeEl.classList.contains('error')) hideNotice();
+      statsEl.textContent = '';
 
       if (opts.forcePause) {
         setSimPaused(true);
@@ -340,7 +385,7 @@ async function main(): Promise<void> {
       }
     } catch (err) {
       console.error('Mesh/Solver build failed:', err);
-      showError(`Garment build error: ${err instanceof Error ? err.message : String(err)}`);
+      showError(`These pieces could not be sewn: ${err instanceof Error ? err.message : String(err)}`);
     }
   }
 
@@ -352,29 +397,29 @@ async function main(): Promise<void> {
     }, delayMs);
   }
 
-  function getActiveFabricId(): string {
+  /** The pieces a fabric choice applies to: the selected one, or all of them. */
+  function fabricTargets(): PatternPanel[] {
     const project = getProject();
     const sel = project.panels.find((p) => p.id === project.selectedPanelId);
-    return sel?.fabricId ?? project.fabrics[0]?.id ?? 'cotton-poplin';
+    return sel ? [sel] : project.panels;
   }
 
   const avatarSelect = document.getElementById('avatar-select') as HTMLSelectElement;
-  const placementSelect = document.getElementById('placement-select') as HTMLSelectElement;
-
   function renderTabs(): void {
     tabsListEl.innerHTML = '';
     for (const tab of tabs) {
       const el = document.createElement('div');
       el.className = 'tab' + (tab.id === activeTabId ? ' active' : '');
-      const label = document.createElement('span');
+      const label = document.createElement('button');
+      label.className = 'btn quiet';
       label.textContent = tab.project.name;
       el.appendChild(label);
 
       if (tabs.length > 1) {
         const closeBtn = document.createElement('button');
-        closeBtn.className = 'tab-close';
-        closeBtn.textContent = '×';
-        closeBtn.title = 'Close tab';
+        closeBtn.className = 'btn quiet icon';
+        closeBtn.innerHTML = '<svg><use href="#i-close" /></svg>';
+        closeBtn.setAttribute('aria-label', `Close ${tab.project.name}`);
         closeBtn.addEventListener('click', (e) => {
           e.stopPropagation();
           closeTab(tab.id);
@@ -394,12 +439,7 @@ async function main(): Promise<void> {
     const sel = project.panels.find((p) => p.id === project.selectedPanelId) ?? null;
     editor2d.setData(project.panels, project.seams, project.fabrics, project.selectedPanelId);
     avatarPanel.render(avatarGender, measurements);
-    fabricPanel.render(project.fabrics, getActiveFabricId(), sel?.name ?? null);
-    placementSelect.disabled = !sel;
-    if (sel) {
-      const z = sel.placement.zone;
-      placementSelect.value = z === 'back' || z === 'left' || z === 'right' ? z : 'front';
-    }
+    fabricPanel.render(library, new Set(fabricTargets().map((p) => p.fabricId)), sel?.name ?? null, project.panels.length);
     renderTabs();
   }
 
@@ -411,7 +451,7 @@ async function main(): Promise<void> {
       ? { ...proj.measurements }
       : { ...measurementsByGender[avatarGender] };
     measurementsByGender[avatarGender] = { ...measurements };
-    avatarSelect.value = viewport?.showDressForm === false ? 'hidden' : avatarGender;
+    avatarSelect.value = avatarGender;
     viewport?.rebuildAvatarMesh(avatarGender, measurements);
     syncStudioFloor();
     syncUI();
@@ -421,6 +461,12 @@ async function main(): Promise<void> {
   }
 
   function openNewTab(project: GarmentProject): void {
+    const known = library.length;
+    const outdated = adoptProjectFabrics(project, library);
+    if (outdated.length > 0) {
+      showNotice(`${outdated.join(', ')} changed after this project was saved. The project now uses the current version.`);
+    }
+    if (library.length > known) persistLibrary();
     normalizePanelFabrics(project.panels, project.fabrics);
     const tab: GarmentTab = { id: makeTabId(), project, undoStack: [], redoStack: [] };
     tabs.push(tab);
@@ -457,7 +503,14 @@ async function main(): Promise<void> {
     if (tabs.length <= 1) return;
     const idx = tabs.findIndex((t) => t.id === tabId);
     if (idx < 0) return;
-    tabs.splice(idx, 1);
+    const [closed] = tabs.splice(idx, 1);
+    showNotice(`Closed ${closed!.project.name}.`, {
+      label: 'Undo',
+      run: () => {
+        tabs.splice(idx, 0, closed!);
+        switchTab(closed!.id);
+      },
+    });
     if (activeTabId === tabId) {
       const next = tabs[Math.max(0, idx - 1)]!;
       switchTab(next.id);
@@ -467,8 +520,41 @@ async function main(): Promise<void> {
     }
   }
 
+  // Fingers move the view unless this is on; a pen or mouse always edits.
+  const FINGER_KEY = 'atelier-3d-finger-editing';
+  const fingerBtn = document.getElementById('btn-finger')!;
+  let penSeen = false;
+  window.addEventListener('pointerdown', (e) => {
+    if (e.pointerType === 'pen') penSeen = true;
+  }, true);
+  const setFingerEdits = (on: boolean) => {
+    editor2d.fingerEdits = on;
+    if (viewport) viewport.fingerEdits = on;
+    setToggle(fingerBtn, on);
+    localStorage.setItem(FINGER_KEY, on ? '1' : '0');
+  };
+  const showFingerTip = () => {
+    if (penSeen || editor2d.fingerEdits) return;
+    showNotice('Fingers move the view. To edit without a pen, turn on finger editing.', {
+      label: 'Turn on',
+      run: () => setFingerEdits(true),
+    });
+  };
+  fingerBtn.addEventListener('click', () => {
+    setFingerEdits(!editor2d.fingerEdits);
+    if (editor2d.fingerEdits) hideNotice();
+  });
+
   // 2D Pattern Editor
+  const undoBtn = document.getElementById('mi-undo') as HTMLButtonElement;
+  const redoBtn = document.getElementById('mi-redo') as HTMLButtonElement;
   const editor2d = new PatternEditor2D(editorHost, {
+    onContext(context) {
+      actionBar.render(context);
+      undoBtn.disabled = getActiveTab().undoStack.length === 0 && context.draftPoints === 0;
+      redoBtn.disabled = getActiveTab().redoStack.length === 0;
+    },
+    onIgnoredTap: showFingerTip,
     onSelectPanel(panelId) {
       getProject().selectedPanelId = panelId;
       syncUI();
@@ -485,6 +571,16 @@ async function main(): Promise<void> {
     },
   });
 
+  const actionBar = new ActionBar(document.getElementById('action-bar')!, editor2d, {
+    onPlace: placeSelectedPanel,
+    onDuplicate() {
+      const project = getProject();
+      const sel = project.panels.find((p) => p.id === project.selectedPanelId);
+      if (sel) insertPanelCopy(sel);
+    },
+  });
+  setFingerEdits(localStorage.getItem(FINGER_KEY) === '1');
+
   // Avatar Measurements Panel
   const avatarPanel = new AvatarPanel(avatarHost, {
     onChangeMeasurements(next) {
@@ -495,6 +591,7 @@ async function main(): Promise<void> {
       syncStudioFloor();
       avatarPanel.render(avatarGender, measurements);
       scheduleAutosave();
+      rebuildSimulation();
     },
     onResetMeasurements() {
       measurements = getDefaultMeasurements(avatarGender);
@@ -504,32 +601,81 @@ async function main(): Promise<void> {
       syncStudioFloor();
       avatarPanel.render(avatarGender, measurements);
       scheduleAutosave();
+      rebuildSimulation();
     },
   });
 
-  // Fabric Inspector
+  // Fabric manager
+  const applyFabric = (pieces: PatternPanel[], fabricId: string) => {
+    if (pieces.every((p) => p.fabricId === fabricId)) return;
+    pushUndoState();
+    for (const p of pieces) p.fabricId = fabricId;
+    scheduleAutosave();
+    scheduleRemesh(60);
+  };
+  const recolorCloth = () => {
+    if (!solver) return;
+    const { panels } = getProject();
+    const colors = new Float32Array(solver.panelIds.length * 4);
+    solver.panelIds.forEach((panelIndex, v) => {
+      const fabric = library.find((f) => f.id === panels[panelIndex]?.fabricId) ?? library[0]!;
+      colors.set([...fabric.color, fabric.sheen], v * 4);
+    });
+    solver.updateColors(colors);
+  };
   const fabricPanel = new FabricPanel(fabricHost, {
-    onAssignFabric(fabricId) {
-      pushUndoState();
-      const project = getProject();
-      const sel = project.panels.find((p) => p.id === project.selectedPanelId);
-      if (sel) {
-        sel.fabricId = fabricId;
-      } else {
-        for (const p of project.panels) p.fabricId = fabricId;
-      }
+    onUse(fabricId) {
+      applyFabric(fabricTargets(), fabricId);
       syncUI();
-      scheduleAutosave();
-      scheduleRemesh(60);
     },
-    onUpdateFabric(updated) {
-      const project = getProject();
-      const idx = project.fabrics.findIndex((f) => f.id === updated.id);
-      if (idx >= 0) project.fabrics[idx] = updated;
+    onCreate(source) {
+      const fabric = source
+        ? addFabricCopy(library, source, `${source.name} copy`)
+        : addFabricCopy(library, { ...library[0]!, color: [0.8, 0.8, 0.78] }, 'New fabric');
+      persistLibrary();
+      // A copy takes the place of its original on the pieces being worked on, so edits show at once.
+      if (source) applyFabric(fabricTargets().filter((p) => p.fabricId === source.id), fabric.id);
       syncUI();
-      scheduleAutosave();
-      scheduleRemesh(120);
+      return fabric.id;
     },
+    onEdit(fabric, physical) {
+      persistLibrary();
+      syncUI();
+      const inUse = getProject().panels.some((p) => p.fabricId === fabric.id);
+      if (!inUse) return;
+      scheduleAutosave();
+      if (physical) scheduleRemesh(300);
+      else recolorCloth();
+    },
+    onDelete(fabric) {
+      if (isBuiltInFabric(fabric.id)) return;
+      const index = library.indexOf(fabric);
+      const wearers = tabs.map((tab) => ({
+        tab,
+        ids: tab.project.panels.filter((p) => p.fabricId === fabric.id).map((p) => p.id),
+      }));
+      const count = wearers.reduce((sum, w) => sum + w.ids.length, 0);
+      const changePieces = (from: string, to: string) => {
+        for (const { tab, ids } of wearers) {
+          for (const p of tab.project.panels) if (ids.includes(p.id) && p.fabricId === from) p.fabricId = to;
+        }
+        persistLibrary();
+        syncUI();
+        scheduleAutosave();
+        if (count > 0) scheduleRemesh(60);
+      };
+      library.splice(index, 1);
+      const pieces = count === 1 ? '1 piece now uses' : `${count} pieces now use`;
+      showNotice(`Deleted ${fabric.name}.${count > 0 ? ` ${pieces} ${library[0]!.name}.` : ''}`, {
+        label: 'Undo',
+        run: () => {
+          library.splice(index, 0, fabric);
+          changePieces(FALLBACK_FABRIC_ID, fabric.id);
+        },
+      });
+      changePieces(fabric.id, FALLBACK_FABRIC_ID);
+    },
+    onError: showError,
   });
 
   avatarSelect.value = avatarGender;
@@ -539,21 +685,21 @@ async function main(): Promise<void> {
 
   // Tab "+" button
   document.getElementById('btn-add-tab')!.addEventListener('click', () => {
-    openNewTab(createPresetProject('blank'));
+    openNewTab(createPresetProject('blank', library));
   });
 
   // File Menu actions
   document.getElementById('mi-new-blank')!.addEventListener('click', () => {
     closeMenus();
-    openNewTab(createPresetProject('blank'));
+    openNewTab(createPresetProject('blank', library));
   });
   document.getElementById('mi-new-dress')!.addEventListener('click', () => {
     closeMenus();
-    openNewTab(createPresetProject('dress'));
+    openNewTab(createPresetProject('dress', library));
   });
   document.getElementById('mi-new-top')!.addEventListener('click', () => {
     closeMenus();
-    openNewTab(createPresetProject('top'));
+    openNewTab(createPresetProject('top', library));
   });
 
   const svgInput = document.getElementById('svg-file-input') as HTMLInputElement;
@@ -565,20 +711,20 @@ async function main(): Promise<void> {
     const file = svgInput.files?.[0];
     if (!file) return;
     const text = await file.text();
-    const imported = importSvgToPanels(text, 'cotton-poplin');
+    const imported = importSvgToPanels(text, FALLBACK_FABRIC_ID);
     if (imported.length > 0) {
       const cleanName = file.name.replace(/\.svg$/i, '') || 'Imported SVG';
       openNewTab({
         name: cleanName,
         panels: imported,
         seams: [],
-        fabrics: cloneDefaultFabrics(),
+        fabrics: library,
         selectedPanelId: imported[0]!.id,
         avatarGender,
         measurements: { ...measurements },
       });
     } else {
-      showError('No closed pattern shapes found in that SVG file.');
+      showError('That SVG has no closed shapes, so there is nothing to import.');
     }
     svgInput.value = '';
   });
@@ -603,10 +749,10 @@ async function main(): Promise<void> {
     const sa = Math.max(0, Math.min(3, Number.parseFloat(printSaInput.value) || 0));
     const plan = planPdfTiles(project.panels, paper, sa);
     if (plan.totalPages === 0) {
-      printSummaryEl.textContent = 'No pattern panels to print.';
+      printSummaryEl.textContent = 'There are no pieces to print.';
       printDownloadBtn.disabled = true;
     } else {
-      const grid = plan.cols === 1 && plan.rows === 1 ? 'single sheet' : `${plan.cols}×${plan.rows} tile grid`;
+      const grid = plan.cols === 1 && plan.rows === 1 ? 'single sheet' : `${plan.cols} by ${plan.rows} sheets`;
       printSummaryEl.textContent = `${plan.totalPages} page${plan.totalPages > 1 ? 's' : ''} (${grid}) · ${plan.patternWidthCm.toFixed(1)} × ${plan.patternHeightCm.toFixed(1)} cm`;
       printDownloadBtn.disabled = false;
     }
@@ -658,7 +804,7 @@ async function main(): Promise<void> {
     if (parsed) {
       openNewTab(parsed);
     } else {
-      showError('Invalid .atelier.json project file.');
+      showError('That file is not a saved project.');
     }
     projInput.value = '';
   });
@@ -678,12 +824,11 @@ async function main(): Promise<void> {
   });
 
   // Pattern Menu actions
-  placementSelect.addEventListener('change', () => {
+  function placeSelectedPanel(zone: PlacementZone): void {
     const project = getProject();
     const sel = project.panels.find((p) => p.id === project.selectedPanelId);
     if (!sel) return;
     pushUndoState();
-    const zone = placementSelect.value as PlacementZone;
     const y = sel.placement.position.y;
     if (zone === 'back') {
       sel.placement = { zone: 'back', position: { x: 0, y, z: -0.22 }, rotationY: Math.PI, curvature: 0.18 };
@@ -694,71 +839,80 @@ async function main(): Promise<void> {
     } else {
       sel.placement = { zone: 'front', position: { x: 0, y, z: 0.22 }, rotationY: 0, curvature: 0.18 };
     }
+    const twin = findTwin(project.panels, sel);
+    if (twin) placeTwin(sel, twin);
     syncUI();
     scheduleAutosave();
     rebuildSimulation();
-  });
+  }
 
   const symBtn = document.getElementById('btn-symmetry')!;
+  const pairBtn = document.getElementById('btn-mirror-pair')!;
+  const snapBtn = document.getElementById('btn-snap')!;
+  const syncEditorToggles = () => {
+    setToggle(symBtn, editor2d.isSymmetryEnabled());
+    setToggle(pairBtn, editor2d.isMirrorPairEnabled());
+    setToggle(snapBtn, editor2d.isSnappingEnabled());
+  };
   const toggleSymmetry = () => {
-    const next = !editor2d.isSymmetryEnabled();
-    editor2d.setSymmetry(next);
-    symBtn.classList.toggle('active', next);
-    updateHint();
+    editor2d.setSymmetry(!editor2d.isSymmetryEnabled());
+    syncEditorToggles();
+  };
+  const toggleMirrorPair = () => {
+    editor2d.setMirrorPair(!editor2d.isMirrorPairEnabled());
+    syncEditorToggles();
+  };
+  const toggleSnapping = () => {
+    editor2d.setSnapping(!editor2d.isSnappingEnabled());
+    syncEditorToggles();
   };
   symBtn.addEventListener('click', toggleSymmetry);
+  pairBtn.addEventListener('click', toggleMirrorPair);
+  snapBtn.addEventListener('click', toggleSnapping);
 
-  document.getElementById('mi-undo')!.addEventListener('click', () => {
-    closeMenus();
-    undo();
-  });
-  document.getElementById('mi-redo')!.addEventListener('click', () => {
-    closeMenus();
-    redo();
-  });
-  document.getElementById('mi-mirror')!.addEventListener('click', () => {
-    closeMenus();
-    editor2d.mirrorSelectedPanel();
-  });
-  document.getElementById('mi-duplicate')!.addEventListener('click', () => {
-    closeMenus();
-    const project = getProject();
-    const sel = project.panels.find((p) => p.id === project.selectedPanelId);
-    if (sel) insertPanelCopy(sel);
-  });
-  document.getElementById('mi-delete-panel')!.addEventListener('click', () => {
-    closeMenus();
-    editor2d.deleteSelectedPanel();
-  });
-  document.getElementById('mi-fit2d')!.addEventListener('click', () => {
-    closeMenus();
-    editor2d.fitToView();
-  });
+  undoBtn.addEventListener('click', undo);
+  redoBtn.addEventListener('click', redo);
+  document.getElementById('mi-fit2d')!.addEventListener('click', () => editor2d.fitToView());
+  document.getElementById('btn-zoom-in')!.addEventListener('click', () => editor2d.zoomBy(1.25));
+  document.getElementById('btn-zoom-out')!.addEventListener('click', () => editor2d.zoomBy(0.8));
 
   // 2D Tool segmented buttons
-  let activeTool: EditorTool = 'select';
-  const toolHints: Record<EditorTool, string> = {
-    select: 'Drag points · Double-click point to curve · Double-click edge to add · Backspace/Right-click to delete',
-    draw: 'Click to place points · Backspace to undo point · Click start or Enter to close · Esc to cancel',
-    seam: 'Click Edge A then Edge B to sew · Hold Shift+Click to select multiple edges · Enter to sew',
-  };
-  const updateHint = () => {
-    const symPrefix = editor2d.isSymmetryEnabled() ? 'Symmetry ON · ' : '';
-    hint2d.textContent = symPrefix + toolHints[activeTool];
-  };
   const toolGroup = document.getElementById('tool-group')!;
   const setTool = (tool: EditorTool) => {
-    activeTool = tool;
     editor2d.setTool(tool);
-    updateHint();
     toolGroup.querySelectorAll<HTMLButtonElement>('button[data-tool]').forEach((b) => {
-      b.classList.toggle('active', b.dataset.tool === tool);
+      setToggle(b, b.dataset.tool === tool);
     });
   };
   toolGroup.addEventListener('click', (e) => {
     const btn = (e.target as HTMLElement).closest<HTMLButtonElement>('button[data-tool]');
     if (btn?.dataset.tool) setTool(btn.dataset.tool as EditorTool);
   });
+  setTool('select');
+
+  // Workspace modes
+  const MODE_KEY = 'atelier-3d-mode';
+  const workspace = document.getElementById('workspace')!;
+  const modeButtons = Array.from(document.querySelectorAll<HTMLButtonElement>('#mode-switch [data-mode]'));
+  const setMode = (next: WorkspaceMode) => {
+    mode = next;
+    workspace.dataset.mode = next;
+    localStorage.setItem(MODE_KEY, next);
+    for (const b of modeButtons) setToggle(b, b.dataset.mode === next);
+    if (next === 'fabrics') setTool('select'); // the 2D view is only there to choose a piece
+    if (viewport) {
+      viewport.bodyOnly = next === 'mannequin';
+      syncStatus();
+    }
+    if (pendingRebuild && garmentVisible()) rebuildSimulation(pendingRebuild);
+  };
+  function syncStatus(): void {
+    statsEl.textContent =
+      garmentVisible() && getProject().panels.length === 0 ? 'No pieces yet. Draw one in Pattern.' : '';
+  }
+  for (const b of modeButtons) b.addEventListener('click', () => setMode(b.dataset.mode as WorkspaceMode));
+  const savedMode = localStorage.getItem(MODE_KEY);
+  setMode((modeButtons.find((b) => b.dataset.mode === savedMode)?.dataset.mode ?? 'pattern') as WorkspaceMode);
 
   let copiedPanel: PatternPanel | null = null;
   let pasteSerial = 1;
@@ -781,6 +935,7 @@ async function main(): Promise<void> {
     pushUndoState();
     const clone = JSON.parse(JSON.stringify(source)) as PatternPanel;
     clone.id = `panel-copy-${Date.now()}-${pasteSerial++}`;
+    delete clone.mirrorId;
     clone.name = `${source.name.replace(/\s+Copy(\s+\d+)?$/, '')} Copy`;
 
     // Place the copy to the right of every panel so it never lands on a neighbour.
@@ -849,11 +1004,14 @@ async function main(): Promise<void> {
       return;
     }
     if (e.altKey) return;
-    if (e.key === 'v' || e.key === 'V') setTool('select');
+    if (e.key >= '1' && e.key <= '4') setMode(modeButtons[Number(e.key) - 1]!.dataset.mode as WorkspaceMode);
+    else if (e.key === 'v' || e.key === 'V') setTool('select');
     else if (e.key === 'p' || e.key === 'P') setTool('draw');
     else if (e.key === 's' || e.key === 'S') setTool('seam');
     else if (e.key === 'm' || e.key === 'M') toggleSymmetry();
-    else if (e.key === ' ') {
+    else if (e.key === 'l' || e.key === 'L') toggleMirrorPair();
+    else if (e.key === 'n' || e.key === 'N') toggleSnapping();
+    else if (e.key === ' ' && garmentVisible() && !(e.target instanceof HTMLButtonElement)) {
       e.preventDefault();
       setSimPaused(!simPaused);
     }
@@ -861,13 +1019,8 @@ async function main(): Promise<void> {
 
   // Studio Menu controls
   avatarSelect.addEventListener('change', () => {
-    closeMenus();
-    if (!viewport) return;
-    const val = avatarSelect.value;
-    if (val === 'hidden') {
-      viewport.showDressForm = false;
-    } else {
-      const nextGender: AvatarGender = val === 'male' ? 'male' : 'female';
+    if (viewport) {
+      const nextGender: AvatarGender = avatarSelect.value === 'male' ? 'male' : 'female';
       const changedGender = nextGender !== avatarGender;
       if (changedGender) {
         measurementsByGender[avatarGender] = { ...measurements };
@@ -880,7 +1033,6 @@ async function main(): Promise<void> {
         getProject().avatarGender = nextGender;
       }
       viewport.rebuildAvatarMesh(avatarGender, measurements);
-      viewport.showDressForm = true;
       syncStudioFloor();
       avatarPanel.render(avatarGender, measurements);
       scheduleAutosave();
@@ -934,10 +1086,11 @@ async function main(): Promise<void> {
   });
 
   const grabBtn = document.getElementById('btn-grab3d')!;
-  grabBtn.addEventListener('click', () => {
+  grabBtn.addEventListener('click', (e) => {
     if (!viewport) return;
+    if ((e as PointerEvent).pointerType === 'touch' && viewport.tool !== 'grab') showFingerTip();
     viewport.tool = viewport.tool === 'grab' ? 'orbit' : 'grab';
-    grabBtn.classList.toggle('active', viewport.tool === 'grab');
+    setToggle(grabBtn, viewport.tool === 'grab');
     canvas3d.style.cursor = viewport.tool === 'grab' ? 'crosshair' : 'grab';
   });
 
@@ -945,21 +1098,28 @@ async function main(): Promise<void> {
   heatBtn.addEventListener('click', () => {
     if (!viewport) return;
     viewport.heatmapMode = !viewport.heatmapMode;
-    heatBtn.classList.toggle('active', viewport.heatmapMode);
+    setToggle(heatBtn, viewport.heatmapMode);
   });
 
   const seamColorsBtn = document.getElementById('btn-seam-colors')!;
   seamColorsBtn.addEventListener('click', () => {
     if (!viewport) return;
     viewport.showSeamColors = !viewport.showSeamColors;
-    seamColorsBtn.classList.toggle('active', viewport.showSeamColors);
+    setToggle(seamColorsBtn, viewport.showSeamColors);
+  });
+
+  const bodyBtn = document.getElementById('btn-show-body')!;
+  bodyBtn.addEventListener('click', () => {
+    if (!viewport) return;
+    viewport.showDressForm = !viewport.showDressForm;
+    setToggle(bodyBtn, viewport.showDressForm);
   });
 
   const turnBtn = document.getElementById('btn-turntable')!;
   turnBtn.addEventListener('click', () => {
     if (!viewport) return;
     viewport.turntable = !viewport.turntable;
-    turnBtn.classList.toggle('active', viewport.turntable);
+    setToggle(turnBtn, viewport.turntable);
   });
 
   simToggleBtn.addEventListener('click', () => {
@@ -969,7 +1129,12 @@ async function main(): Promise<void> {
   document.getElementById('btn-sim-arrange')!.addEventListener('click', () => rebuildSimulation({ forcePause: true }));
   document.getElementById('btn-sim-reset')!.addEventListener('click', () => rebuildSimulation({ startSim: true }));
 
+  for (const btn of document.querySelectorAll<HTMLButtonElement>('[data-view]')) {
+    btn.addEventListener('click', () => viewport?.lookFrom(btn.dataset.view as 'front' | 'side' | 'back'));
+  }
+
   // Main render & physics loop
+  const simStatsEl = document.getElementById('sim-stats')!;
   let lastNow = performance.now();
   let fpsFrames = 0;
   let fpsAccum = 0;
@@ -980,7 +1145,8 @@ async function main(): Promise<void> {
     fpsFrames++;
     fpsAccum += dtMs;
 
-    if (device && viewport && avatars) {
+    if (mode !== 'pattern' && device && viewport && avatars) {
+      const shown = garmentVisible() ? solver : null;
       const av = avatars[avatarGender];
       const sc = currentBodyScales();
       viewport.floorY = av.mesh.floorY * sc[3];
@@ -988,12 +1154,12 @@ async function main(): Promise<void> {
       viewport.updateBoneMatrices(skin.skinMatrices);
 
       const enc = device.createCommandEncoder({ label: 'atelier_frame' });
-      if (solver && !simPaused) {
+      if (shown && !simPaused) {
         const sewT = Math.min(1.0, (simStepsSinceReset + 1) / 35);
         const gravScale = 0.2 + 0.8 * Math.min(1.0, Math.max(0.0, (simStepsSinceReset - 12) / 30));
         const g = viewport.grab;
-        solver.updateLimbCapsules(skin.limbCapsules);
-        solver.updateSimParams({
+        shown.updateLimbCapsules(skin.limbCapsules);
+        shown.updateSimParams({
           dt: 1 / 140,
           gravity: 9.81 * gravScale,
           dampingRate: sewT < 1.0 ? 1.8 : 0.7,
@@ -1011,21 +1177,21 @@ async function main(): Promise<void> {
           poseVel: [0, 0, 0, 0],
           invPelvis: skin.invPelvisMat,
         });
-        solver.encodeSubstep(enc, nedoIters);
+        shown.encodeSubstep(enc, nedoIters);
         simStepsSinceReset++;
       }
 
-      if (solver) {
-        solver.encodeNormals(enc);
+      if (shown) {
+        shown.encodeNormals(enc);
       }
-      viewport.render(enc, solver, dtMs / 1000);
+      viewport.render(enc, shown, dtMs / 1000);
       device.queue.submit([enc.finish()]);
       viewport.flushSnapshotIfPending();
     }
 
     if (fpsAccum >= 450 && solver) {
       const fps = (fpsFrames * 1000) / fpsAccum;
-      statsEl.textContent = `${fps.toFixed(0)} FPS · ${solver.numVerts}v · ${solver.numFaces}t`;
+      simStatsEl.textContent = `${fps.toFixed(0)} frames per second, ${solver.numFaces} triangles`;
       fpsFrames = 0;
       fpsAccum = 0;
     }

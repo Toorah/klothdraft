@@ -1,4 +1,4 @@
-// Changed from upstream Atelier 3D: seamLines in GarmentMeshData.
+// Changed from upstream Atelier 3D: seamLines in GarmentMeshData; mirrorId in PatternPanel.
 // Shared domain contracts for Atelier 3D (OSS CLO 3D alternative powered by NeDO WebGPU)
 
 export interface Vec2 {
@@ -43,6 +43,8 @@ export interface PatternPanel {
   placement: PanelPlacement;
   /** Optional indices of boundary edges pinned during simulation (e.g. shoulder/waist tack). */
   pinnedEdges?: number[];
+  /** Id of the linked mirrored piece, which names this one back (see pattern/mirrorLink.ts). */
+  mirrorId?: string;
 }
 
 /** A seam connecting edge `edgeA` of `panelA` to edge `edgeB` of `panelB`. */
