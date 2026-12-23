@@ -243,6 +243,16 @@ input[type="number"] { width: 84px; padding: 0 8px; text-align: right; font-vari
 }
 #viewport-3d:active { cursor: grabbing; }
 
+/* Move and turn handles; the 3D view itself decides which one the pointer is on. */
+.gizmo { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.gizmo path { fill: none; stroke: var(--gizmo-outline); stroke-width: 6; stroke-linecap: round; stroke-linejoin: round; }
+.gizmo path + path { stroke: var(--axis); stroke-width: 3; }
+.gizmo .active path { stroke-width: 9; }
+.gizmo .active path + path { stroke-width: 5; }
+.gizmo .axis-x { --axis: var(--gizmo-x); }
+.gizmo .axis-y { --axis: var(--gizmo-y); }
+.gizmo .axis-z { --axis: var(--gizmo-z); }
+
 /* Messages */
 .notice {
   position: fixed;

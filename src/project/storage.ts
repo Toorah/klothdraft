@@ -1,4 +1,5 @@
-// Changed from upstream Atelier 3D: reads the mirrorId of linked mirrored pieces; saves only the added fabrics a project uses.
+// Changed from upstream Atelier 3D: reads the mirrorId of linked mirrored pieces; saves only the added fabrics a project uses;
+// reads tilted placements.
 // Local autosave persistence for Atelier 3D garment projects.
 //
 // The on-disk format is a plain GarmentProject with a top-level `version`
@@ -103,6 +104,8 @@ function parsePlacement(value: unknown): PanelPlacement | null {
     zone: value.zone,
     position,
     rotationY,
+    rotationX: asFiniteNumber(value.rotationX) ?? 0,
+    rotationZ: asFiniteNumber(value.rotationZ) ?? 0,
     curvature,
   };
 }

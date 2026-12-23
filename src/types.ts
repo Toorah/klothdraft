@@ -1,4 +1,4 @@
-// Changed from upstream Atelier 3D: seamLines in GarmentMeshData; mirrorId in PatternPanel.
+// Changed from upstream Atelier 3D: seamLines in GarmentMeshData; mirrorId in PatternPanel; rotationX and rotationZ in PanelPlacement.
 // Shared domain contracts for Atelier 3D (OSS CLO 3D alternative powered by NeDO WebGPU)
 
 export interface Vec2 {
@@ -29,6 +29,9 @@ export interface PanelPlacement {
   zone: PlacementZone;
   position: Vec3;   // center position in meters (y up, dress form waist ~ 1.0m)
   rotationY: number; // radians around Y axis
+  /** Tilt set with the 3D handles (radians, default 0); see pattern/placement.ts for the order. */
+  rotationX?: number;
+  rotationZ?: number;
   curvature: number; // gentle cylindrical wrap radius (0 = flat, >0 = wrap around Y)
 }
 

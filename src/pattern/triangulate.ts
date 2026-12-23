@@ -1,4 +1,4 @@
-// Changed from upstream Atelier 3D: emits coloured seam lines and connectors.
+// Changed from upstream Atelier 3D: emits coloured seam lines and connectors; tilted placements.
 // Pattern outline sampling, constrained Delaunay triangulation and garment
 // mesh assembly for the Atelier 3D solver.
 //
@@ -8,6 +8,7 @@
 //   * `dmInv` is the inverse of the 2x2 rest-shape matrix, packed column-major
 //     as [dm00, dm10, dm01, dm11] (matching ModelBuilder._build_geometry).
 
+import { placementRotation, rotate } from './placement';
 import type {
   FabricPreset,
   GarmentMeshData,
@@ -367,8 +368,7 @@ function wrappingRadius(curvature: number, maxAbsXm: number): number {
 function make3DMapper(panel: PatternPanel, maxAbsXm: number): (p: Vec2) => Vec3 {
   const placement = panel.placement;
   const radius = wrappingRadius(placement.curvature, maxAbsXm);
-  const cosR = Math.cos(placement.rotationY);
-  const sinR = Math.sin(placement.rotationY);
+  const rotation = placementRotation(placement);
 
   return (p: Vec2): Vec3 => {
     const xm = p.x * 0.01;
@@ -379,10 +379,11 @@ function make3DMapper(panel: PatternPanel, maxAbsXm: number): (p: Vec2) => Vec3 
       x = radius * Math.sin(theta);
       z = -radius * (1 - Math.cos(theta));
     }
+    const r = rotate(rotation, [x, p.y * 0.01, z]);
     return {
-      x: placement.position.x + cosR * x - sinR * z,
-      y: placement.position.y + p.y * 0.01,
-      z: placement.position.z + sinR * x + cosR * z,
+      x: placement.position.x + r[0],
+      y: placement.position.y + r[1],
+      z: placement.position.z + r[2],
     };
   };
 }

@@ -28,10 +28,11 @@ export function mirrorEdge(edge: number, count: number): number {
 export function mirrorPlacement(placement: PanelPlacement): PanelPlacement {
   const { zone, position } = placement;
   return {
+    ...placement,
     zone: zone === 'left' ? 'right' : zone === 'right' ? 'left' : zone,
     position: { ...position, x: -position.x },
     rotationY: -placement.rotationY,
-    curvature: placement.curvature,
+    rotationZ: -(placement.rotationZ ?? 0),
   };
 }
 

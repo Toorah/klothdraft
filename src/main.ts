@@ -3,12 +3,13 @@
 // Dropdown Menus, Project Storage, and 3D WebGPU NeDO Solver
 // Changed from upstream Atelier 3D: Seam Colours toggle; snapping and linked mirrored pieces; separate workspace modes;
 // messages shown in any mode; pen and finger controls; piece actions in ActionBar.ts; fabric library shared by all
-// open projects.
+// open projects; move and turn handles in 3D.
 import type { AvatarMeasurements, FabricPreset, GarmentProject, PatternPanel, PlacementZone } from './types';
 import { createBodiceALineDress, createSimpleTop } from './pattern/presets';
 import { exportPanelsToSvg, importSvgToPanels } from './pattern/svgIO';
 import { exportPanelsToPdf, planPdfTiles, type PaperFormat } from './pattern/pdfExport';
 import { findTwin, placeTwin } from './pattern/mirrorLink';
+import { movePlacement } from './pattern/placement';
 import { buildGarmentMesh } from './pattern/triangulate';
 import { isBuiltInFabric } from './fabric/presets';
 import {
@@ -277,19 +278,11 @@ async function main(): Promise<void> {
           syncUI();
         }
       };
-      viewport.onPanelArrangeCommit = (panelIndex, dx, dy, dz) => {
-        const project = getProject();
-        const panel = project.panels[panelIndex];
+      viewport.onPanelArrangeCommit = (panelIndex, move) => {
+        const panel = getProject().panels[panelIndex];
         if (!panel) return;
         pushUndoState();
-        panel.placement = {
-          ...panel.placement,
-          position: {
-            x: Math.round((panel.placement.position.x + dx) * 1000) / 1000,
-            y: Math.round((panel.placement.position.y + dy) * 1000) / 1000,
-            z: Math.round((panel.placement.position.z + dz) * 1000) / 1000,
-          },
-        };
+        panel.placement = movePlacement(panel.placement, move);
         syncUI();
         scheduleAutosave();
       };
@@ -330,7 +323,26 @@ async function main(): Promise<void> {
   function setSimPaused(paused: boolean): void {
     simPaused = paused;
     simToggleBtn.textContent = simPaused ? 'Continue' : 'Pause';
-    if (viewport) viewport.arrangeMode = simPaused;
+    syncArranging();
+  }
+
+  const arrangeBtn = document.getElementById('btn-sim-arrange')!;
+  const grabBtn = document.getElementById('btn-grab3d') as HTMLButtonElement;
+  /** Pieces can be moved only at their start positions: paused, with no simulation step taken yet. */
+  function syncArranging(): void {
+    if (!viewport) return;
+    const arranging = simPaused && simStepsSinceReset === 0 && solver !== null;
+    viewport.arrangeMode = arranging;
+    setToggle(arrangeBtn, arranging);
+    grabBtn.disabled = arranging; // there is no moving cloth to pull
+    if (arranging && viewport.tool === 'grab') setPullCloth(false);
+  }
+
+  function setPullCloth(on: boolean): void {
+    if (!viewport) return;
+    viewport.tool = on ? 'grab' : 'orbit';
+    setToggle(grabBtn, on);
+    canvas3d.style.cursor = on ? 'crosshair' : 'grab';
   }
 
   type WorkspaceMode = 'pattern' | 'fit' | 'mannequin' | 'fabrics';
@@ -350,6 +362,7 @@ async function main(): Promise<void> {
     if (project.panels.length === 0) {
       solver?.destroy();
       solver = null;
+      syncArranging();
       statsEl.textContent = 'No pieces yet. Draw one in Pattern.';
       return;
     }
@@ -383,6 +396,7 @@ async function main(): Promise<void> {
         // Hold unsewn / newly drawn panels floating in place until the user clicks Sew & Fit or Simulate
         setSimPaused(true);
       }
+      syncArranging();
     } catch (err) {
       console.error('Mesh/Solver build failed:', err);
       showError(`These pieces could not be sewn: ${err instanceof Error ? err.message : String(err)}`);
@@ -438,6 +452,7 @@ async function main(): Promise<void> {
     const project = getProject();
     const sel = project.panels.find((p) => p.id === project.selectedPanelId) ?? null;
     editor2d.setData(project.panels, project.seams, project.fabrics, project.selectedPanelId);
+    if (viewport) viewport.selectedPanel = project.panels.findIndex((p) => p.id === project.selectedPanelId);
     avatarPanel.render(avatarGender, measurements);
     fabricPanel.render(library, new Set(fabricTargets().map((p) => p.fabricId)), sel?.name ?? null, project.panels.length);
     renderTabs();
@@ -579,6 +594,7 @@ async function main(): Promise<void> {
       if (sel) insertPanelCopy(sel);
     },
   });
+  if (viewport) viewport.onIgnoredTouch = showFingerTip;
   setFingerEdits(localStorage.getItem(FINGER_KEY) === '1');
 
   // Avatar Measurements Panel
@@ -1085,13 +1101,10 @@ async function main(): Promise<void> {
     rebuildSimulation();
   });
 
-  const grabBtn = document.getElementById('btn-grab3d')!;
   grabBtn.addEventListener('click', (e) => {
     if (!viewport) return;
     if ((e as PointerEvent).pointerType === 'touch' && viewport.tool !== 'grab') showFingerTip();
-    viewport.tool = viewport.tool === 'grab' ? 'orbit' : 'grab';
-    setToggle(grabBtn, viewport.tool === 'grab');
-    canvas3d.style.cursor = viewport.tool === 'grab' ? 'crosshair' : 'grab';
+    setPullCloth(viewport.tool !== 'grab');
   });
 
   const heatBtn = document.getElementById('btn-heatmap')!;
@@ -1126,7 +1139,7 @@ async function main(): Promise<void> {
     setSimPaused(!simPaused);
   });
 
-  document.getElementById('btn-sim-arrange')!.addEventListener('click', () => rebuildSimulation({ forcePause: true }));
+  arrangeBtn.addEventListener('click', () => rebuildSimulation({ forcePause: true }));
   document.getElementById('btn-sim-reset')!.addEventListener('click', () => rebuildSimulation({ startSim: true }));
 
   for (const btn of document.querySelectorAll<HTMLButtonElement>('[data-view]')) {
