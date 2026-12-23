@@ -1,5 +1,5 @@
 // Changed from upstream Atelier 3D: emits coloured seam lines and connectors; tilted placements;
-// darts are cut out and sewn shut; the print follows the grainline.
+// darts are cut out and sewn shut; the print follows the grainline; stacked start layers.
 // Pattern outline sampling, constrained Delaunay triangulation and garment
 // mesh assembly for the Atelier 3D solver.
 //
@@ -12,6 +12,7 @@
 import { placementRotation, rotate } from './placement';
 import { curvePoint, edgeCurve, type EdgeCurve } from './curve';
 import { edgePath, grainOf, pointOn, sewnDarts, toSewn, type DartShape, type EdgePath } from './marks';
+import { separateStartLayers, type PlacedPiece } from './startLayers';
 import { bodyOutline, turnPoints } from './turn';
 import type {
   FabricPreset,
@@ -490,6 +491,7 @@ export function buildGarmentMesh(
 
   const panelFabric: FabricPreset[] = panels.map((panel) => fabricFor(panel, fabrics, fabricById));
   const panelInfoByPanelId = new Map<string, PanelInfo>();
+  const placedPieces: PlacedPiece[] = [];
 
   const positionValues: number[] = [];
   const uvValues: number[] = [];
@@ -562,6 +564,7 @@ export function buildGarmentMesh(
 
     const localPoints = boundary.concat(interior);
     const rawTriangles = delaunay(localPoints);
+    const firstFace = faceValues.length;
 
     for (const raw of rawTriangles) {
       let ia = raw.a;
@@ -617,6 +620,12 @@ export function buildGarmentMesh(
       faceSlopeValues.push((bulk * (1e-10 - 1) - fabric.triKe) / 2e-10);
     }
 
+    placedPieces.push({
+      panel,
+      start: globalStart,
+      end: positionValues.length / 4,
+      triangles: faceValues.slice(firstFace),
+    });
     panelInfoByPanelId.set(panel.id, {
       globalStart,
       boundaryCount,
@@ -629,6 +638,7 @@ export function buildGarmentMesh(
   if (numVerts === 0) return emptyMesh();
 
   const numFaces = faceAreaValues.length;
+  separateStartLayers(positionValues, placedPieces);
 
   /* -------- stitches -------- */
 

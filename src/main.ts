@@ -258,10 +258,11 @@ async function main(): Promise<void> {
         showError(`The 3D view ran into a problem: ${e.error?.message ?? String(e.error)}`);
       });
 
-      const q = '?v=0.3.2';
-      const [weightsBuf, physics, common, reduce, encode, update, scale, apply, renderCode, femaleAv, maleAv] = await Promise.all([
+      const q = '?v=0.3.3';
+      const [weightsBuf, physics, collision, common, reduce, encode, update, scale, apply, renderCode, femaleAv, maleAv] = await Promise.all([
         fetch(`${base}weights.bin${q}`).then((r) => r.arrayBuffer()),
         fetchText(`${base}shaders/physics.wgsl${q}`),
+        fetchText(`${base}shaders/collision.wgsl${q}`),
         fetchText(`${base}shaders/nedo_common.wgsl${q}`),
         fetchText(`${base}shaders/nedo_reduce.wgsl${q}`),
         fetchText(`${base}shaders/nedo_encode.wgsl${q}`),
@@ -274,7 +275,7 @@ async function main(): Promise<void> {
       ]);
 
       weightsF32 = new Float32Array(weightsBuf);
-      shaders = { physics, common, reduce, encode, update, scale, apply };
+      shaders = { physics, collision, common, reduce, encode, update, scale, apply };
       avatars = { female: femaleAv, male: maleAv };
       viewport = new Viewport3D(device, canvas3d, renderCode);
       viewport.setLoadedAvatarMeshes({ female: femaleAv.mesh, male: maleAv.mesh });
@@ -1309,7 +1310,9 @@ async function main(): Promise<void> {
   });
 
   simToggleBtn.addEventListener('click', () => {
-    setSimPaused(!simPaused);
+    // Pieces moved by hand may cut through each other now; building again puts them in layers.
+    if (viewport?.arrangeMode) rebuildSimulation({ startSim: true });
+    else setSimPaused(!simPaused);
   });
 
   arrangeBtn.addEventListener('click', () => rebuildSimulation({ forcePause: true }));
