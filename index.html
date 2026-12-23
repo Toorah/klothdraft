@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- Changed from upstream Atelier 3D: separate Pattern, Fit, Mannequin and Fabrics modes; Duplicate piece; Seam colours toggle; snapping and linked mirrored pieces; back icon; reference files; curve tool; inner line tool; sewing marks; choice of design and light or dark; actions menu and shortcut list. -->
+<!-- Changed from upstream Atelier 3D: separate Pattern, Fit, Mannequin and Fabrics modes; Duplicate piece; Seam colours toggle; snapping and linked mirrored pieces; back icon; reference files; curve tool; inner line tool; sewing marks; choice of design and light or dark; actions menu and shortcut list; link preview tags. -->
 <html lang="en">
 <head>
   <meta charset="utf-8" />
@@ -7,6 +7,19 @@
   <meta http-equiv="Content-Security-Policy" content="default-src 'self' data: blob: 'unsafe-inline' 'wasm-unsafe-eval'" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>%VITE_APP_NAME%</title>
+  <meta name="description" content="%VITE_APP_DESCRIPTION%" />
+  <!-- What chat apps show for a shared link. The picture must be a bitmap; most of them ignore SVG. -->
+  <meta property="og:type" content="website" />
+  <meta property="og:url" content="%VITE_APP_URL%" />
+  <meta property="og:site_name" content="%VITE_APP_NAME%" />
+  <meta property="og:title" content="%VITE_APP_NAME%" />
+  <meta property="og:description" content="%VITE_APP_DESCRIPTION%" />
+  <meta property="og:image" content="%VITE_APP_URL%icon-512.png" />
+  <meta property="og:image:type" content="image/png" />
+  <meta property="og:image:width" content="512" />
+  <meta property="og:image:height" content="512" />
+  <meta property="og:image:alt" content="%VITE_APP_NAME% app icon" />
+  <meta name="twitter:card" content="summary" />
   <link rel="icon" href="/icon.svg" type="image/svg+xml" />
   <link rel="apple-touch-icon" href="/icon-180.png" />
   <link rel="manifest" href="/manifest.json" />
