@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { cubicAt, type Cubic } from '../src/pattern/curveFit';
 import { curveThrough, guideIndex, replaceEdges, runsOn } from '../src/pattern/curveThrough';
+import { dartShape, edgePath } from '../src/pattern/marks';
 import type { PatternPoint, Vec2 } from '../src/types';
 
 const gap = (curves: Cubic[], p: Vec2): number => {
@@ -110,5 +111,53 @@ describe('replacing edges by a curve', () => {
     const points = square();
     const { points: outline } = replaceEdges(points, 0, 1, curveThrough([points[0]!, points[1]!]));
     expect(outline).toEqual(square());
+  });
+
+  // The right side of the square, replaced by a curve bulging outwards.
+  const marked = (edge: PatternPoint['edge']): PatternPoint[] => square().map((p, i) => (i === 1 ? { ...p, edge } : p));
+  const bulge = (points: PatternPoint[]) =>
+    replaceEdges(points, 1, 2, curveThrough([points[1]!, { x: 23, y: 15 }, points[2]!]));
+
+  it('gives every new curve the seam allowance', () => {
+    const points = marked({ allowance: 2.5 });
+    const curves = two(points[1]!, points[2]!);
+    const { points: outline, dropped } = replaceEdges(points, 1, 2, curves);
+    expect(outline.map((p) => p.edge?.allowance)).toEqual([...curves.map(() => 2.5), undefined, undefined, undefined]);
+    expect(dropped).toBe(0);
+  });
+
+  it('keeps notches at the nearest place and the tip of a dart where it was', () => {
+    const points = marked({ notches: [0.5], darts: [{ at: 0.5, width: 2, tip: { x: -8, y: 0 } }] });
+    const { points: outline, dropped } = bulge(points);
+    const { notches, darts } = outline[0]!.edge!;
+    expect(notches![0]).toBeCloseTo(0.5, 2);
+    const { middle, tip } = dartShape(edgePath(outline, 0), darts![0]!, 0);
+    expect(middle.x).toBeCloseTo(23, 0);
+    expect(tip.x).toBeCloseTo(12);
+    expect(tip.y).toBeCloseTo(15);
+    expect(dropped).toBe(0);
+    expect(points[1]!.edge!.darts![0]!.tip.x).toBe(-8);
+  });
+
+  it('drops a dart when the curve passes beyond its tip', () => {
+    const points = marked({ notches: [0.5], darts: [{ at: 0.5, width: 2, tip: { x: -4, y: 0 } }] });
+    const { points: outline, dropped } = replaceEdges(points, 1, 2, curveThrough([points[1]!, { x: 12, y: 15 }, points[2]!]));
+    expect(outline[0]!.edge!.darts).toBeUndefined();
+    expect(outline[0]!.edge!.notches).toHaveLength(1);
+    expect(dropped).toBe(1);
+  });
+
+  it('drops a notch that lies beyond the ends of the curve', () => {
+    // A bump from (0, 0) out to y = -20 and back is cut off by a line across its foot.
+    const points: PatternPoint[] = [
+      { x: 0, y: 0, edge: { notches: [0.5] } },
+      { x: -10, y: -20, edge: { notches: [0.9] } },
+      { x: 20, y: 0 },
+      { x: 20, y: 30 },
+      { x: 0, y: 30 },
+    ];
+    const { points: outline, dropped } = replaceEdges(points, 0, 2, curveThrough([points[0]!, points[2]!]));
+    expect(outline[0]!.edge!.notches).toHaveLength(1);
+    expect(dropped).toBe(1);
   });
 });

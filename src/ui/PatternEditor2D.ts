@@ -56,6 +56,8 @@ export interface PatternEditorCallbacks {
   onNoOutlines(): void;
   /** Pieces were made from outlines or a curve was finished, which ends the work with that tool. */
   onToolDone(): void;
+  /** A finished curve left no place for this many notches and darts of the edges it replaced. */
+  onMarksDropped(count: number): void;
 }
 
 /** What is picked in the editor, for the action bar. */
@@ -3020,22 +3022,27 @@ export class PatternEditor2D {
     const axisX = this.panelSymmetryAxisX(panel);
     const sides = [curves[0]![0], curves[curves.length - 1]![3]].map((p) => p.x - axisX);
     const oneSided = sides.every((d) => d > -0.15) || sides.every((d) => d < 0.15);
-    this.putCurve(panel, curves);
+    let dropped = this.putCurve(panel, curves);
     if (this.symmetryMode && oneSided) {
       const flip = (p: Vec2): Vec2 => ({ x: 2 * axisX - p.x, y: p.y });
-      this.putCurve(panel, curves.map(([a, b, c, d]): Cubic => [flip(d), flip(c), flip(b), flip(a)]).reverse());
+      dropped += this.putCurve(panel, curves.map(([a, b, c, d]): Cubic => [flip(d), flip(c), flip(b), flip(a)]).reverse());
     }
 
     this.curve = null;
     this.selectedPointIndex = null;
+    this.selectedMark = null;
     this.selectedEdge = null;
     this.emitChange(true);
     this.callbacks.onToolDone();
+    if (dropped > 0) this.callbacks.onMarksDropped(dropped);
     this.requestRender();
   }
 
-  /** Replace the part of the outline between the two ends of `curves`, adding points for the ends if needed. */
-  private putCurve(panel: PatternPanel, curves: Cubic[]): void {
+  /**
+   * Replace the part of the outline between the two ends of `curves`, adding points for the ends if needed.
+   * Returns how many notches and darts were lost.
+   */
+  private putCurve(panel: PatternPanel, curves: Cubic[]): number {
     const pointAt = (p: Vec2, isEnd: boolean): PatternPoint | null => {
       // Mirrored ends can be slightly off on a piece that is not quite symmetric.
       const present = panel.points.slice().sort((a, b) => distance(a, p) - distance(b, p))[0];
@@ -3050,11 +3057,17 @@ export class PatternEditor2D {
     };
     const from = pointAt(curves[0]![0], false);
     const to = pointAt(curves[curves.length - 1]![3], true);
-    if (!from || !to || from === to) return;
+    if (!from || !to || from === to) return 0;
     const count = panel.points.length;
-    const { points, edgeMap } = replaceEdges(panel.points, panel.points.indexOf(from), panel.points.indexOf(to), curves);
+    const { points, edgeMap, dropped } = replaceEdges(
+      panel.points,
+      panel.points.indexOf(from),
+      panel.points.indexOf(to),
+      curves,
+    );
     panel.points = points;
     this.remapEdges(panel, count, edgeMap);
+    return dropped;
   }
 
   /** Both ends of the curve on the table, with the direction of the outline and whether the curve follows it. */

@@ -1,7 +1,8 @@
 // The curve tool: a curve with as few points as possible through a handful of guide points,
 // and putting it into an outline in place of the edges between two lines.
-import type { PatternPoint, Vec2 } from '../types';
+import type { EdgeMarks, PatternPoint, Vec2 } from '../types';
 import { cubicAt, fitOne, solveLinear, splitCubic, type Cubic } from './curveFit';
+import { dartShape, edgePath, nearestFraction, pointOn, sewnDarts, type EdgePath } from './marks';
 
 /** How far the curve may pass from a guide point (cm). */
 const TOLERANCE = 0.1;
@@ -139,14 +140,15 @@ export function guideIndex(points: Vec2[], guide: Vec2): number {
 
 /**
  * Replace the edges from point `from` on to point `to` with `curves`. Returns the new outline, which starts
- * at `from`, and the new number of each old edge (null for replaced edges, unless their count is unchanged).
+ * at `from`, the new number of each old edge (null for replaced edges, unless their count is unchanged), and how
+ * many notches and darts of the replaced edges found no place on the curves.
  */
 export function replaceEdges(
   points: PatternPoint[],
   from: number,
   to: number,
   fitted: Cubic[],
-): { points: PatternPoint[]; edgeMap: (edge: number) => number | null } {
+): { points: PatternPoint[]; edgeMap: (edge: number) => number | null; dropped: number } {
   const count = points.length;
   const replaced = (to - from + count) % count;
   const curves = fitted.slice();
@@ -176,7 +178,81 @@ export function replaceEdges(
     if (steps < replaced) return replaced === curves.length ? steps : null;
     return steps - replaced + curves.length;
   };
-  return { points: outline, edgeMap };
+  const old = Array.from({ length: replaced }, (_, i) => (from + i) % count);
+  return { points: outline, edgeMap, dropped: moveMarks(points, old, outline, curves.length) };
+}
+
+/**
+ * Put the marks of the `old` edges of `points` on the first `count` edges of `outline`: each notch and dart at the
+ * nearest place, with the tip of a dart staying where it is. Returns how many had no place.
+ */
+function moveMarks(points: PatternPoint[], old: number[], outline: PatternPoint[], count: number): number {
+  const paths = Array.from({ length: count }, (_, i) => edgePath(outline, i));
+  const oldPaths = old.map((edge) => edgePath(points, edge));
+  const marks = paths.map((): EdgeMarks => ({}));
+
+  const nearest = (p: Vec2): { edge: number; at: number } | null => {
+    let best = { edge: 0, at: 0, gap: Infinity };
+    paths.forEach((path, edge) => {
+      const at = nearestFraction(path, p);
+      const gap = size(sub(pointOn(path, at).point, p));
+      if (gap < best.gap) best = { edge, at, gap };
+    });
+    // Marks beyond the ends of the curve would pile up there.
+    const beyond = (best.edge === 0 && best.at === 0) || (best.edge === count - 1 && best.at === 1);
+    return beyond && best.gap > TOLERANCE ? null : best;
+  };
+
+  let dropped = 0;
+  old.forEach((edge, i) => {
+    const { notches = [], darts = [] } = points[edge]!.edge ?? {};
+    for (const at of notches) {
+      const place = nearest(pointOn(oldPaths[i]!, at).point);
+      if (place) (marks[place.edge]!.notches ??= []).push(place.at);
+      else dropped += 1;
+    }
+    darts.forEach((dart, index) => {
+      const { middle, tip } = dartShape(oldPaths[i]!, dart, index);
+      const place = nearest(middle);
+      const path = place && paths[place.edge]!;
+      if (!place || !path || path.length <= dart.width) {
+        dropped += 1;
+        return;
+      }
+      const moved = { ...dart, at: place.at };
+      moved.tip = sub(tip, dartShape(path, moved, 0).middle);
+      const { inward } = pointOn(path, place.at);
+      if (moved.tip.x * inward.x + moved.tip.y * inward.y <= 0) dropped += 1; // the curve passes beyond the tip
+      else (marks[place.edge]!.darts ??= []).push(moved);
+    });
+  });
+
+  const total = oldPaths.reduce((sum, path) => sum + path.length, 0);
+  const newTotal = paths.reduce((sum, path) => sum + path.length, 0);
+  let before = 0;
+  marks.forEach((mark, i) => {
+    const path = paths[i]!;
+    if (mark.darts) {
+      // Darts pushed into each other cannot both be sewn.
+      const fits = sewnDarts(path, mark).map(({ index }) => mark.darts![index]!);
+      dropped += mark.darts.length - fits.length;
+      mark.darts = fits;
+    }
+    const middle = ((before + path.length / 2) / newTotal) * total;
+    const allowance = points[old[edgeAt(oldPaths, middle)]!]!.edge?.allowance;
+    if (allowance !== undefined) mark.allowance = allowance;
+    before += path.length;
+    if (Object.keys(mark).length > 0) outline[i]!.edge = mark;
+    else delete outline[i]!.edge;
+  });
+  return dropped;
+}
+
+/** Which of the `paths`, laid end to end, holds the point `distance` along. */
+function edgeAt(paths: EdgePath[], distance: number): number {
+  let reached = 0;
+  const found = paths.findIndex((path) => (reached += path.length) >= distance);
+  return found < 0 ? paths.length - 1 : found;
 }
 
 function isStraight([a, b, c, d]: Cubic): boolean {

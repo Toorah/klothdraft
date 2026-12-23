@@ -596,6 +596,12 @@ async function main(): Promise<void> {
     onNoOutlines: () =>
       showNotice('This page has no closed outlines to make pieces from. It may be a scan. Draw over it instead.'),
     onToolDone: () => setTool('select'),
+    onMarksDropped: (count) =>
+      showNotice(
+        count === 1
+          ? 'One notch or dart had no place on the new curve and was removed. Undo brings it back.'
+          : `${count} notches or darts had no place on the new curve and were removed. Undo brings them back.`,
+      ),
     onSelectPanel(panelId) {
       getProject().selectedPanelId = panelId;
       syncUI();
