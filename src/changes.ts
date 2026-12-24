@@ -6,6 +6,7 @@ export const CHANGES: ReadonlyArray<{ date: string; items: readonly string[] }> 
     items: [
       'Share link in the File menu: the link itself holds the pattern and opens it in a new tab.',
       'Working in the pattern pauses the simulation. Press Simulate to go on.',
+      'Cutting mat and Tracing blue are calmer: greys with a hint of green or blue.',
     ],
   },
   {

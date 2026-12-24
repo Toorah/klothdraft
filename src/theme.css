@@ -9,18 +9,18 @@
 :root,
 [data-design="mat"] {
   --font-design: 'Archivo Variable';
-  --bg: light-dark(#eef2ef, #0d211c);
-  --surface: light-dark(#ffffff, #143029);
-  --surface-2: light-dark(#e1e9e4, #1e4038);
-  --border: light-dark(#b9c8c0, #35594f);
-  --text: light-dark(#10211c, #eef5f0);
-  --muted: light-dark(#4c5f57, #a9c2b8);
-  --accent: light-dark(#0b6b4f, #f4d03f);
+  --bg: light-dark(#eef1ef, #141e1a);
+  --surface: light-dark(#ffffff, #1e2b25);
+  --surface-2: light-dark(#e1e6e4, #2b3b34);
+  --border: light-dark(#c0c6c3, #41534b);
+  --text: light-dark(#1a201d, #eff5f2);
+  --muted: light-dark(#525a56, #aabab2);
+  --accent: light-dark(#2e614c, #e6cb5c);
   --on-accent: light-dark(#ffffff, #1d1a00);
-  --accent-bg: light-dark(#cfe6db, #3d4c22);
+  --accent-bg: light-dark(#cee0d7, #484630);
   --danger: light-dark(#b3261e, #ffaaa0);
-  --canvas: light-dark(#f7faf8, #17463b);
-  --grid: light-dark(#d3dfd8, #245a4d);
+  --canvas: light-dark(#f9fafa, #192620);
+  --grid: light-dark(#dbdfdd, #2b3d34);
 }
 
 /* Tailor’s chalk */
@@ -43,18 +43,18 @@
 /* Tracing blue */
 [data-design="trace"] {
   --font-design: 'IBM Plex Sans Variable';
-  --bg: light-dark(#eaf0fa, #0e1c42);
-  --surface: light-dark(#ffffff, #15275a);
-  --surface-2: light-dark(#dbe5f6, #213672);
-  --border: light-dark(#b4c4e0, #3c5394);
-  --text: light-dark(#0d1a38, #f1f5ff);
-  --muted: light-dark(#495a7e, #b3c2e8);
-  --accent: light-dark(#1746c7, #dfe8ff);
-  --on-accent: light-dark(#ffffff, #0e1c42);
-  --accent-bg: light-dark(#d3dffb, #2e4688);
+  --bg: light-dark(#eef0f4, #181c23);
+  --surface: light-dark(#ffffff, #232831);
+  --surface-2: light-dark(#e2e5ea, #313742);
+  --border: light-dark(#c0c4cc, #474f5c);
+  --text: light-dark(#1a1e25, #f1f4f8);
+  --muted: light-dark(#535862, #afb6c2);
+  --accent: light-dark(#375998, #a4beef);
+  --on-accent: light-dark(#ffffff, #171c25);
+  --accent-bg: light-dark(#d1ddf2, #394863);
   --danger: light-dark(#a81f17, #ffaaa0);
-  --canvas: light-dark(#ffffff, #1a3580);
-  --grid: light-dark(#d8e2f3, #2a4896);
+  --canvas: light-dark(#f9fafc, #1e232c);
+  --grid: light-dark(#dbdee3, #313845);
 }
 
 :root {
