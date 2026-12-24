@@ -375,10 +375,12 @@ kbd { color: var(--muted); font: inherit; white-space: nowrap; }
 /* Build number and list of changes */
 .build-name { margin-left: auto; padding-left: 16px; color: var(--muted); }
 .changes-card { width: 560px; max-height: calc(100vh - 48px); grid-template-rows: auto minmax(0, 1fr) auto; }
-.change-list { outline: none; overflow-y: auto; line-height: 1.45; }
-.change-list h3 { margin-bottom: 4px; font-size: var(--text-m); font-weight: 600; }
-.change-list ul { margin-bottom: 20px; padding-left: 20px; }
-.change-list li { padding: 3px 0; }
+.long-text { outline: none; overflow-y: auto; line-height: 1.45; }
+.long-text h3 { margin-bottom: 4px; font-size: var(--text-m); font-weight: 600; }
+.long-text ul { margin-bottom: 20px; padding-left: 20px; }
+.long-text li { padding: 3px 0; }
+.long-text p { margin-bottom: 12px; }
+.long-text a { color: inherit; }
 
 @media not all and (any-pointer: coarse) {
   .touch-only { display: none; }

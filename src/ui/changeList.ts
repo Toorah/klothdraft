@@ -1,12 +1,12 @@
 // Help > What’s new: the build that is running and the list of changes.
 import { CHANGES } from '../changes';
+import { initTextDialog } from './textDialog';
 
 const formatDate = (date: Date, options: Intl.DateTimeFormatOptions) => date.toLocaleString('en-GB', options);
 
 export function initChangeList(closeMenus: () => void): void {
   const built = new Date(__BUILD__.date);
   const name = __BUILD__.number ? `Build ${__BUILD__.number}` : 'Test build';
-  const modal = document.getElementById('changes-modal')!;
   const list = document.getElementById('change-list')!;
   for (const el of document.querySelectorAll('.build-name')) {
     el.textContent = `${name}, ${formatDate(built, { day: 'numeric', month: 'short' })}`;
@@ -26,15 +26,5 @@ export function initChangeList(closeMenus: () => void): void {
     list.append(heading, ul);
   }
 
-  document.getElementById('mi-changes')!.addEventListener('click', () => {
-    closeMenus();
-    modal.hidden = false;
-    list.focus(); // so that arrow keys scroll it
-  });
-  modal.addEventListener('click', (e) => {
-    if (e.target === modal) modal.hidden = true;
-  });
-  document.getElementById('btn-changes-close')!.addEventListener('click', () => {
-    modal.hidden = true;
-  });
+  initTextDialog('changes', closeMenus);
 }
