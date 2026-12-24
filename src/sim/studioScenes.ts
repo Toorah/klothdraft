@@ -1,3 +1,4 @@
+// Changed from upstream Atelier 3D: daylight scene with dark surroundings, for dark designs.
 // Atelier 3D — Studio Scenes & Figure Finishes
 //
 // Curated photographic studio presets for the WebGPU viewport. Every scene is
@@ -7,7 +8,7 @@
 // The studio uniform block is intentionally fixed at 64 floats (16 x vec4<f32>)
 // so it maps 1:1 onto a single WGSL `struct` with 256-byte size / alignment.
 
-export type StudioSceneId = 'daylight-loft' | 'white-cyclorama' | 'golden-editorial' | 'dark-runway';
+export type StudioSceneId = 'daylight-loft' | 'daylight-dark' | 'white-cyclorama' | 'golden-editorial' | 'dark-runway';
 
 export type FigureFinishId = 'bisque' | 'porcelain' | 'linen-form' | 'warm-skin';
 
@@ -83,32 +84,46 @@ function hexToRgb(hex: string): Vec3Tuple {
 // Studio scenes
 // ---------------------------------------------------------------------------
 
+const DAYLIGHT_LOFT: StudioSceneConfig = {
+  id: 'daylight-loft',
+  name: 'Tokyo Daylight Loft',
+  description:
+    'Warm cream-plaster loft washed by a soft side window key, with cool open-sky fill and a pale oak-and-concrete floor.',
+  backgroundTop: [0.88, 0.83, 0.74],
+  backgroundBottom: [0.66, 0.59, 0.5],
+  exposure: 1.05,
+  key: {
+    direction: dir(-0.62, 0.46, 0.64),
+    color: [2.55, 2.34, 2.02],
+  },
+  fill: {
+    direction: dir(0.56, 0.28, -0.58),
+    color: [0.62, 0.74, 0.92],
+  },
+  rim: {
+    direction: dir(0.08, 0.52, -0.85),
+    color: [0.92, 0.85, 0.72],
+  },
+  hemisphereSky: [0.54, 0.62, 0.74],
+  hemisphereGround: [0.42, 0.36, 0.29],
+  floorColor: [0.56, 0.48, 0.37],
+  floorRoughness: 0.72,
+  shadowStrength: 0.54,
+};
+
 export const STUDIO_SCENES: Record<StudioSceneId, StudioSceneConfig> = {
-  'daylight-loft': {
-    id: 'daylight-loft',
-    name: 'Tokyo Daylight Loft',
-    description:
-      'Warm cream-plaster loft washed by a soft side window key, with cool open-sky fill and a pale oak-and-concrete floor.',
-    backgroundTop: [0.88, 0.83, 0.74],
-    backgroundBottom: [0.66, 0.59, 0.5],
-    exposure: 1.05,
-    key: {
-      direction: dir(-0.62, 0.46, 0.64),
-      color: [2.55, 2.34, 2.02],
-    },
-    fill: {
-      direction: dir(0.56, 0.28, -0.58),
-      color: [0.62, 0.74, 0.92],
-    },
-    rim: {
-      direction: dir(0.08, 0.52, -0.85),
-      color: [0.92, 0.85, 0.72],
-    },
-    hemisphereSky: [0.54, 0.62, 0.74],
-    hemisphereGround: [0.42, 0.36, 0.29],
-    floorColor: [0.56, 0.48, 0.37],
-    floorRoughness: 0.72,
-    shadowStrength: 0.54,
+  'daylight-loft': DAYLIGHT_LOFT,
+
+  // For dark designs: only the surroundings are dark. The lights stay the same, so fabric colours do too.
+  'daylight-dark': {
+    ...DAYLIGHT_LOFT,
+    id: 'daylight-dark',
+    name: 'Daylight, dark surroundings',
+    description: 'The daylight loft lights in front of a dark grey backdrop and floor.',
+    backgroundTop: [0.045, 0.047, 0.05],
+    backgroundBottom: [0.028, 0.029, 0.031],
+    floorColor: [0.03, 0.031, 0.033],
+    floorRoughness: 0.9,
   },
 
   'white-cyclorama': {
