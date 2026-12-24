@@ -1119,6 +1119,7 @@ async function main(): Promise<void> {
   // 1:1 Print Export (PDF) modal
   const printModal = document.getElementById('print-modal') as HTMLElement;
   const printPaperSelect = document.getElementById('print-paper-select') as HTMLSelectElement;
+  const printOverlapSelect = document.getElementById('print-overlap-select') as HTMLSelectElement;
   const printMarksEl = document.getElementById('print-marks')!;
   const printMarks = () =>
     new Set(Array.from(printMarksEl.querySelectorAll<HTMLInputElement>(':checked'), (el) => el.value as MarkKind));
@@ -1128,7 +1129,7 @@ async function main(): Promise<void> {
   const updatePrintSummary = () => {
     const project = getProject();
     const paper = printPaperSelect.value as PaperFormat;
-    const plan = planPdfTiles(project.panels, paper, printMarks());
+    const plan = planPdfTiles(project.panels, paper, printMarks(), Number(printOverlapSelect.value));
     if (plan.totalPages === 0) {
       printSummaryEl.textContent = 'There are no pieces to print.';
       printDownloadBtn.disabled = true;
@@ -1148,6 +1149,7 @@ async function main(): Promise<void> {
     printPaperSelect.focus(); // keys must not reach the pieces behind the dialog
   });
   printPaperSelect.addEventListener('change', updatePrintSummary);
+  printOverlapSelect.addEventListener('change', updatePrintSummary);
   printMarksEl.addEventListener('change', updatePrintSummary);
   document.getElementById('btn-print-close')!.addEventListener('click', closePrintModal);
   document.getElementById('btn-print-cancel')!.addEventListener('click', closePrintModal);
@@ -1161,6 +1163,7 @@ async function main(): Promise<void> {
       projectName: project.name,
       paper,
       marks: printMarks(),
+      overlapCm: Number(printOverlapSelect.value),
     });
     const slug = project.name.toLowerCase().replace(/[^a-z0-9]+/g, '-');
     const blob = new Blob([pdfBytes.buffer as ArrayBuffer], { type: 'application/pdf' });

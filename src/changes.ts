@@ -4,6 +4,7 @@ export const CHANGES: ReadonlyArray<{ date: string; items: readonly string[] }> 
   {
     date: '2026-12-24',
     items: [
+      'Print pattern at full size has a page overlap: neighbouring pages repeat a strip of the pattern, so they can be glued together.',
       'Pieces sewn together on every edge can be inflated with Pressure inside in the Garment menu. File has a pillow to try it on.',
       'Privacy and cookies in the Help menu: what the app stores on your device, and what leaves it.',
       'Linking a tablet to a computer takes one scan, and the link comes back after a reload.',
