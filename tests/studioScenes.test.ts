@@ -16,6 +16,7 @@ import {
 
 const SCENE_IDS: StudioSceneId[] = [
   'daylight-loft',
+  'daylight-dark',
   'white-cyclorama',
   'golden-editorial',
   'dark-runway',
@@ -82,7 +83,7 @@ function projectPoint(matrix: Float32Array, point: Vec3Tuple): Vec3Tuple {
 }
 
 describe('STUDIO_SCENES', () => {
-  it('defines exactly the four curated scenes', () => {
+  it('defines exactly the curated scenes', () => {
     expect(Object.keys(STUDIO_SCENES).sort()).toEqual([...SCENE_IDS].sort());
     for (const id of SCENE_IDS) {
       expect(STUDIO_SCENES[id].id).toBe(id);
@@ -97,9 +98,18 @@ describe('STUDIO_SCENES', () => {
     }
   });
 
-  it('uses distinct backgrounds so the four looks read differently', () => {
+  it('uses distinct backgrounds so the looks read differently', () => {
     const tops = SCENE_IDS.map((id) => STUDIO_SCENES[id].backgroundTop.join(','));
     expect(new Set(tops).size).toBe(SCENE_IDS.length);
+  });
+});
+
+it('lights the figure the same in the dark version of the daylight scene', () => {
+  const light = packStudioUniforms('daylight-loft', 'bisque', 0);
+  const dark = packStudioUniforms('daylight-dark', 'bisque', 0);
+  const surroundings = [16, 17, 18, 20, 21, 22, 56, 57, 58, 59]; // backdrop and floor
+  light.forEach((value, i) => {
+    if (!surroundings.includes(i)) expect(dark[i]).toBe(value);
   });
 });
 
