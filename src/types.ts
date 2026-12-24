@@ -1,4 +1,4 @@
-// Changed from upstream Atelier 3D: handleType in PatternPoint; seamLines in GarmentMeshData; mirrorId and mirrorTurn in PatternPanel; rotationX, rotationZ, moved, turn and shift in PanelPlacement; SheetReference;
+// Changed from upstream Atelier 3D: handleType in PatternPoint; seamLines in GarmentMeshData; mirrorId and mirrorTurn in PatternPanel; rotationX, rotationZ, moved, turn and shift in PanelPlacement; SheetReference with joined pages;
 // sewing marks (Dart, EdgeMarks) and grain; InnerLine; closures (ButtonMark, zip and open in Seam, buttons and closureLines in GarmentMeshData); pressure.
 // Shared domain contracts for Atelier 3D (OSS CLO 3D alternative powered by NeDO WebGPU)
 
@@ -190,12 +190,35 @@ export interface AvatarMeasurements {
   heightCm: number; // default 168 (F) / 178 (M)
 }
 
+/** The part of a page inside its cut lines, in points from the top-left corner of the page. */
+export interface PageBox {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+/** A page and its place in the grid of a tiled pattern, counted from 0. */
+export interface PageTile {
+  page: number; // from 1
+  col: number;
+  row: number;
+}
+
+/** Pages of a tiled pattern put together as one sheet. All are cut to the same box. */
+export interface JoinedPages {
+  box: PageBox;
+  tiles: PageTile[];
+}
+
 /** A page of an imported PDF or image shown behind the pieces. The file itself is in project/referenceStore.ts. */
 export interface SheetReference {
   fileId: string;
   name: string;
   page: number; // from 1
   pageCount: number;
+  /** Shown instead of `page`; `pageWidth` and `pageHeight` are then the size of the whole sheet. */
+  joined?: JoinedPages;
   pageWidth: number; // cm, as stored in the file
   pageHeight: number;
   scale: number; // 1 = the size stored in the file

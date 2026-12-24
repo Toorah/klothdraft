@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- Changed from upstream Atelier 3D: menu bar, 2D and 3D side by side with a side panel; Duplicate piece; Seam colours toggle; snapping and linked mirrored pieces; back icon; reference files; curve tool; inner line tool; sewing marks; choice of design and light or dark; actions menu and shortcut list; link preview tags; build number and list of changes; Edit points switch; message on an upright tablet. -->
+<!-- Changed from upstream Atelier 3D: menu bar, 2D and 3D side by side with a side panel; Duplicate piece; Seam colours toggle; snapping and linked mirrored pieces; back icon; reference files; curve tool; inner line tool; sewing marks; choice of design and light or dark; actions menu and shortcut list; link preview tags; build number and list of changes; Edit points switch; message on an upright tablet; share link; import dialog. -->
 <html lang="en">
 <head>
   <meta charset="utf-8" />
@@ -90,6 +90,7 @@
             <div class="menu-sep"></div>
             <button class="menu-item" id="mi-open-proj">Open project…</button>
             <button class="menu-item" id="mi-save-proj">Save project</button>
+            <button class="menu-item" id="mi-share-link">Share link…</button>
             <div class="menu-sep"></div>
             <button class="menu-item" id="mi-import-svg">Import SVG as pieces…</button>
             <button class="menu-item" id="mi-import-reference">Import Reference…</button>
@@ -347,6 +348,70 @@
       <div class="modal-footer">
         <button id="btn-print-cancel" class="btn">Cancel</button>
         <button id="btn-print-download" class="btn primary">Download PDF</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="share-modal" class="modal-backdrop" hidden>
+    <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="share-title">
+      <div class="modal-header">
+        <span id="share-title">Share link</span>
+        <button id="btn-share-close" class="btn quiet icon" aria-label="Close"><svg><use href="#i-close" /></svg></button>
+      </div>
+      <div class="modal-body">
+        <p class="modal-note">Anyone with this link can open a copy of the pattern: pieces, seams, sewing marks and fabrics. The pattern is in the link itself, so later changes need a new link.</p>
+        <p class="modal-note">Left out: imported reference, fabric photos and body measurements. Save project keeps those.</p>
+        <div class="modal-field">
+          <label for="share-url">Link</label>
+          <input id="share-url" type="text" readonly />
+        </div>
+        <div id="share-length" class="modal-summary"></div>
+      </div>
+      <div class="modal-footer">
+        <button id="btn-share-copy" class="btn primary">Copy link</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Import Reference: what was found in the file, src/ui/ImportDialog.ts -->
+  <div id="import-modal" class="modal-backdrop" hidden>
+    <div class="modal-card import-card" role="dialog" aria-modal="true" aria-labelledby="import-title">
+      <div class="modal-header">
+        <span id="import-title">Import reference</span>
+        <button id="btn-import-close" class="btn quiet icon" aria-label="Close"><svg><use href="#i-close" /></svg></button>
+      </div>
+      <div class="import-body">
+        <div class="import-stage" id="import-stage"><div id="import-sheet"></div></div>
+        <div class="import-pages import-left-out">
+          <h3>Left out</h3>
+          <p class="modal-note" id="import-tray-empty">Drag a page here to leave it out.</p>
+          <div class="import-tray" id="import-tray"></div>
+        </div>
+        <div class="import-options">
+          <p class="modal-note" id="import-note" role="status"></p>
+          <button class="btn toggle" id="import-closer" aria-pressed="false">Look closer</button>
+          <h3>Size</h3>
+          <div class="modal-field"><label for="import-percent">Scale (%)</label><input class="length-input" type="text" inputmode="decimal" id="import-percent" /></div>
+          <div class="modal-field"><label for="import-width">Width</label><input class="length-input" type="text" inputmode="decimal" id="import-width" /></div>
+          <div class="modal-field"><label for="import-height">Height</label><input class="length-input" type="text" inputmode="decimal" id="import-height" /></div>
+          <div class="modal-field">
+            <label for="import-unit">Unit</label>
+            <select id="import-unit"><option>mm</option><option selected>cm</option><option>in</option></select>
+          </div>
+          <p class="modal-note">Size not known? Import it, then draw a line over a length you know.</p>
+          <div class="import-pages">
+            <h3>Pages</h3>
+            <div class="modal-field"><label for="import-columns">Columns</label><input class="length-input" type="text" inputmode="numeric" id="import-columns" /></div>
+            <div class="modal-field"><label for="import-across">Overlap across</label><input class="length-input" type="text" inputmode="decimal" id="import-across" /></div>
+            <div class="modal-field"><label for="import-down">Overlap down</label><input class="length-input" type="text" inputmode="decimal" id="import-down" /></div>
+            <p class="modal-note">How far each page lies over the next, margins included, before scaling.</p>
+          </div>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button id="btn-import-cancel" class="btn">Cancel</button>
+        <button id="btn-import-single" class="btn import-pages">Use single pages</button>
+        <button id="btn-import-apply" class="btn primary">Import</button>
       </div>
     </div>
   </div>

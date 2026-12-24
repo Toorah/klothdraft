@@ -52,7 +52,7 @@ import {
 import { scaleSheetToLine, sheetSize, CM_PER_POINT } from '../pattern/reference';
 import { seamColor } from '../pattern/seamColors';
 import { drawMarkHandles, drawMarks, markHandles, type MarkHandle, type MarkRef } from './markHandles';
-import { SheetLayer } from './SheetLayer';
+import { sheetKey, SheetLayer } from './SheetLayer';
 import { isLightTheme, themeValue, themeFont } from './theme';
 import { TouchPinch, type ClientPoint } from './touchPinch';
 
@@ -120,6 +120,8 @@ export interface EditorContext {
     size: string;
     page: number;
     pageCount: number;
+    /** Number of pages joined into the reference, or 0 for a single page. */
+    joined: number;
     hidden: boolean;
     /** The reference line has a first point. */
     started: boolean;
@@ -712,7 +714,7 @@ export class PatternEditor2D {
         ? selectedPanelId
         : null;
 
-    if (sheet?.fileId !== this.sheet?.fileId || sheet?.page !== this.sheet?.page || sheet?.hidden) this.stopPicking();
+    if ((sheet && sheetKey(sheet)) !== (this.sheet && sheetKey(this.sheet)) || sheet?.hidden) this.stopPicking();
     this.sheet = sheet;
     this.sheetLayer.show(sheet);
     this.sheetLine = [];
@@ -1650,6 +1652,7 @@ export class PatternEditor2D {
       size: `${width.toFixed(1)} × ${height.toFixed(1)} cm`,
       page: this.sheet.page,
       pageCount: this.sheet.pageCount,
+      joined: this.sheet.joined?.tiles.length ?? 0,
       hidden: this.sheet.hidden ?? false,
       started: this.sheetLine.length > 0,
       line: this.finishedSheetLineLength(),

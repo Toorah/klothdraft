@@ -4,8 +4,8 @@ import type { SheetReference, Vec2 } from '../types';
 /** Reference pages are measured in points, 72 to the inch. */
 export const CM_PER_POINT = 2.54 / 72;
 
-const MIN_SCALE = 1e-3;
-const MAX_SCALE = 1e3;
+export const MIN_SCALE = 1e-3;
+export const MAX_SCALE = 1e3;
 
 export function sheetSize(ref: SheetReference): { width: number; height: number } {
   return { width: ref.pageWidth * ref.scale, height: ref.pageHeight * ref.scale };

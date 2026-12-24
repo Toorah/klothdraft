@@ -5,6 +5,11 @@ export const CHANGES: ReadonlyArray<{ date: string; items: readonly string[] }> 
     date: '2026-12-24',
     items: [
       'Pieces sewn together on every edge can be inflated with Pressure inside in the Garment menu. File has a pillow to try it on.',
+      'Share link in the File menu: the link itself holds the pattern and opens it in a new tab.',
+      'Working in the pattern pauses the simulation. Press Simulate to go on.',
+      'Cutting mat and Tracing blue are calmer: greys with a hint of green or blue.',
+      'Import Reference joins the pages of a tiled pattern. A dialog shows how they fit, where you can move pages, set their overlap and leave pages out.',
+      'Set the size of a reference while importing it, as a percentage or as a width or height.',
     ],
   },
   {
