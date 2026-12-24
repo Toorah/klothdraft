@@ -33,3 +33,5 @@ location / {
 **Render:** a web service with the root directory `server` and the start command `node pairing.mjs`. Render sets `PORT` and adds HTTPS.
 
 Then set `VITE_PAIRING_URL` in `.env` to the address, ending in a slash, and deploy the app. That one line also allows the address in the content rule of `index.html`. `GET /` answers `ok` while the server runs.
+
+It runs on Render now, on the free plan with automatic deploys off: after a change to `pairing.mjs`, deploy it there by hand.
