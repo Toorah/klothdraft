@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- Changed from upstream Atelier 3D: menu bar, 2D and 3D side by side with a side panel; Duplicate piece; Seam colours toggle; snapping and linked mirrored pieces; back icon; reference files; curve tool; inner line tool; sewing marks; choice of design and light or dark; actions menu and shortcut list; link preview tags; build number and list of changes; Edit points switch; message on an upright tablet; share link; import dialog; link between tablet and computer; privacy and cookies. -->
+<!-- Changed from upstream Atelier 3D: menu bar, 2D and 3D side by side with a side panel; Duplicate piece; Seam colours toggle; snapping and linked mirrored pieces; back icon; reference files; curve tool; inner line tool; sewing marks; choice of design and light or dark; actions menu and shortcut list; link preview tags; build number and list of changes; Edit points switch; message on an upright tablet; share link; import dialog; link between tablet and computer; privacy and cookies; library of patterns. -->
 <html lang="en">
 <head>
   <meta charset="utf-8" />
@@ -83,13 +83,11 @@
         <div class="dropdown">
           <button class="btn quiet menu-trigger" aria-expanded="false">File</button>
           <div class="dropdown-menu">
-            <button class="menu-item" id="mi-new-blank">New blank pattern</button>
-            <button class="menu-item" id="mi-new-dress">New from example: dress</button>
-            <button class="menu-item" id="mi-new-top">New from example: top</button>
-            <button class="menu-item" id="mi-new-pillow">New from example: pillow</button>
+            <button class="menu-item" id="mi-new-project">New project…</button>
             <div class="menu-sep"></div>
             <button class="menu-item" id="mi-open-proj">Open project…</button>
             <button class="menu-item" id="mi-save-proj">Save project</button>
+            <button class="menu-item" id="mi-save-library">Save to library…</button>
             <button class="menu-item" id="mi-share-link">Share link…</button>
             <button class="menu-item desktop-only" id="mi-link-tablet">Link a tablet…</button>
             <button class="menu-item tablet-only" id="mi-link-computer">Link to a computer…</button>
@@ -338,6 +336,17 @@
             <option value="a0">A0 plotter</option>
           </select>
         </div>
+        <div class="modal-field">
+          <label for="print-overlap-select">Page overlap</label>
+          <select id="print-overlap-select">
+            <option value="0">None</option>
+            <option value="0.5">0.5 cm</option>
+            <option value="1" selected>1 cm</option>
+            <option value="1.5">1.5 cm</option>
+            <option value="2">2 cm</option>
+            <option value="3">3 cm</option>
+          </select>
+        </div>
         <fieldset class="modal-marks" id="print-marks">
           <legend>Print with</legend>
           <label><input type="checkbox" value="allowance" checked /> Seam allowance</label>
@@ -353,6 +362,44 @@
         <button id="btn-print-download" class="btn primary">Download PDF</button>
       </div>
     </div>
+  </div>
+
+  <!-- The library and saving into it, src/ui/LibraryDialog.ts -->
+  <div id="library-modal" class="modal-backdrop" hidden>
+    <div class="modal-card library-card" role="dialog" aria-modal="true" aria-labelledby="library-title">
+      <div class="modal-header">
+        <span id="library-title">New project</span>
+        <button id="btn-library-close" class="btn quiet icon" aria-label="Close"><svg><use href="#i-close" /></svg></button>
+      </div>
+      <div class="library-list" id="library-list" tabindex="0">
+        <h3>Presets</h3>
+        <div class="library-grid" id="library-presets"></div>
+        <h3>Your patterns</h3>
+        <div class="library-grid" id="library-own"></div>
+        <p class="modal-note" id="library-note"></p>
+      </div>
+    </div>
+  </div>
+
+  <div id="save-library-modal" class="modal-backdrop" hidden>
+    <form class="modal-card" id="save-library-form" role="dialog" aria-modal="true" aria-labelledby="save-library-title">
+      <div class="modal-header">
+        <span id="save-library-title">Save to library</span>
+        <button type="button" id="btn-save-library-close" class="btn quiet icon" aria-label="Close"><svg><use href="#i-close" /></svg></button>
+      </div>
+      <div class="modal-body">
+        <div class="modal-field">
+          <label for="library-name">Name</label>
+          <input id="library-name" type="text" maxlength="80" required autocomplete="off" />
+        </div>
+        <p class="modal-note" id="save-library-picture"></p>
+        <p class="modal-note">The library is kept in this browser only, and is lost if its data for this site is deleted. Save project makes a file you can keep.</p>
+        <p class="modal-summary" id="save-library-status" role="status"></p>
+      </div>
+      <div class="modal-footer">
+        <button type="submit" class="btn primary" id="btn-save-library">Save</button>
+      </div>
+    </form>
   </div>
 
   <div id="share-modal" class="modal-backdrop" hidden>
@@ -517,12 +564,13 @@
         <p>The app keeps the following in your browser’s storage, because it needs them to give you back your work and the settings you chose. It is not used for anything else, and I cannot see it.</p>
         <ul>
           <li>Your open patterns, including body measurements</li>
+          <li>Patterns you saved to the library, including their body measurements, reference files and a picture</li>
           <li>Fabrics you added, with their photos</li>
           <li>Reference files you imported</li>
           <li>Your settings, such as design, layout, finger editing and which marks are shown</li>
           <li>While devices are linked, what they need to link again after a reload. This goes when you close the window.</li>
         </ul>
-        <p>The rest has no expiry date. A pattern is removed when you close its tab, and its reference file the next time the app starts. To remove everything, delete the data for this site in your browser’s settings. That also deletes your open patterns, so use Save project first. Your browser may delete the data too, for example when storage runs low.</p>
+        <p>The rest has no expiry date. An open pattern is removed when you close its tab, and its reference file the next time the app starts. A pattern in the library stays until you delete it there. To remove everything, delete the data for this site in your browser’s settings. That also deletes your open patterns and your library, so use Save project first. Your browser may delete the data too, for example when storage runs low.</p>
 
         <h3>When you send something</h3>
         <ul>

@@ -7,9 +7,10 @@
 // switches for the sewing marks, also when printing; all open tabs return after a reload;
 // choice of design and light or dark; shortcuts run from the table in ui/shortcuts.ts;
 // buttons and zippers that open and close; build number and list of changes; sleeves placed around an arm;
-// a linked tablet sends its pattern to the computer; privacy and cookies; pressure inside closed shapes.
+// a linked tablet sends its pattern to the computer; privacy and cookies; pressure inside closed shapes;
+// library of presets and own patterns.
 import type { AvatarMeasurements, FabricPreset, GarmentProject, PatternPanel, PlacementZone, SheetReference } from './types';
-import { createBodiceALineDress, createPillow, createSimpleTop } from './pattern/presets';
+import { PRESETS, type Preset } from './pattern/presets';
 import { closedButtons, closureState, renewButtons, setAllOpen } from './pattern/closures';
 import { exportPanelsToSvg, importSvgToPanels } from './pattern/svgIO';
 import { exportPanelsToPdf, planPdfTiles, type PaperFormat } from './pattern/pdfExport';
@@ -35,6 +36,7 @@ import { AvatarPanel } from './ui/AvatarPanel';
 import { initChangeList } from './ui/changeList';
 import { initTextDialog } from './ui/textDialog';
 import { ImportDialog, type ImportChoice } from './ui/ImportDialog';
+import { LibraryDialog } from './ui/LibraryDialog';
 import { LinkDialog } from './ui/LinkDialog';
 import { openReference } from './ui/referenceSource';
 import { PatternEditor2D, type EditorTool } from './ui/PatternEditor2D';
@@ -124,30 +126,17 @@ function normalizePanelFabrics(panels: PatternPanel[], fabrics: FabricPreset[]):
   }
 }
 
-function createPresetProject(kind: 'dress' | 'top' | 'pillow' | 'blank', fabrics: FabricPreset[]): GarmentProject {
-  if (kind === 'blank') {
-    return {
-      name: 'Untitled Pattern',
-      panels: [],
-      seams: [],
-      fabrics,
-      selectedPanelId: null,
-      avatarGender: 'female',
-      measurements: getDefaultMeasurements('female'),
-    };
-  }
-  const [name, preset] =
-    kind === 'top' ? ['Classic Top', createSimpleTop()] as const
-    : kind === 'pillow' ? ['Pillow', createPillow()] as const
-    : ['Bodice + A-Line Dress', createBodiceALineDress()] as const;
-  for (const p of preset.panels) p.fabricId = FALLBACK_FABRIC_ID;
+function createPresetProject(preset: Preset | null, fabrics: FabricPreset[]): GarmentProject {
+  const { panels, seams } = preset?.create() ?? { panels: [], seams: [] };
+  for (const p of panels) p.fabricId = FALLBACK_FABRIC_ID;
   return {
-    name,
-    panels: preset.panels,
-    seams: preset.seams,
+    name: preset?.name ?? 'Untitled Pattern',
+    panels,
+    seams,
     fabrics,
-    selectedPanelId: preset.panels[0]?.id ?? null,
-    ...(kind === 'pillow' && { pressure: 10 }),
+    selectedPanelId: panels[0]?.id ?? null,
+    ...(preset?.pressure && { pressure: preset.pressure }),
+    ...(preset?.hideBody && { hideBody: true }),
     avatarGender: 'female',
     measurements: getDefaultMeasurements('female'),
   };
@@ -262,7 +251,7 @@ async function main(): Promise<void> {
     }
     if (library.length > known) persistLibrary();
   }
-  const initialProjects = saved?.projects ?? [createPresetProject('dress', library)];
+  const initialProjects = saved?.projects ?? [createPresetProject(PRESETS[0]!, library)];
   const tabs: GarmentTab[] = initialProjects.map((project) => ({ id: makeTabId(), project, undoStack: [], redoStack: [] }));
   let activeTabId = tabs[saved?.activeIndex ?? 0]!.id;
 
@@ -605,6 +594,12 @@ async function main(): Promise<void> {
     }
   }
 
+  function syncBodyVisible(): void {
+    const shown = !getProject().hideBody;
+    if (viewport) viewport.showDressForm = shown;
+    setToggle(document.getElementById('btn-show-body')!, shown);
+  }
+
   function syncUI(): void {
     const project = getProject();
     const sel = project.panels.find((p) => p.id === project.selectedPanelId) ?? null;
@@ -612,6 +607,7 @@ async function main(): Promise<void> {
     document.getElementById('btn-sheet')!.hidden = !project.reference;
     if (!project.reference && editor2d.activeTool === 'sheet') setTool('select');
     if (viewport) viewport.selectedPanel = project.panels.findIndex((p) => p.id === project.selectedPanelId);
+    syncBodyVisible();
     avatarPanel.render(avatarGender, measurements, body?.sizes ?? null);
     fabricPanel.render(library, new Set(fabricTargets().map((p) => p.fabricId)), sel?.name ?? null, project.panels.length);
     const closures = closureState(project);
@@ -964,26 +960,53 @@ async function main(): Promise<void> {
 
   // Tab "+" button
   document.getElementById('btn-add-tab')!.addEventListener('click', () => {
-    openNewTab(createPresetProject('blank', library));
+    openNewTab(createPresetProject(null, library));
   });
 
-  // File Menu actions
-  document.getElementById('mi-new-blank')!.addEventListener('click', () => {
-    closeMenus();
-    openNewTab(createPresetProject('blank', library));
+  // Library: New project and Save to library
+  const libraryDialog = new LibraryDialog(closeMenus, {
+    onPreset: (preset) => openNewTab(createPresetProject(preset, library)),
+    onOwn: async (text) => {
+      if (!(await openProjectText(text))) showError('That pattern could not be read.');
+    },
+    projectName: () => getProject().name,
+    isDraped,
+    async onSave(name) {
+      hideNotice();
+      const picture = await pictureOfGarment();
+      const project = getProject();
+      project.name = name;
+      renderTabs();
+      scheduleAutosave();
+      return { name, picture, project: await projectText() };
+    },
+    onSaved(name) {
+      // A notice shown meanwhile says what could not be saved.
+      if (noticeEl.hidden) showNotice(`${name} is in the library. New project in the File menu opens a copy of it.`);
+    },
   });
-  document.getElementById('mi-new-dress')!.addEventListener('click', () => {
-    closeMenus();
-    openNewTab(createPresetProject('dress', library));
-  });
-  document.getElementById('mi-new-top')!.addEventListener('click', () => {
-    closeMenus();
-    openNewTab(createPresetProject('top', library));
-  });
-  document.getElementById('mi-new-pillow')!.addEventListener('click', () => {
-    closeMenus();
-    openNewTab(createPresetProject('pillow', library));
-  });
+
+  /** Whether the garment on the body is sewn and belongs to the pattern as it is now. */
+  function isDraped(): boolean {
+    return solver !== null && simStepsSinceReset >= SEWN_STEPS && remeshTimer === null && pendingRebuild === null;
+  }
+
+  /** The garment as it hangs now, as a data URL; undefined if it has not been sewn yet. */
+  async function pictureOfGarment(): Promise<string | undefined> {
+    const worn = solver;
+    if (!viewport || !worn || !isDraped()) return undefined;
+    try {
+      const image = await viewport.takePicture(worn, await worn.readPositions());
+      const canvas = document.createElement('canvas');
+      canvas.width = image.width;
+      canvas.height = image.height;
+      canvas.getContext('2d')!.putImageData(image, 0, 0);
+      return canvas.toDataURL('image/webp', 0.85); // a browser that cannot write WebP makes a PNG
+    } catch (err) {
+      console.error('Library picture:', err);
+      return undefined;
+    }
+  }
 
   const svgInput = document.getElementById('svg-file-input') as HTMLInputElement;
   document.getElementById('mi-import-svg')!.addEventListener('click', () => {
@@ -1117,6 +1140,7 @@ async function main(): Promise<void> {
   // 1:1 Print Export (PDF) modal
   const printModal = document.getElementById('print-modal') as HTMLElement;
   const printPaperSelect = document.getElementById('print-paper-select') as HTMLSelectElement;
+  const printOverlapSelect = document.getElementById('print-overlap-select') as HTMLSelectElement;
   const printMarksEl = document.getElementById('print-marks')!;
   const printMarks = () =>
     new Set(Array.from(printMarksEl.querySelectorAll<HTMLInputElement>(':checked'), (el) => el.value as MarkKind));
@@ -1126,7 +1150,7 @@ async function main(): Promise<void> {
   const updatePrintSummary = () => {
     const project = getProject();
     const paper = printPaperSelect.value as PaperFormat;
-    const plan = planPdfTiles(project.panels, paper, printMarks());
+    const plan = planPdfTiles(project.panels, paper, printMarks(), Number(printOverlapSelect.value));
     if (plan.totalPages === 0) {
       printSummaryEl.textContent = 'There are no pieces to print.';
       printDownloadBtn.disabled = true;
@@ -1146,6 +1170,7 @@ async function main(): Promise<void> {
     printPaperSelect.focus(); // keys must not reach the pieces behind the dialog
   });
   printPaperSelect.addEventListener('change', updatePrintSummary);
+  printOverlapSelect.addEventListener('change', updatePrintSummary);
   printMarksEl.addEventListener('change', updatePrintSummary);
   document.getElementById('btn-print-close')!.addEventListener('click', closePrintModal);
   document.getElementById('btn-print-cancel')!.addEventListener('click', closePrintModal);
@@ -1159,6 +1184,7 @@ async function main(): Promise<void> {
       projectName: project.name,
       paper,
       marks: printMarks(),
+      overlapCm: Number(printOverlapSelect.value),
     });
     const slug = project.name.toLowerCase().replace(/[^a-z0-9]+/g, '-');
     const blob = new Blob([pdfBytes.buffer as ArrayBuffer], { type: 'application/pdf' });
@@ -1179,29 +1205,31 @@ async function main(): Promise<void> {
   projInput.addEventListener('change', async () => {
     const file = projInput.files?.[0];
     if (!file) return;
-    const parsed = parseProjectJson(await file.text());
-    if (parsed) {
-      const { reference, referenceFile } = parsed;
-      delete parsed.referenceFile;
-      if (reference && referenceFile) {
-        try {
-          reference.fileId = await putReferenceFile(await dataUrlToBlob(referenceFile));
-        } catch (err) {
-          console.error('Reference storage:', err); // the reference then reports itself missing
-        }
-      }
-      openNewTab(parsed);
-    } else {
-      showError('That file is not a saved project.');
-    }
+    if (!(await openProjectText(await file.text()))) showError('That file is not a saved project.');
     projInput.value = '';
   });
 
-  document.getElementById('mi-save-proj')!.addEventListener('click', async () => {
-    closeMenus();
+  /** Opens a saved project in a new tab. Returns false if the text is not one. */
+  async function openProjectText(text: string): Promise<boolean> {
+    const parsed = parseProjectJson(text);
+    if (!parsed) return false;
+    const { reference, referenceFile } = parsed;
+    delete parsed.referenceFile;
+    if (reference && referenceFile) {
+      try {
+        reference.fileId = await putReferenceFile(await dataUrlToBlob(referenceFile));
+      } catch (err) {
+        console.error('Reference storage:', err); // the reference then reports itself missing
+      }
+    }
+    openNewTab(parsed);
+    return true;
+  }
+
+  /** The active project as the text of a project file, with its reference file inside. */
+  async function projectText(): Promise<string> {
     storeBody();
     const project = getProject();
-    const slug = project.name.toLowerCase().replace(/[^a-z0-9]+/g, '-');
     let referenceFile: string | undefined;
     if (project.reference) {
       try {
@@ -1213,7 +1241,13 @@ async function main(): Promise<void> {
         showNotice('The project was saved without its reference, which could not be read.');
       }
     }
-    downloadText(`${slug || 'garment'}.atelier.json`, serializeProject({ ...project, referenceFile }), 'application/json');
+    return serializeProject({ ...project, referenceFile });
+  }
+
+  document.getElementById('mi-save-proj')!.addEventListener('click', async () => {
+    closeMenus();
+    const slug = getProject().name.toLowerCase().replace(/[^a-z0-9]+/g, '-');
+    downloadText(`${slug || 'garment'}.atelier.json`, await projectText(), 'application/json');
   });
 
   // Share link
@@ -1337,6 +1371,7 @@ async function main(): Promise<void> {
     const open = linkedTab && tabs.includes(linkedTab) ? linkedTab : null;
     if (open && linkedState(open.project) === linkedText) {
       const before = open.project;
+      project.hideBody = before.hideBody; // each device keeps its own view
       open.project = project;
       if (open.id === activeTabId) {
         const bodyChanged = bodyText(before) !== bodyText(project);
@@ -1726,11 +1761,12 @@ async function main(): Promise<void> {
     setToggle(seamColorsBtn, viewport.showSeamColors);
   });
 
-  const bodyBtn = document.getElementById('btn-show-body')!;
-  bodyBtn.addEventListener('click', () => {
+  document.getElementById('btn-show-body')!.addEventListener('click', () => {
     if (!viewport) return;
-    viewport.showDressForm = !viewport.showDressForm;
-    setToggle(bodyBtn, viewport.showDressForm);
+    const project = getProject();
+    project.hideBody = !project.hideBody;
+    syncBodyVisible();
+    scheduleAutosave();
   });
 
   const garmentBtn = document.getElementById('btn-show-garment')!;

@@ -15,7 +15,7 @@ const MAX_AREA_CM2 = 1_000_000;
 const MAX_COORDINATE = 1_000_000;
 
 /** What a link carries of a project. */
-function sharedProject({ name, panels, seams, fabrics, avatarGender, pressure }: GarmentProject): GarmentProject {
+function sharedProject({ name, panels, seams, fabrics, avatarGender, pressure, hideBody }: GarmentProject): GarmentProject {
   return {
     name,
     panels,
@@ -25,6 +25,7 @@ function sharedProject({ name, panels, seams, fabrics, avatarGender, pressure }:
     selectedPanelId: null,
     avatarGender,
     pressure,
+    hideBody,
   };
 }
 

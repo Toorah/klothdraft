@@ -1,4 +1,4 @@
-// Changed from upstream Atelier 3D: pillow.
+// Changed from upstream Atelier 3D: pillow; the list of presets.
 // Built-in 2D pattern presets for Atelier 3D.
 //
 // All pattern coordinates are centimetres in a y-up drafting space.  The
@@ -299,3 +299,21 @@ export function createPillow(): { panels: PatternPanel[]; seams: Seam[] } {
   }));
   return { panels, seams };
 }
+
+export interface Preset {
+  /** Also the name of its 3D picture, public/presets/<id>.webp, which scripts/preset_pictures.mjs makes. */
+  id: string;
+  name: string;
+  create(): { panels: PatternPanel[]; seams: Seam[] };
+  /** Pressure inside closed shapes, in pascals. */
+  pressure?: number;
+  /** Start without the mannequin, for things that are not worn. */
+  hideBody?: boolean;
+}
+
+/** The presets of the library, in the order it shows them. A first visit opens the first one. */
+export const PRESETS: readonly Preset[] = [
+  { id: 'dress', name: 'Bodice + A-Line Dress', create: createBodiceALineDress },
+  { id: 'top', name: 'Classic Top', create: createSimpleTop },
+  { id: 'pillow', name: 'Pillow', create: createPillow, pressure: 10, hideBody: true },
+];

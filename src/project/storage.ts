@@ -448,6 +448,7 @@ function parseProject(value: unknown): GarmentProject | null {
 
   const pressure = asFiniteNumber(source.pressure);
   if (pressure !== null && pressure > 0) project.pressure = Math.min(pressure, MAX_PRESSURE);
+  if (source.hideBody === true) project.hideBody = true;
 
   // A broken reference sheet is dropped; the pieces are worth more than the sheet.
   const reference = parseReference(source.reference);
