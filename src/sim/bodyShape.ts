@@ -102,6 +102,8 @@ function readBase(avatar: LoadedAvatar): BodyBase {
     isArm[i] = share > 0.5 ? 1 : 0;
   }
 
+  if (gender === 'female') flattenNipples(positions, mesh.indices, LEVELS[gender].waist);
+
   const trunk: number[] = [];
   for (let t = 0; t < mesh.indices.length; t += 3) {
     const [a, b, c] = [mesh.indices[t]!, mesh.indices[t + 1]!, mesh.indices[t + 2]!];
@@ -132,6 +134,39 @@ function readBase(avatar: LoadedAvatar): BodyBase {
   const base = { positions, armShare, trunk: new Uint32Array(trunk), spine, shoulderTip, arms, nape, top: mesh.headY };
   bases.set(avatar, base);
   return base;
+}
+
+/**
+ * Cloth is held off the body only at the corners of its triangles, so points as small as these come through it. They are
+ * drawn flat between the skin around them.
+ */
+function flattenNipples(p: Float32Array, indices: Uint32Array, waist: number): void {
+  const RADIUS = 0.024;
+  for (const side of [1, -1]) {
+    let tip = -1;
+    for (let i = 0; i < p.length; i += 3) {
+      if (p[i]! * side > 0.05 && p[i + 1]! > waist + 0.05 && (tip < 0 || p[i + 2]! > p[tip + 2]!)) tip = i;
+    }
+    const at = p.slice(tip, tip + 3);
+    const neighbours = new Map<number, Set<number>>();
+    for (let t = 0; t < indices.length; t += 3) {
+      for (let e = 0; e < 3; e++) {
+        const i = indices[t + e]! * 3;
+        if (Math.hypot(p[i]! - at[0]!, p[i + 1]! - at[1]!, p[i + 2]! - at[2]!) > RADIUS) continue;
+        const near = neighbours.get(i) ?? new Set<number>();
+        neighbours.set(i, near.add(indices[t + ((e + 1) % 3)]! * 3).add(indices[t + ((e + 2) % 3)]! * 3));
+      }
+    }
+    for (let pass = 0; pass < 100; pass++) {
+      for (const [i, near] of neighbours) {
+        for (let axis = 0; axis < 3; axis++) {
+          let sum = 0;
+          for (const j of near) sum += p[j + axis]!;
+          p[i + axis] = sum / near.size;
+        }
+      }
+    }
+  }
 }
 
 /** Where heights of the unshaped body end up. */

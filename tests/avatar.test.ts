@@ -93,3 +93,19 @@ describe.each(GENDERS)('%s body', (gender) => {
     for (let x = 0; x <= shoulder[0]; x += 0.01) expect(distanceAt(wide, [x, 0.2, 0])).toBeLessThan(0);
   });
 });
+
+it('has no small points on the chest that come through cloth', () => {
+  const { mesh } = avatars.female;
+  const f32 = new Float32Array(make('female').vertexBytes.buffer);
+  const chest = Array.from({ length: mesh.numVerts }, (_, i) => [f32[i * 11]!, f32[i * 11 + 1]!, f32[i * 11 + 2]!] as const)
+    .filter(([x, y, z]) => x > 0.05 && y > 0.12 && y < 0.3 && z > 0);
+  const tip = chest.reduce((a, b) => (b[2] > a[2] ? b : a));
+  const around = chest.filter((p) => {
+    const far = Math.hypot(p[0] - tip[0], p[1] - tip[1], p[2] - tip[2]);
+    return far > 0.008 && far < 0.018;
+  });
+  // The breast itself curves by about 4 mm over this distance, and the nipple stood out by 6 mm more.
+  expect(around.length).toBeGreaterThan(5);
+  const mean = around.reduce((sum, p) => sum + p[2], 0) / around.length;
+  expect(tip[2] - mean).toBeLessThan(0.005);
+});
