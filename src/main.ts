@@ -7,7 +7,7 @@
 // switches for the sewing marks, also when printing; all open tabs return after a reload;
 // choice of design and light or dark; shortcuts run from the table in ui/shortcuts.ts;
 // buttons and zippers that open and close; build number and list of changes; sleeves placed around an arm;
-// a linked tablet sends its pattern to the computer.
+// a linked tablet sends its pattern to the computer; privacy and cookies.
 import type { AvatarMeasurements, FabricPreset, GarmentProject, PatternPanel, PlacementZone, SheetReference } from './types';
 import { createBodiceALineDress, createSimpleTop } from './pattern/presets';
 import { closedButtons, closureState, renewButtons, setAllOpen } from './pattern/closures';
@@ -32,6 +32,7 @@ import { FabricPanel } from './ui/FabricPanel';
 import { ActionBar } from './ui/ActionBar';
 import { AvatarPanel } from './ui/AvatarPanel';
 import { initChangeList } from './ui/changeList';
+import { initTextDialog } from './ui/textDialog';
 import { ImportDialog, type ImportChoice } from './ui/ImportDialog';
 import { LinkDialog } from './ui/LinkDialog';
 import { openReference } from './ui/referenceSource';
@@ -1616,6 +1617,7 @@ async function main(): Promise<void> {
   });
 
   initChangeList(closeMenus);
+  initTextDialog('privacy', closeMenus);
   attachStaticKeys();
   fillShortcutList(document.getElementById('shortcut-list')!);
   for (const [name, opener, focused] of [
