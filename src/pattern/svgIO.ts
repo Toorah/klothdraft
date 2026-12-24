@@ -1019,7 +1019,8 @@ function svgPoint(p: PatternPoint, offset: Vec2): Vec2 {
   return { x: p.x + offset.x, y: -(p.y + offset.y) };
 }
 
-function panelOutlinePath(panel: PatternPanel): string {
+/** The outline as SVG path data, in centimetres on the drafting table with y down. */
+export function panelOutlinePath(panel: PatternPanel): string {
   const pts = panel.points;
   if (pts.length === 0) return '';
   const offset = panel.canvasOffset;
