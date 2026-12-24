@@ -1,6 +1,6 @@
 // Pairing server: a letterbox where a tablet and a computer leave each other one short note while they link.
 // Notes are encrypted with a key that is only in the QR code (src/project/letterbox.ts), are handed out once, and are
-// kept in memory for five minutes. Patterns never come here: they go directly from device to device.
+// kept in memory for five minutes at most. Nothing is written to disk or logged. Patterns never come here: they go directly from device to device.
 //
 //   POST /<box>  with a note leaves it, replacing the one that is there
 //   POST /<box>  with nothing takes the note: 200 with the note, or 204 if there is none
@@ -17,7 +17,7 @@ const KEEP_MS = 5 * 60_000;
 
 /** `origin` is the address of the app without a path: other sites cannot use the server. */
 export function createPairingServer(origin) {
-  /** @type {Map<string, { note: string, until: number }>} */
+  /** @type {Map<string, { note: string }>} */
   const notes = new Map();
 
   return createServer(async (req, res) => {
@@ -33,11 +33,13 @@ export function createPairingServer(origin) {
         if (note.length > MAX_NOTE) return reply(413);
       }
 
-      const now = Date.now();
-      for (const [key, { until }] of notes) if (until < now) notes.delete(key);
       if (note) {
         if (notes.size >= MAX_NOTES && !notes.has(box)) return reply(503);
-        notes.set(box, { note, until: now + KEEP_MS });
+        const entry = { note };
+        notes.set(box, entry);
+        setTimeout(() => {
+          if (notes.get(box) === entry) notes.delete(box);
+        }, KEEP_MS).unref();
         return reply(204);
       }
       const found = notes.get(box);
