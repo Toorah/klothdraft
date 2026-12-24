@@ -299,6 +299,8 @@ async function main(): Promise<void> {
   let solver: NedoSolver | null = null;
   let simPaused = true;
   let simStepsSinceReset = 0;
+  /** A button was closed while paused: the garment hangs as before until the simulation starts, which sews it again. */
+  let sewAgainOnRun = false;
   /** From this step on, seams and gravity have their full strength. */
   const SEWN_STEPS = 42;
 
@@ -464,6 +466,7 @@ async function main(): Promise<void> {
     }
     run ??= pendingRebuild?.run;
     pendingRebuild = null;
+    sewAgainOnRun = false;
     const project = getProject();
     viewport.bindSolver(null);
     if (project.panels.length === 0) {
@@ -505,6 +508,7 @@ async function main(): Promise<void> {
   /**
    * Open closures or close zippers on the garment as it hangs now, instead of sewing it again from the start.
    * Closing a button does start again: loose fronts can hang in any order, but the buttonhole has to be on top.
+   * While paused, that waits until the simulation runs.
    */
   async function updateClosures(buttonsBefore: number): Promise<void> {
     const worn = solver;
@@ -512,16 +516,15 @@ async function main(): Promise<void> {
       scheduleRemesh();
       return;
     }
-    if (closedButtons(getProject().panels) > buttonsBefore) {
-      rebuildSimulation(!simPaused);
-      return;
-    }
+    const sewAgain = sewAgainOnRun || closedButtons(getProject().panels) > buttonsBefore;
     const cloth = await worn.readPositions().catch(() => null); // fails if the garment is rebuilt meanwhile
     if (!cloth || solver !== worn || remeshTimer !== null) return;
     rebuildSimulation(!simPaused);
+    if (sewAgain && !simPaused) return;
     if (!solver || solver === worn || solver.numVerts * 4 !== cloth.length) return;
     solver.setPositions(cloth);
     simStepsSinceReset = SEWN_STEPS;
+    sewAgainOnRun = sewAgain;
     syncArranging();
   }
 
@@ -1519,7 +1522,7 @@ async function main(): Promise<void> {
 
   simToggleBtn.addEventListener('click', () => {
     // Pieces moved by hand may cut through each other now; building again puts them in layers.
-    if (viewport?.arrangeMode || remeshTimer !== null) rebuildSimulation(true);
+    if (viewport?.arrangeMode || remeshTimer !== null || sewAgainOnRun) rebuildSimulation(true);
     else setSimPaused(!simPaused);
   });
 
