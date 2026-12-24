@@ -4,6 +4,9 @@ export const CHANGES: ReadonlyArray<{ date: string; items: readonly string[] }> 
   {
     date: '2026-12-24',
     items: [
+      'The mannequin now really has the sizes you type. It was smaller before, so garments can sit tighter than they did.',
+      'Shoulder width, back length, arm length and inside leg for the mannequin. They follow the height until you set them.',
+      'Changing the bust, waist or hips no longer changes the arms.',
       'Pieces sewn together on every edge can be inflated with Pressure inside in the Garment menu. File has a pillow to try it on.',
       'Privacy and cookies in the Help menu: what the app stores on your device, and what leaves it.',
       'Linking a tablet to a computer takes one scan, and the link comes back after a reload.',

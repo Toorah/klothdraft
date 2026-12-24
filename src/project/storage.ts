@@ -339,7 +339,12 @@ export function parseMeasurements(value: unknown): AvatarMeasurements | null {
     return null;
   }
 
-  return { bustCm, waistCm, hipCm, heightCm };
+  const measurements: AvatarMeasurements = { bustCm, waistCm, hipCm, heightCm };
+  for (const key of ['shoulderCm', 'backCm', 'armCm', 'legCm'] as const) {
+    const length = asFiniteNumber(value[key]);
+    if (length !== null && length > 0) measurements[key] = length;
+  }
+  return measurements;
 }
 
 function parseReference(value: unknown): SheetReference | null {

@@ -1,6 +1,7 @@
 // Atelier 3D — Analytical cloth incremental potential + stitch energy
 // + Skeletal Animated MakeHuman 3D SDF (torso) + 8 World-Space Limb Capsules
-// Changed from upstream Atelier 3D: hard body projection moved to collision.wgsl, which is appended to this file; pressure inside closed shapes.
+// Changed from upstream Atelier 3D: hard body projection moved to collision.wgsl, which is appended to this file; pressure inside closed shapes;
+// the collision field already has the size of the body.
 // + Bounded 3D Grab + Hard SDF Projection + Velocity Clamp + Smooth Normals & Fit Strain
 
 struct SimParams {
@@ -24,19 +25,17 @@ struct SimParams {
     floor_y: f32,
     gd_lr: f32,
     pressure: f32,     // inside closed shapes (Pa)
-    // vec4 4: parametric body measurement scales (bust, waist, hip, height)
-    body_scales: vec4<f32>,
-    // vec4 5: 3D grab target (xyz = world target, w = spring stiffness; 0 = inactive)
+    // vec4 4: 3D grab target (xyz = world target, w = spring stiffness; 0 = inactive)
     grab_target: vec4<f32>,
-    // vec4 6: 3D grab vertex index (x = bitcast<f32>(vertexIdx))
+    // vec4 5: 3D grab vertex index (x = bitcast<f32>(vertexIdx))
     grab_anchor: vec4<f32>,
-    // vec4 7: 3D SDF AABB min (xyz, 0)
+    // vec4 6: 3D SDF AABB min (xyz, 0)
     sdf_min: vec4<f32>,
-    // vec4 8: 3D SDF AABB max (xyz, 0)
+    // vec4 7: 3D SDF AABB max (xyz, 0)
     sdf_max: vec4<f32>,
-    // vec4 9: root velocity (vx, vy, vz, yawRate) for moving-body friction
+    // vec4 8: root velocity (vx, vy, vz, yawRate) for moving-body friction
     pose_vel: vec4<f32>,
-    // vec4 10..13: inverse pelvis skin matrix (column-major mat4x4)
+    // vec4 9..12: inverse pelvis skin matrix (column-major mat4x4)
     inv_pelvis: mat4x4<f32>,
 };
 
@@ -64,14 +63,6 @@ struct SimParams {
 @group(2) @binding(3) var<storage, read> vert_elem_ptr: array<u32>;
 @group(2) @binding(4) var<storage, read> vert_elem_slots: array<u32>;
 
-fn regional_scale(y_unscaled: f32) -> f32 {
-    let w_hip = exp(-((y_unscaled + 0.18) * (y_unscaled + 0.18)) / 0.018);
-    let w_waist = exp(-(y_unscaled * y_unscaled) / 0.012);
-    let w_bust = exp(-((y_unscaled - 0.20) * (y_unscaled - 0.20)) / 0.018);
-    let sum = w_hip + w_waist + w_bust + 0.15;
-    return (w_hip * params.body_scales.z + w_waist * params.body_scales.y + w_bust * params.body_scales.x + 0.15) / sum;
-}
-
 fn sd_tapered_capsule(p: vec3<f32>, a: vec3<f32>, b: vec3<f32>, ra: f32, rb: f32) -> f32 {
     let ba = b - a;
     let pa = p - a;
@@ -81,22 +72,18 @@ fn sd_tapered_capsule(p: vec3<f32>, a: vec3<f32>, b: vec3<f32>, ra: f32, rb: f32
 
 // Combined torso 3D SDF (in pelvis space) + 8 animated world-space skeletal limb capsules
 fn avatar_sdf(p_world: vec3<f32>) -> f32 {
-    let p = (params.inv_pelvis * vec4<f32>(p_world, 1.0)).xyz;
-    let h_scale = params.body_scales.w;
-    let y_u = p.y / h_scale;
-    let rs = regional_scale(y_u);
-    let q = vec3<f32>(p.x / rs, y_u, p.z / rs);
+    let q = (params.inv_pelvis * vec4<f32>(p_world, 1.0)).xyz;
     let extent = max(params.sdf_max.xyz - params.sdf_min.xyz, vec3<f32>(1e-4));
     let uvw = (q - params.sdf_min.xyz) / extent;
     let clamped = clamp(uvw, vec3<f32>(0.0), vec3<f32>(1.0));
     let box_d = length((uvw - clamped) * extent);
     let sampled = textureSampleLevel(sdf_tex, sdf_sampler, clamped, 0.0).r;
-    var d = (sampled + box_d) * min(rs, h_scale);
+    var d = sampled + box_d;
 
     // When animated, also collide against the 8 exact skeletal limb capsules in world space
     if ((params.flags & 4u) != 0u) {
         // Ignore static rest-pose legs/arms in the SDF below hips/outside shoulders when limbs are moving
-        if (y_u < -0.22 || abs(q.x) > 0.21) {
+        if (q.y < -0.22 || abs(q.x) > 0.21) {
             d = max(d, 0.06);
         }
         for (var k = 0u; k < 8u; k++) {

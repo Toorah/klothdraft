@@ -197,6 +197,11 @@ export interface AvatarMeasurements {
   waistCm: number;  // default 68 (F) / 84 (M)
   hipCm: number;    // default 96 (F) / 98 (M)
   heightCm: number; // default 168 (F) / 178 (M)
+  // Lengths. One that is left out follows the height.
+  shoulderCm?: number; // from tip to tip of the shoulders
+  backCm?: number;     // nape to waist, along the spine
+  armCm?: number;      // tip of the shoulder over the elbow to the wrist
+  legCm?: number;      // inside leg, crotch to floor
 }
 
 /** The part of a page inside its cut lines, in points from the top-left corner of the page. */

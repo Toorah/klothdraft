@@ -32,7 +32,7 @@ The next time your preparing to reluctantly shill out an arm and a leg for your 
 - **Starter Garments**: Built-in **Bodice + A-Line Dress** and **Classic Top** patterns ready to sew and drape live.
 - **Fabric Library**: 8 physically calibrated fashion fabrics (Silk Charmeuse, Cotton Poplin, Belgian Linen, Raw Indigo Denim, Cotton Jersey, Silk Organza, Wool Crepe, Scuba Neoprene) plus your own fabrics with name, colour, photo, weight, stretch, stiffness and shine, kept on the device and saved with the projects that use them.
 - **Real-Time WebGPU NeDO Cloth Solver**: 8× register-blocked WGSL compute port of `LearnedOptimizer(width=96, depth=1)` (~113k params, 452 KB) with zero-atomic elasticity/stitch gradients and smooth studio normals.
-- **Fit & Construction**: Full-body parametric Female & Male avatars with live **Bust / Waist / Hips / Height (cm)** sliders, **Fit / Tension Heatmap** overlay, and **3D Grab & Pin** (`Grab 3D` / `Alt+Drag` / `Shift+Click`).
+- **Fit & Construction**: Full-body parametric Female & Male avatars with live **Bust / Waist / Hips / Height (cm)** sliders, and shoulder width, back length, arm length and inside leg, **Fit / Tension Heatmap** overlay, and **3D Grab & Pin** (`Grab 3D` / `Alt+Drag` / `Shift+Click`).
 - **Save, Load & Lookbook Export**: `.atelier.json` project save/load, automatic browser autosave, turntable spin, and 1-click studio **PNG** snapshot.
 
 ## Workspace and controls
@@ -79,6 +79,6 @@ npm run build
 - PDF pages are read with [PDF.js](https://github.com/mozilla/pdf.js) (Apache License 2.0), including its image decoders (BSD, MIT, Apache 2.0), character maps (BSD) and stand-in fonts: Foxit (BSD) and Liberation Sans (GPL 2 with font exceptions).
 - Interface fonts: [Archivo](https://github.com/Omnibus-Type/Archivo), [Hanken Grotesk](https://github.com/marcologous/hanken-grotesk) and [IBM Plex Sans](https://github.com/IBM/plex) (SIL Open Font License 1.1).
 - Pretrained neural optimizer weights (`public/weights.bin`) and analytical cloth energy formulation are adapted from [Neural Deformable Optimizer (NeDO)](https://github.com/zhojyu/nedo) by Jingyu Zhou, Chenyang Zhou, Junjie Cao, Miles Macklin, and Anka He Chen (Apache License 2.0).
-- Realistic female & male full-body avatar meshes (`public/avatars/*.bin`, `*.sdf`) are baked from the [MakeHuman / MPFB2](https://github.com/makehumancommunity/mpfb2) base mesh and macrodetail targets (CC0 1.0 Public Domain).
+- Realistic female & male full-body avatar meshes (`public/avatars/*.bin`) are baked from the [MakeHuman / MPFB2](https://github.com/makehumancommunity/mpfb2) base mesh and macrodetail targets (CC0 1.0 Public Domain).
 - Based on [Atelier 3D](https://github.com/AtelierForAll/Atelier3d) by AtelierForAll. Licensed under the [Apache License 2.0](LICENSE).
 - The build puts all these licence texts in `licenses.txt` next to the app.

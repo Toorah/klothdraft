@@ -4,6 +4,8 @@ input[type="range"] { width: 100%; height: calc(var(--control) * 0.75); margin: 
 #avatar-panel-host { display: grid; gap: 12px; }
 .measure-note { color: var(--draft-pick); font-size: var(--text-s); line-height: 1.4; }
 .measure-note:empty { display: none; }
+.measure-group { padding-top: 12px; border-top: 1px solid var(--border); }
+.measure-group, .measure-hint { color: var(--muted); font-size: var(--text-s); line-height: 1.4; }
 
 /* Fabric manager */
 #fabric-panel-host { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; line-height: 1.4; }
