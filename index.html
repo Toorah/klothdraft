@@ -3,8 +3,8 @@
 <html lang="en">
 <head>
   <meta charset="utf-8" />
-  <!-- Nothing may load from, or send to, another server. -->
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self' data: blob: 'unsafe-inline' 'wasm-unsafe-eval'" />
+  <!-- Nothing may load from, or send to, another server, except notes to our own pairing server while linking devices. -->
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self' data: blob: 'unsafe-inline' 'wasm-unsafe-eval'; connect-src 'self' data: blob: %VITE_PAIRING_URL%" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>%VITE_APP_NAME%</title>
   <meta name="description" content="%VITE_APP_DESCRIPTION%" />
@@ -383,11 +383,13 @@
         <div id="link-qr" role="img" aria-label="Code for the other device" hidden></div>
         <video id="link-video" muted playsinline hidden></video>
         <output id="link-code" hidden></output>
-        <div id="link-entry" hidden>
+        <details id="link-entry" hidden>
+          <summary>Use the tablet’s code instead</summary>
           <button class="btn" id="btn-link-camera">Read the tablet’s code with the camera</button>
           <label for="link-answer">Or type or paste it</label>
           <textarea id="link-answer" rows="4" spellcheck="false" autocomplete="off" autocapitalize="characters"></textarea>
-        </div>
+          <button class="btn" id="btn-link-connect">Connect</button>
+        </details>
         <p class="modal-summary" id="link-status" role="status"></p>
       </div>
       <div class="modal-footer">
@@ -513,19 +515,23 @@
           <li>Fabrics you added, with their photos</li>
           <li>Reference files you imported</li>
           <li>Your settings, such as design, layout, finger editing and which marks are shown</li>
+          <li>While devices are linked, what they need to link again after a reload. This goes when you close the window.</li>
         </ul>
-        <p>It has no expiry date. A pattern is removed when you close its tab, and its reference file the next time the app starts. To remove everything, delete the data for this site in your browser’s settings. That also deletes your open patterns, so use Save project first. Your browser may delete the data too, for example when storage runs low.</p>
+        <p>The rest has no expiry date. A pattern is removed when you close its tab, and its reference file the next time the app starts. To remove everything, delete the data for this site in your browser’s settings. That also deletes your open patterns, so use Save project first. Your browser may delete the data too, for example when storage runs low.</p>
 
         <h3>When you send something</h3>
         <ul>
           <li><b>Share link:</b> the pattern is in the link itself. Anyone who gets the link can open it, including the service you send it through. Body measurements, references and fabric photos are left out.</li>
           <li><b>Saved projects:</b> the file holds everything in the pattern, including body measurements and the reference file.</li>
           <li><b>Linked tablet and computer:</b> the open pattern and its body measurements go directly from one device to the other, encrypted, over your own network. The codes they show each other contain the devices’ addresses on that network.</li>
+          <li><b>Pairing server:</b> to find each other, linked devices leave a short encrypted note at a server that I run. The server cannot read the note, and deletes it once it is collected or after five minutes. Patterns and body measurements never go there. It is contacted only while you link devices, or while they look for each other after a reload or a lost link.</li>
           <li><b>Camera:</b> used only to read those codes, and only if you allow it. The pictures are read on your device and are neither stored nor sent.</li>
         </ul>
 
-        <h3>The website’s host</h3>
-        <p>The app is hosted on GitHub Pages. GitHub, a company in the United States, logs the IP address of visitors for security, as its <a href="https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement" target="_blank" rel="noreferrer">privacy statement</a> explains. That also covers how GitHub decides how long to keep data and how it protects data sent abroad. I do not have access to those logs. The app cannot be delivered without a host, and that is the legitimate interest it relies on in UK data protection law.</p>
+        <h3>Hosting</h3>
+        <p>The app is hosted on GitHub Pages. GitHub, a company in the United States, logs the IP address of visitors for security, as its <a href="https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement" target="_blank" rel="noreferrer">privacy statement</a> explains. That also covers how GitHub decides how long to keep data and how it protects data sent abroad. I do not have access to those logs.</p>
+        <p>The pairing server runs in Germany at Render, also a company in the United States. Like any server it receives the IP address of the devices that contact it, but my program does not record it. Render handles it to run its service, under its <a href="https://render.com/dpa" target="_blank" rel="noreferrer">data processing terms</a>, which also cover data sent abroad.</p>
+        <p>The app and its device link cannot work without a host, and that is the legitimate interest they rely on in UK data protection law.</p>
 
         <h3>Contact and your rights</h3>
         <p>%VITE_APP_NAME% is run by %VITE_CONTACT_NAME%, in the United Kingdom. Contact: %VITE_CONTACT_EMAIL%. If you write to me, I use your message and address to answer you, which is also a legitimate interest, and keep them only as long as that takes.</p>
