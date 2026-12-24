@@ -744,8 +744,19 @@ async function main(): Promise<void> {
       scheduleAutosave();
       if (needsRemesh === 'closures') void updateClosures(buttonsBefore);
       else if (needsRemesh) scheduleRemesh(140, false);
+      else pauseFor2D();
     },
   });
+
+  /** Simulating slows a tablet down, so any work in the pattern pauses it. The garment stays as it hangs. */
+  function pauseFor2D(): void {
+    if (pendingRebuild) pendingRebuild.run = false;
+    if (!simPaused) setSimPaused(true);
+  }
+  // `click` is for keys that press the zoom buttons.
+  for (const type of ['pointerdown', 'wheel', 'click']) {
+    editorHost.addEventListener(type, pauseFor2D, { capture: true, passive: true });
+  }
 
   // Design and light or dark
   for (const option of ['design', 'appearance'] as const) {
