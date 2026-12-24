@@ -9,18 +9,18 @@
 :root,
 [data-design="mat"] {
   --font-design: 'Archivo Variable';
-  --bg: light-dark(#ebf2ef, #131f1a);
-  --surface: light-dark(#ffffff, #1e2b26);
-  --surface-2: light-dark(#dde8e3, #2b3b34);
-  --border: light-dark(#b9c8c2, #40534c);
-  --text: light-dark(#12221c, #eff5f2);
-  --muted: light-dark(#485e55, #aabab3);
+  --bg: light-dark(#eef1ef, #141e1a);
+  --surface: light-dark(#ffffff, #1e2b25);
+  --surface-2: light-dark(#e1e6e4, #2b3b34);
+  --border: light-dark(#c0c6c3, #41534b);
+  --text: light-dark(#1a201d, #eff5f2);
+  --muted: light-dark(#525a56, #aabab2);
   --accent: light-dark(#2e614c, #e6cb5c);
   --on-accent: light-dark(#ffffff, #1d1a00);
-  --accent-bg: light-dark(#c9e1d6, #484630);
+  --accent-bg: light-dark(#cee0d7, #484630);
   --danger: light-dark(#b3261e, #ffaaa0);
-  --canvas: light-dark(#f7fbf9, #192621);
-  --grid: light-dark(#d6e1dc, #2a3d35);
+  --canvas: light-dark(#f9fafa, #192620);
+  --grid: light-dark(#dbdfdd, #2b3d34);
 }
 
 /* Tailor’s chalk */
@@ -43,18 +43,18 @@
 /* Tracing blue */
 [data-design="trace"] {
   --font-design: 'IBM Plex Sans Variable';
-  --bg: light-dark(#edf0f6, #181c23);
+  --bg: light-dark(#eef0f4, #181c23);
   --surface: light-dark(#ffffff, #232831);
-  --surface-2: light-dark(#e0e5ed, #313742);
-  --border: light-dark(#bec4d0, #474f5c);
-  --text: light-dark(#181e28, #f1f4f8);
-  --muted: light-dark(#505868, #afb6c2);
+  --surface-2: light-dark(#e2e5ea, #313742);
+  --border: light-dark(#c0c4cc, #474f5c);
+  --text: light-dark(#1a1e25, #f1f4f8);
+  --muted: light-dark(#535862, #afb6c2);
   --accent: light-dark(#375998, #a4beef);
   --on-accent: light-dark(#ffffff, #171c25);
   --accent-bg: light-dark(#d1ddf2, #394863);
   --danger: light-dark(#a81f17, #ffaaa0);
-  --canvas: light-dark(#f9fafd, #1e232c);
-  --grid: light-dark(#dadee6, #313845);
+  --canvas: light-dark(#f9fafc, #1e232c);
+  --grid: light-dark(#dbdee3, #313845);
 }
 
 :root {
