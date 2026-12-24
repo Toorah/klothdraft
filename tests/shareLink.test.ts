@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { deflateRawSync } from 'node:zlib';
 import { createBodiceALineDress } from '../src/pattern/presets';
 import { DEFAULT_FABRICS } from '../src/fabric/presets';
-import { decodeShareHash, encodeShareHash, isShareHash } from '../src/project/shareLink';
+import { decodeFromDevice, decodeShareHash, encodeForDevice, encodeShareHash, isShareHash } from '../src/project/shareLink';
 import { getDefaultMeasurements } from '../src/sim/avatar';
 import type { GarmentProject } from '../src/types';
 
@@ -86,5 +86,19 @@ describe('share links', () => {
     far.panels[0]!.canvasOffset.x = 1e300;
     expect(await decodeShareHash(hashOf(far))).toBeNull();
     expect(isShareHash('#other')).toBe(false);
+  });
+});
+
+describe('patterns sent to a linked computer', () => {
+  it('bring the measurements but not the reference', async () => {
+    const source = dress();
+    const received = await decodeFromDevice(await encodeForDevice(source));
+    expect(received!.measurements).toEqual(source.measurements);
+    expect(received!.panels).toHaveLength(source.panels.length);
+    expect(received!.reference).toBeUndefined();
+  });
+
+  it('are checked like a link', async () => {
+    for (const text of ['', 'null', '{}', '{"pattern":5}', '{"pattern":"#pattern=AAAA"}']) expect(await decodeFromDevice(text)).toBeNull();
   });
 });
