@@ -3,8 +3,8 @@
 <html lang="en">
 <head>
   <meta charset="utf-8" />
-  <!-- Nothing may load from, or send to, another server. -->
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self' data: blob: 'unsafe-inline' 'wasm-unsafe-eval'" />
+  <!-- Nothing may load from, or send to, another server, except notes to our own pairing server while linking devices. -->
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self' data: blob: 'unsafe-inline' 'wasm-unsafe-eval'; connect-src 'self' data: blob: %VITE_PAIRING_URL%" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>%VITE_APP_NAME%</title>
   <meta name="description" content="%VITE_APP_DESCRIPTION%" />
@@ -382,11 +382,13 @@
         <div id="link-qr" role="img" aria-label="Code for the other device" hidden></div>
         <video id="link-video" muted playsinline hidden></video>
         <output id="link-code" hidden></output>
-        <div id="link-entry" hidden>
+        <details id="link-entry" hidden>
+          <summary>Use the tablet’s code instead</summary>
           <button class="btn" id="btn-link-camera">Read the tablet’s code with the camera</button>
           <label for="link-answer">Or type or paste it</label>
           <textarea id="link-answer" rows="4" spellcheck="false" autocomplete="off" autocapitalize="characters"></textarea>
-        </div>
+          <button class="btn" id="btn-link-connect">Connect</button>
+        </details>
         <p class="modal-summary" id="link-status" role="status"></p>
       </div>
       <div class="modal-footer">

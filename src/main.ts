@@ -1242,19 +1242,28 @@ async function main(): Promise<void> {
 
   // Link between a tablet, where the pattern is edited, and a computer, which simulates it.
   const linkDialog = new LinkDialog(closeMenus, {
-    onOpen(role) {
-      setFullView(role === 'tablet' ? '2d' : '3d');
-      showNotice(
-        role === 'tablet'
-          ? 'Linked. The computer shows the open pattern and follows your changes.'
-          : 'Linked. The pattern of the tablet opens in its own tab and simulates again after each change.',
-      );
+    onOpen(role, again) {
+      if (again) {
+        showNotice('Linked again.');
+      } else {
+        setFullView(role === 'tablet' ? '2d' : '3d');
+        showNotice(
+          role === 'tablet'
+            ? 'Linked. The computer shows the open pattern and follows your changes.'
+            : 'Linked. The pattern of the tablet opens in its own tab and simulates again after each change.',
+        );
+        linkedTab = null;
+      }
       lastSent = '';
       if (role === 'tablet') void sendToComputer();
-      else linkedTab = null;
     },
     onMessage: (text) => void receiveFromTablet(text),
-    onLost: () => showNotice('The link to the other device ended. Both keep their pattern. Link them again from the File menu.'),
+    onLost: (resuming) =>
+      showNotice(
+        resuming
+          ? 'The link to the other device was interrupted. Trying to link again…'
+          : 'The link to the other device ended. Both keep their pattern. Link them again from the File menu.',
+      ),
   });
 
   let lastSent = '';
@@ -1276,10 +1285,13 @@ async function main(): Promise<void> {
 
   /** The tab on the computer that follows the tablet, and its pattern as it arrived. */
   let linkedTab: GarmentTab | null = null;
-  let linkedText = '';
+  const LINKED_KEY = 'atelier-3d-linked-pattern';
+  let linkedText = sessionStorage.getItem(LINKED_KEY) ?? '';
   let receiveTurn = 0;
   const bodyText = ({ avatarGender, measurements }: GarmentProject) => JSON.stringify([avatarGender, measurements]);
   const linkedState = (project: GarmentProject) => patternText(project, []) + bodyText(project);
+  // After a reload, the same tab goes on following the tablet.
+  if (linkedText) linkedTab = tabs.find((tab) => linkedState(tab.project) === linkedText) ?? null;
 
   async function receiveFromTablet(text: string): Promise<void> {
     const turn = ++receiveTurn;
@@ -1318,6 +1330,11 @@ async function main(): Promise<void> {
       rebuildSimulation(true);
     }
     linkedText = linkedState(project);
+    try {
+      sessionStorage.setItem(LINKED_KEY, linkedText);
+    } catch {
+      // Too large to store: after a reload the pattern opens in another tab.
+    }
   }
 
   const openLinkHash = () => {
@@ -1796,6 +1813,7 @@ async function main(): Promise<void> {
 
   requestAnimationFrame(frame);
   await openSharedLink();
+  linkDialog.resumeAfterReload();
   openLinkHash();
 }
 
