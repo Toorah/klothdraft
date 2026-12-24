@@ -795,7 +795,13 @@ async function main(): Promise<void> {
     if (Array.from(select.options).some((o) => o.value === saved)) select.value = saved!;
     select.addEventListener('change', () => setThemeOption(option, select.value));
   }
+  const sceneSelect = document.getElementById('scene-select') as HTMLSelectElement;
+  const applyScene = () => {
+    const chosen = sceneSelect.value;
+    if (viewport) viewport.sceneId = chosen === 'match' ? (isLightTheme() ? 'daylight-loft' : 'daylight-dark') : (chosen as StudioSceneId);
+  };
   const applyTheme = () => {
+    applyScene();
     useLightSeamColors(isLightTheme());
     solver?.recolorSeams();
     editor2d.themeChanged();
@@ -1709,11 +1715,10 @@ async function main(): Promise<void> {
   });
 
   // Studio scene & figure finish selectors
-  const sceneSelect = document.getElementById('scene-select') as HTMLSelectElement | null;
   const figureSelect = document.getElementById('figure-select') as HTMLSelectElement | null;
-  sceneSelect?.addEventListener('change', () => {
+  sceneSelect.addEventListener('change', () => {
     closeMenus();
-    if (viewport) viewport.sceneId = sceneSelect.value as StudioSceneId;
+    applyScene();
   });
   figureSelect?.addEventListener('change', () => {
     closeMenus();

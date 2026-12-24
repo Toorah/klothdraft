@@ -4,6 +4,7 @@ export const CHANGES: ReadonlyArray<{ date: string; items: readonly string[] }> 
   {
     date: '2026-12-24',
     items: [
+      'The 3D background is dark in dark designs. The light on the fabric stays the same. Background in the View menu can still set another one.',
       'Print pattern at full size has a page overlap: neighbouring pages repeat a strip of the pattern, so they can be glued together.',
       'The first tap on a piece selects the piece, also on its edge. Tap an edge of a selected piece to pick the edge.',
       'The pillow opens without the mannequin. Show mannequin in the View menu is now remembered for each pattern.',
