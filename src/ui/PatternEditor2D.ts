@@ -175,6 +175,8 @@ interface PanelDrag {
   startOffsets: Map<string, Vec2>;
   /** Pressed while already chosen in a group, so a tap takes it out again. */
   tapRemoves: boolean;
+  /** Pressed while already selected, so a tap picks the edge under it. */
+  tapPicksEdge: boolean;
   moved: boolean;
 }
 
@@ -3475,10 +3477,26 @@ export class PatternEditor2D {
     return radius * (HIT_SCALE[this.pointerType] ?? 1);
   }
 
+  /** Reach inside a piece: less on a small or narrow one, so that its middle stays free for moving it. */
+  private reachIn(panel: PatternPanel, radius: number, sx: number, sy: number): number {
+    const reach = this.reach(radius);
+    const outline = this.flattenPanel(panel);
+    if (!pointInPolygon(this.screenToWorld(sx, sy), outline)) return reach;
+    let area = 0;
+    let around = 0;
+    outline.forEach((a, i) => {
+      const b = outline[(i + 1) % outline.length]!;
+      area += (a.x * b.y - b.x * a.y) / 2;
+      around += distance(a, b);
+    });
+    // A quarter of the width of a strip, an eighth of the side of a square.
+    return Math.min(reach, (Math.abs(area) / Math.max(around, 1e-6) / 2) * this.scale);
+  }
+
   private hitVertex(panel: PatternPanel, sx: number, sy: number): number | null {
     if (!this.pointEditing) return null;
     let bestIndex: number | null = null;
-    let bestDistance = this.reach(VERTEX_HIT_RADIUS);
+    let bestDistance = this.reachIn(panel, VERTEX_HIT_RADIUS, sx, sy);
     for (const [i, point] of allPoints(panel).entries()) {
       const screen = this.screenOfPoint(panel, point);
       const d = Math.hypot(sx - screen.x, sy - screen.y);
@@ -3497,7 +3515,7 @@ export class PatternEditor2D {
   ): { pointIndex: number; which: 'in' | 'out'; distance: number } | null {
     if (!this.pointEditing) return null;
     let best: { pointIndex: number; which: 'in' | 'out'; distance: number } | null = null;
-    let bestDistance = this.reach(HANDLE_HIT_RADIUS);
+    let bestDistance = this.reachIn(panel, HANDLE_HIT_RADIUS, sx, sy);
     const handles: Array<'in' | 'out'> = ['in', 'out'];
 
     for (const [i, point] of allPoints(panel).entries()) {
@@ -3583,18 +3601,14 @@ export class PatternEditor2D {
   }
 
   private hitPanelAt(sx: number, sy: number): PatternPanel | undefined {
-    // On an edge shared with a neighbour, stay on the piece being edited.
-    const selected = this.getSelectedPanel();
-    if (selected && this.nearestEdgeInPanel(selected, sx, sy, this.reach(6))) return selected;
     const world = this.screenToWorld(sx, sy);
-    for (let i = this.panels.length - 1; i >= 0; i -= 1) {
-      const panel = this.panels[i];
-      if (!panel || panel.points.length < 2) continue;
-      const flat = this.flattenPanel(panel);
-      if (pointInPolygon(world, flat)) return panel;
-      if (this.nearestEdgeInPanel(panel, sx, sy, this.reach(6))) return panel;
-    }
-    return undefined;
+    const topFirst = this.panels.filter((panel) => panel.points.length >= 2).reverse();
+    const around = topFirst.find((panel) => pointInPolygon(world, this.flattenPanel(panel)));
+    // On an edge shared with a neighbour, stay on the piece being edited, unless the neighbour is small.
+    const selected = this.getSelectedPanel();
+    const reach = around ? this.reachIn(around, 6, sx, sy) : this.reach(6);
+    if (selected && this.nearestEdgeInPanel(selected, sx, sy, reach)) return selected;
+    return around ?? topFirst.find((panel) => this.nearestEdgeInPanel(panel, sx, sy, reach));
   }
 
   /* ------------------------------------------------------------------------ */
@@ -4052,6 +4066,7 @@ export class PatternEditor2D {
     const panel = this.hitPanelAt(position.x, position.y);
     if (panel) {
       const tapRemoves = this.multiPiece && this.isChosen(panel);
+      const tapPicksEdge = !this.multiPiece && this.selectedPanelId === panel.id;
       if (!this.multiPiece || !this.selectedPanelId) this.selectPanel(panel.id);
       else if (!tapRemoves) this.alsoChosen.push(panel.id);
       const world = this.screenToWorld(position.x, position.y);
@@ -4062,6 +4077,7 @@ export class PatternEditor2D {
         startWorld: world,
         startOffsets: new Map(this.chosenPanels().map((p) => [p.id, p.canvasOffset])),
         tapRemoves,
+        tapPicksEdge,
         moved: false,
       };
       this.canvas.style.cursor = 'grabbing';
@@ -5227,7 +5243,14 @@ export class PatternEditor2D {
     } else if (drag.kind === 'panel' && !drag.moved) {
       const panel = this.findPanel(drag.panelId);
       const hit =
-        panel && this.nearestEdgeInPanel(panel, position.x, position.y, this.reach(EDGE_HIT_RADIUS));
+        panel &&
+        drag.tapPicksEdge &&
+        this.nearestEdgeInPanel(
+          panel,
+          position.x,
+          position.y,
+          this.reachIn(panel, EDGE_HIT_RADIUS, position.x, position.y),
+        );
       this.selectedEdge = hit ? { ...hit, count: allPoints(panel).length } : null;
     }
     if (drag.kind === 'tap') {
