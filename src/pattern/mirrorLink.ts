@@ -50,6 +50,7 @@ export function mirrorPlacement(placement: PanelPlacement): PanelPlacement {
     rotationY: -placement.rotationY,
     rotationZ: -(placement.rotationZ ?? 0),
   };
+  if (placement.bends) mirrored.bends = placement.bends.map((b) => ({ ...b, down: { ...b.down, x: -b.down.x } }));
   if (turn) mirrored.turn = -turn;
   if (shift) mirrored.shift = { x: -shift.x, y: shift.y };
   return mirrored;

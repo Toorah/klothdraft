@@ -1,6 +1,7 @@
 // A piece sewn to itself, such as a sleeve.
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_FABRICS } from '../src/fabric/presets';
+import { mirrorPlacement } from '../src/pattern/mirrorLink';
 import { armPlacement, type Arm } from '../src/pattern/onArm';
 import { buildGarmentMesh } from '../src/pattern/triangulate';
 import type { PanelPlacement, PatternPanel, Seam } from '../src/types';
@@ -49,5 +50,34 @@ describe('a piece sewn to itself', () => {
       expect(t).toBeGreaterThan(-0.001);
       expect(t).toBeLessThan(0.201);
     }
+  });
+
+  it('follows the elbow and the wrist with a long sleeve that narrows', () => {
+    const long: PatternPanel = { ...sleeve(), points: [{ x: -11, y: -29 }, { x: 11, y: -29 }, { x: 18, y: 29 }, { x: -18, y: 29 }] };
+    const placement = armPlacement(long, 'left-arm', ARM);
+    const { positions, numVerts, stitchesU32, numStitches } = mesh({ ...long, placement }, [underarm]);
+    // The line through the forearm runs inside the sleeve: near its middle there is cloth on every side.
+    const [, elbow, wrist] = ARM;
+    const d = [0, 1, 2].map((k) => wrist[k]! - elbow[k]!);
+    const length = Math.hypot(...d);
+    let around = 0;
+    for (let v = 0; v < numVerts; v++) {
+      const p = [0, 1, 2].map((k) => positions[v * 4 + k]! - elbow[k]!);
+      const t = p.reduce((sum, q, k) => sum + (q * d[k]!) / length, 0);
+      const off = Math.sqrt(p.reduce((sum, q) => sum + q * q, 0) - t * t);
+      if (Math.abs(t - length / 2) > 0.02 || off > 0.12) continue;
+      around += 1;
+      expect(off).toBeGreaterThan(0.036);
+    }
+    expect(around).toBeGreaterThan(8);
+    for (let s = 0; s < numStitches; s++) {
+      expect(distance(positions, stitchesU32[s * 2]!, stitchesU32[s * 2 + 1]!)).toBeLessThan(0.08);
+    }
+
+    const mirrored = mirrorPlacement(placement);
+    const right = armPlacement(long, 'right-arm', ARM.map(([x, y, z]) => [-x, y, z]) as unknown as Arm);
+    mirrored.bends!.forEach((b, i) => {
+      for (const k of ['x', 'y', 'z'] as const) expect(b.down[k]).toBeCloseTo(right.bends![i]!.down[k], 6);
+    });
   });
 });
