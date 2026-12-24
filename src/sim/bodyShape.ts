@@ -19,6 +19,12 @@ const KNEE = -0.55;
 /** How much the bust grows in width, compared with how much it grows forward. */
 const BUST_WIDTH = { back: 0.4, front: 0.7 };
 
+/** How much the waist grows backward, compared with forward and to the sides. */
+const WAIST_BACK = 0.3;
+
+/** The feet up to here above the floor keep their height (m). */
+const FOOT = 0.08;
+
 /** How far the part from crotch to waist can stretch so that the other lengths add up to the height. */
 const RISE_LIMITS = [0.6, 1.4] as const;
 
@@ -46,7 +52,7 @@ interface Scales {
   back: number;
   /** Crotch to waist. */
   rise: number;
-  /** Nape to top. Only follows the height, so that the face is not distorted. */
+  /** Nape to top. Only follows the height, in all directions, so that the face is not distorted. */
   head: number;
   arm: number;
   /** How far each shoulder moves outward (m). */
@@ -67,6 +73,7 @@ interface BodyBase {
   arms: Arm[];
   nape: number;
   top: number;
+  floor: number;
 }
 
 const ARM_BONES = ['upperarm_l', 'lowerarm_l', 'hand_l', 'upperarm_r', 'lowerarm_r', 'hand_r'];
@@ -134,7 +141,7 @@ function readBase(avatar: LoadedAvatar): BodyBase {
   }
   spine.sort((a, b) => positions[a * 3 + 1]! - positions[b * 3 + 1]!);
 
-  const base = { positions, armShare, trunk: new Uint32Array(trunk), spine, shoulderTip, arms, nape, top: mesh.headY };
+  const base = { positions, armShare, trunk: new Uint32Array(trunk), spine, shoulderTip, arms, nape, top: mesh.headY, floor: mesh.floorY };
   bases.set(avatar, base);
   return base;
 }
@@ -187,12 +194,16 @@ function fitSphere(points: Triple[]): { centre: Triple; radius: number } {
 }
 
 /** Where heights of the unshaped body end up. */
-function heightMap({ nape }: BodyBase, gender: AvatarGender, s: Scales): (y: number) => number {
+function heightMap({ nape, floor }: BodyBase, gender: AvatarGender, s: Scales): (y: number) => number {
   const { crotch, waist } = LEVELS[gender];
   const crotchTo = waist + (crotch - waist) * s.rise;
   const napeTo = waist + (nape - waist) * s.back;
+  const ankle = floor + FOOT;
+  // The shins and thighs stretch for the whole leg.
+  const leg = ((crotch - floor) * s.leg - FOOT) / (crotch - ankle);
   return (y) => {
-    if (y < crotch) return crotchTo + (y - crotch) * s.leg;
+    if (y < ankle) return crotchTo + (ankle - crotch) * leg + (y - ankle);
+    if (y < crotch) return crotchTo + (y - crotch) * leg;
     if (y < waist) return waist + (y - waist) * s.rise;
     if (y < nape) return waist + (y - waist) * s.back;
     return napeTo + (y - nape) * s.head;
@@ -216,19 +227,23 @@ function shape(base: BodyBase, gender: AvatarGender, s: Scales, out: Float32Arra
   const { hip, waist, bust } = LEVELS[gender];
   const mapY = heightMap(base, gender, s);
   const [jointX, jointY] = base.arms[0]![0];
-  // `chest`: how much the bust size counts here.
-  const width = (y: number, chest: number) => {
+  // `chest`, `belly`: how much the bust and the waist count here.
+  const width = (y: number, chest: number, belly: number) => {
     const bustHere = mix(1, s.bust, chest);
+    const waistHere = mix(1, s.waist, belly);
     if (y < hip) return mix(1, s.hip, smoothstep(KNEE, hip, y));
-    if (y < waist) return mix(s.hip, s.waist, smoothstep(hip, waist, y));
-    if (y < bust) return mix(s.waist, bustHere, smoothstep(waist, bust, y));
-    return mix(bustHere, 1, smoothstep(bust, base.nape, y));
+    if (y < waist) return mix(s.hip, waistHere, smoothstep(hip, waist, y));
+    if (y < bust) return mix(waistHere, bustHere, smoothstep(waist, bust, y));
+    if (y < base.nape) return mix(bustHere, 1, smoothstep(bust, base.nape, y));
+    return mix(1, s.head, smoothstep(base.nape, base.nape + 0.1, y));
   };
   const trunkPoint = ([x, y, z]: Triple): Triple => {
     // The bust grows mostly forward, less to the sides, and the back stays as deep as it is.
+    // The waist hardly grows backward either.
     const front = smoothstep(-0.02, 0.06, z);
-    const outward = s.shoulder * smoothstep(jointX * 0.35, jointX, Math.abs(x)) * smoothstep(bust, jointY, y);
-    return [x * width(y, mix(BUST_WIDTH.back, BUST_WIDTH.front, front)) + Math.sign(x) * outward, mapY(y), z * width(y, front)];
+    const atShoulder = smoothstep(bust, jointY, y) * (1 - smoothstep(base.nape, base.nape + 0.05, y));
+    const outward = s.shoulder * smoothstep(jointX * 0.35, jointX, Math.abs(x)) * atShoulder;
+    return [x * width(y, mix(BUST_WIDTH.back, BUST_WIDTH.front, front), 1) + Math.sign(x) * outward, mapY(y), z * width(y, front, mix(WAIST_BACK, 1, front))];
   };
 
   const arms = shapeArms(base, trunkPoint, s.arm);

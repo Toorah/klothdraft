@@ -61,34 +61,56 @@ describe.each(GENDERS)('%s body', (gender) => {
     }
   });
 
-  it('leaves the arms alone when the bust changes', () => {
-    const plain = make(gender);
-    const wide = make(gender, { bustCm: measurementLimits(gender, 'bustCm').max });
-    const hand = avatars[gender].rig.bones.findIndex((b) => b.name === 'hand_l');
-    const forearm = avatars[gender].rig.bones.findIndex((b) => b.name === 'lowerarm_l');
-    const [a, b] = [plain.vertexBytes, wide.vertexBytes].map((bytes) => new Float32Array(bytes.buffer));
-    const ids: number[] = [];
-    for (let i = 0; i < avatars[gender].mesh.numVerts; i++) {
-      const bone = plain.vertexBytes[i * 44 + 24]!;
-      if ((bone === hand || bone === forearm) && a![i * 11 + 7]! > 0.99) ids.push(i);
+  it('changes only the parts that a measurement belongs to', () => {
+    const { mesh, rig } = avatars[gender];
+    const base = new Float32Array(mesh.vertexBytes.slice().buffer);
+    const nape = rig.bones.find((bone) => bone.name === 'neck_01')!.head[1]!;
+    const parts: Record<'head' | 'neck' | 'forearm' | 'hand' | 'calf' | 'foot', number[]> = { head: [], neck: [], forearm: [], hand: [], calf: [], foot: [] };
+    for (let i = 0; i < mesh.numVerts; i++) {
+      const [x, y] = [base[i * 11]!, base[i * 11 + 1]!];
+      const bone = rig.bones[mesh.vertexBytes[i * 44 + 24]!]!.name;
+      const alone = base[i * 11 + 7]! > 0.99;
+      if (alone && bone === 'hand_l') parts.hand.push(i);
+      else if (alone && bone === 'lowerarm_l') parts.forearm.push(i);
+      else if (/arm|hand|clavicle/.test(bone)) continue;
+      else if (y > nape + 0.1) parts.head.push(i);
+      else if (y > nape + 0.05) parts.neck.push(i);
+      else if (x > 0 && y < mesh.floorY + 0.08) parts.foot.push(i);
+      else if (x > 0 && y < -0.56) parts.calf.push(i);
     }
-    expect(ids.length).toBeGreaterThan(100);
-    const moved = (i: number, axis: number) => b![i * 11 + axis]! - a![i * 11 + axis]!;
-    for (const i of ids) {
-      for (const axis of [0, 1, 2]) expect(Math.abs(moved(i, axis) - moved(ids[0]!, axis))).toBeLessThan(0.001);
+    const allowed: Partial<Record<MeasurementKey, Array<keyof typeof parts>>> = {
+      heightCm: ['head', 'neck', 'forearm', 'calf'],
+      armCm: ['forearm'],
+      legCm: ['calf'],
+    };
+    const plain = new Float32Array(make(gender).vertexBytes.buffer);
+    for (const key of ['bustCm', 'waistCm', 'hipCm', 'heightCm', 'shoulderCm', 'backCm', 'armCm', 'legCm'] as const) {
+      const { min, max } = measurementLimits(gender, key);
+      for (const value of [min, max]) {
+        const changed = new Float32Array(make(gender, { [key]: value }).vertexBytes.buffer);
+        for (const [part, ids] of Object.entries(parts) as Array<[keyof typeof parts, number[]]>) {
+          expect(ids.length, part).toBeGreaterThan(20);
+          if (allowed[key]?.includes(part)) continue;
+          // A part may move as a whole, but not change its shape.
+          for (const axis of [0, 1, 2]) {
+            const moved = ids.map((i) => changed[i * 11 + axis]! - plain[i * 11 + axis]!);
+            expect(Math.max(...moved) - Math.min(...moved), `${part} at ${key} ${value}`).toBeLessThan(0.0025);
+          }
+        }
+      }
     }
   });
 
-  it('leaves the depth of the back alone when the bust changes', () => {
-    const { min, max } = measurementLimits(gender, 'bustCm');
-    const depths = (bustCm?: number) => {
-      const f32 = new Float32Array(make(gender, bustCm ? { bustCm } : {}).vertexBytes.buffer);
+  it.each([['bustCm', 0.002], ['waistCm', 0.015]] as const)('hardly changes the depth of the back with %s', (key, most) => {
+    const { min, max } = measurementLimits(gender, key);
+    const depths = (changes: Partial<AvatarMeasurements>) => {
+      const f32 = new Float32Array(make(gender, changes).vertexBytes.buffer);
       return Array.from({ length: avatars[gender].mesh.numVerts }, (_, i) => f32[i * 11 + 2]!);
     };
-    const plain = depths();
-    for (const bustCm of [min, max]) {
-      depths(bustCm).forEach((z, i) => {
-        if (plain[i]! < -0.03) expect(Math.abs(z - plain[i]!)).toBeLessThan(0.002);
+    const plain = depths({});
+    for (const value of [min, max]) {
+      depths({ [key]: value }).forEach((z, i) => {
+        if (plain[i]! < -0.03) expect(Math.abs(z - plain[i]!)).toBeLessThan(most);
       });
     }
   });
