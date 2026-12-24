@@ -1,6 +1,6 @@
 // Atelier 3D — Analytical cloth incremental potential + stitch energy
 // + Skeletal Animated MakeHuman 3D SDF (torso) + 8 World-Space Limb Capsules
-// Changed from upstream Atelier 3D: hard body projection moved to collision.wgsl, which is appended to this file.
+// Changed from upstream Atelier 3D: hard body projection moved to collision.wgsl, which is appended to this file; pressure inside closed shapes.
 // + Bounded 3D Grab + Hard SDF Projection + Velocity Clamp + Smooth Normals & Fit Strain
 
 struct SimParams {
@@ -23,7 +23,7 @@ struct SimParams {
     flags: u32,        // bit 0: body collider, bit 1: floor collider, bit 2: animated limbs active
     floor_y: f32,
     gd_lr: f32,
-    _pad: f32,
+    pressure: f32,     // inside closed shapes (Pa)
     // vec4 4: parametric body measurement scales (bust, waist, hip, height)
     body_scales: vec4<f32>,
     // vec4 5: 3D grab target (xyz = world target, w = spring stiffness; 0 = inactive)
@@ -52,7 +52,7 @@ struct SimParams {
 @group(1) @binding(0) var<storage, read> faces: array<vec4<u32>>;
 @group(1) @binding(1) var<storage, read> dm_inv: array<vec4<f32>>;
 @group(1) @binding(2) var<storage, read> face_area: array<f32>;
-@group(1) @binding(3) var<storage, read> face_mat: array<vec4<f32>>; // (mu, bulk, slope, 0)
+@group(1) @binding(3) var<storage, read> face_mat: array<vec4<f32>>; // (mu, bulk, slope, outward side: 1, -1 or 0)
 @group(1) @binding(4) var<storage, read_write> elem_grad: array<vec4<f32>>;
 @group(1) @binding(5) var sdf_tex: texture_3d<f32>;
 @group(1) @binding(6) var sdf_sampler: sampler;
@@ -244,11 +244,13 @@ fn stretching_gradient(@builtin(global_invocation_id) gid: vec3<u32>) {
     let p1 = area * (mu * f1 + 2.0 * deriv * cross(cr, f0));
     let g1 = p0 * d.x + p1 * d.z;
     let g2 = p0 * d.y + p1 * d.w;
+    // Pressure pushes with pressure * area, shared by the three corners.
+    let push = params.pressure * mat.w * cross(a, b) / 6.0;
 
     let slot = f * 3u;
-    elem_grad[slot + 0u] = vec4<f32>(-g1 - g2, 0.0);
-    elem_grad[slot + 1u] = vec4<f32>(g1, 0.0);
-    elem_grad[slot + 2u] = vec4<f32>(g2, 0.0);
+    elem_grad[slot + 0u] = vec4<f32>(-g1 - g2 - push, 0.0);
+    elem_grad[slot + 1u] = vec4<f32>(g1 - push, 0.0);
+    elem_grad[slot + 2u] = vec4<f32>(g2 - push, 0.0);
 }
 
 fn normal_derivative(n: vec3<f32>, len: f32, g: vec3<f32>) -> vec3<f32> {

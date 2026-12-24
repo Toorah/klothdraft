@@ -4,6 +4,7 @@ export const CHANGES: ReadonlyArray<{ date: string; items: readonly string[] }> 
   {
     date: '2026-12-24',
     items: [
+      'Pieces sewn together on every edge can be inflated with Pressure inside in the Garment menu. File has a pillow to try it on.',
       'Privacy and cookies in the Help menu: what the app stores on your device, and what leaves it.',
       'Linking a tablet to a computer takes one scan, and the link comes back after a reload.',
       'Edit on a tablet and see the garment on a computer in the same network: Link a tablet or Link to a computer in the File menu.',

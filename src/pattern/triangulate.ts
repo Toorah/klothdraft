@@ -1,5 +1,6 @@
 // Changed from upstream Atelier 3D: emits coloured seam lines and connectors; tilted placements;
-// darts are cut out and sewn shut; the mesh follows inner lines and leaves out holes; the print follows the grainline; stacked start layers; buttons and zippers; a piece sewn to itself starts rolled up.
+// darts are cut out and sewn shut; the mesh follows inner lines and leaves out holes; the print follows the grainline; stacked start layers; buttons and zippers; a piece sewn to itself starts rolled up;
+// which way is out of a closed shape.
 // Pattern outline sampling, constrained Delaunay triangulation and garment
 // mesh assembly for the Atelier 3D solver.
 //
@@ -14,6 +15,7 @@ import { dartSides, openHoles } from './holes';
 import { allPoints, edgeEnd, placeOf } from './innerLines';
 import { aroundAxis, multiply, NO_ROTATION, placementRotation, rotate, turnBetween, type Mat3, type Triple } from './placement';
 import { curvePoint, edgeCurve, type EdgeCurve } from './curve';
+import { closedShapes } from './pressure';
 import { edgePath, grainOf, pointOn, sewnDarts, toSewn, type DartShape, type EdgePath } from './marks';
 import { separateStartLayers, type ButtonPair, type PlacedPiece } from './startLayers';
 import { bodyPiece, turnPoints } from './turn';
@@ -713,8 +715,24 @@ function emptyMesh(): GarmentMeshData {
     faceMu: new Float32Array(0),
     faceBulk: new Float32Array(0),
     faceSlope: new Float32Array(0),
+    faceOutward: new Float32Array(0),
     vertexColors: new Float32Array(0),
   };
+}
+
+/** Six times the volume inside the given faces, negative if their `sides` point inwards. The seams may still be apart. */
+function signedVolume(positions: number[], corners: number[], sides: Float32Array, faces: number[]): number {
+  const at = (f: number, k: number): Triple => {
+    const v = corners[f * 3 + k]! * 4;
+    return [positions[v]!, positions[v + 1]!, positions[v + 2]!];
+  };
+  const centre = [0, 1, 2].map((d) => faces.reduce((sum, f) => sum + at(f, 0)[d]!, 0) / faces.length);
+  return faces.reduce((sum, f) => {
+    const [a, b, c] = [0, 1, 2].map((k) => at(f, k).map((x, d) => x - centre[d]!)) as [Triple, Triple, Triple];
+    const volume =
+      a[0] * (b[1] * c[2] - b[2] * c[1]) + a[1] * (b[2] * c[0] - b[0] * c[2]) + a[2] * (b[0] * c[1] - b[1] * c[0]);
+    return sum + sides[f]! * volume;
+  }, 0);
 }
 
 /**
@@ -904,6 +922,20 @@ export function buildGarmentMesh(
     return [{ button, hole, open: !!f.button.open, id: f.button.id }];
   });
   separateStartLayers(positionValues, placedPieces, buttonPairs);
+
+  /* -------- outward side of closed shapes -------- */
+
+  const faceOutward = new Float32Array(numFaces);
+  for (const shape of closedShapes(panels, seams)) {
+    const inShape: number[] = [];
+    facePanelValues.forEach((panelIndex, f) => {
+      const side = shape.get(panels[panelIndex]!.id);
+      if (side === undefined) return;
+      faceOutward[f] = side;
+      inShape.push(f);
+    });
+    if (signedVolume(positionValues, faceValues, faceOutward, inShape) < 0) for (const f of inShape) faceOutward[f]! *= -1;
+  }
 
   /* -------- stitches -------- */
 
@@ -1279,6 +1311,7 @@ export function buildGarmentMesh(
     faceMu,
     faceBulk,
     faceSlope,
+    faceOutward,
     vertexColors,
   };
 }

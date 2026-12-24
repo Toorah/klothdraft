@@ -1,5 +1,5 @@
 // Changed from upstream Atelier 3D: seam line vertex buffer; pieces can be turned as well as moved; position reads are shared;
-// seam lines can be recoloured; cloth layers collide; buttons and zippers.
+// seam lines can be recoloured; cloth layers collide; buttons and zippers; pressure inside closed shapes.
 // Atelier 3D — Multi-Panel Garment + Stitch + 3D SDF Texture WebGPU NeDO Solver
 import { movePoint, type PieceMove } from '../pattern/placement';
 import { recolorSeamLines } from '../pattern/seamColors';
@@ -200,7 +200,7 @@ export class NedoSolver {
       faceMat[f * 4 + 0] = mesh.faceMu[f];
       faceMat[f * 4 + 1] = mesh.faceBulk[f];
       faceMat[f * 4 + 2] = mesh.faceSlope[f];
-      faceMat[f * 4 + 3] = 0;
+      faceMat[f * 4 + 3] = mesh.faceOutward[f];
     }
     this.faceMatBuf = this._buf(faceMat, S);
 
@@ -629,6 +629,7 @@ export class NedoSolver {
     bodyStiffness = 1200.0,
     stitchStiffness = 18.0,
     friction = 0.55,
+    pressure = 0,
     frictionEps = 0.01,
     enableDressForm = true,
     enableFloor = true,
@@ -662,7 +663,7 @@ export class NedoSolver {
     u32[12] = (enableDressForm ? 1 : 0) | (enableFloor ? 2 : 0) | (animatedLimbs ? 4 : 0);
     f32[13] = floorY;
     f32[14] = 0.0001;
-    f32[15] = 0.0;
+    f32[15] = pressure;
 
     f32[16] = bodyScales[0];
     f32[17] = bodyScales[1];

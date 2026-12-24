@@ -1,5 +1,5 @@
 // Changed from upstream Atelier 3D: reads the mirrorId and mirrorTurn of linked mirrored pieces; saves only the added fabrics a project uses;
-// reads the reference sheet and its joined pages, tilted placements and point types; sewing marks and grain; inner lines; closures; the autosave holds every open tab.
+// reads the reference sheet and its joined pages, tilted placements and point types; sewing marks and grain; inner lines; closures; the autosave holds every open tab; pressure.
 // Local autosave persistence for Atelier 3D garment projects.
 //
 // The on-disk format is a plain GarmentProject with a top-level `version`
@@ -9,6 +9,7 @@
 // by quota errors, older builds or manual edits, and a malformed document must
 // never crash the editor.
 import { canSewShut } from '../pattern/holes';
+import { MAX_PRESSURE } from '../pattern/pressure';
 import type {
   ArmBend,
   AvatarMeasurements,
@@ -439,6 +440,9 @@ function parseProject(value: unknown): GarmentProject | null {
     if (!measurements) return null;
     project.measurements = measurements;
   }
+
+  const pressure = asFiniteNumber(source.pressure);
+  if (pressure !== null && pressure > 0) project.pressure = Math.min(pressure, MAX_PRESSURE);
 
   // A broken reference sheet is dropped; the pieces are worth more than the sheet.
   const reference = parseReference(source.reference);
