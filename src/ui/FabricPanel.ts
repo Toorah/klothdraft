@@ -140,7 +140,7 @@ export class FabricPanel {
 
   /** Switch between the list (null) and the edit view, keeping keyboard focus and the list's scroll position. */
   private show(id: string | null): void {
-    const scroller = this.container.closest<HTMLElement>('.side-panel');
+    const scroller = this.container.closest<HTMLElement>('.panel-page');
     const previous = this.openId;
     if (!previous && scroller) this.listScroll = scroller.scrollTop;
     this.openId = id;
@@ -164,19 +164,12 @@ export class FabricPanel {
     const target = this.targetText();
     const html = `
       <div class="fabric-head">
-        <h2>Fabrics</h2>
-        <button type="button" class="btn" data-action="new"><svg><use href="#i-plus" /></svg>New fabric</button>
+        <p class="fabric-hint">${
+          target ? `Tap one to use it on <strong>${escapeHtml(target)}</strong>.` : 'There are no pieces to put a fabric on yet.'
+        }</p>
+        <button type="button" class="btn" data-action="new" aria-label="New fabric"><svg><use href="#i-plus" /></svg>New</button>
       </div>
-      <p class="fabric-hint">${
-        target ? `Tap a fabric to use it on <strong>${escapeHtml(target)}</strong>.` : 'There are no pieces to put a fabric on yet.'
-      }</p>
-      <h3>Your fabrics</h3>
-      ${
-        own.length > 0
-          ? `<ul class="fabric-list">${own.map((f) => this.rowMarkup(f)).join('')}</ul>`
-          : '<p class="fabric-hint">None yet. Fabrics you add are kept on this device.</p>'
-      }
-      <h3>Built in</h3>
+      ${own.length > 0 ? `<h3>Your fabrics</h3><ul class="fabric-list">${own.map((f) => this.rowMarkup(f)).join('')}</ul><h3>Built in</h3>` : ''}
       <ul class="fabric-list">${builtIn.map((f) => this.rowMarkup(f)).join('')}</ul>`;
     if (html === this.shownHtml) return;
 
@@ -196,7 +189,7 @@ export class FabricPanel {
   private rowMarkup(fabric: FabricPreset): string {
     const worn = this.worn.has(fabric.id);
     const name = escapeHtml(fabric.name);
-    const verb = isBuiltInFabric(fabric.id) ? 'Details' : 'Edit';
+    const verb = isBuiltInFabric(fabric.id) ? 'View' : 'Edit';
     return `<li class="fabric-row${worn ? ' worn' : ''}" data-id="${escapeHtml(fabric.id)}">
       <button type="button" class="fabric-use" data-action="use" aria-pressed="${worn}"${this.pieceCount === 0 ? ' disabled' : ''}>
         <span class="fabric-chip" style="${escapeHtml(chipStyle(fabric))}"></span>

@@ -4,7 +4,8 @@ import type { AvatarMeasurements } from '../types';
 import { getDefaultMeasurements, measurementLimits, type AvatarGender } from '../sim/avatar';
 
 export interface AvatarPanelCallbacks {
-  onChangeMeasurements(m: AvatarMeasurements): void;
+  /** `continued` while a slider is still being dragged. */
+  onChangeMeasurements(m: AvatarMeasurements, continued: boolean): void;
   onResetMeasurements(): void;
 }
 
@@ -40,7 +41,14 @@ export class AvatarPanel {
     for (const { key } of FIELDS) {
       const { number, range } = this.inputs(key);
       number.addEventListener('change', () => this.commit(key, Number.parseFloat(number.value)));
-      range.addEventListener('input', () => this.commit(key, Number(range.value)));
+      let dragging = false;
+      range.addEventListener('input', () => {
+        this.commit(key, Number(range.value), dragging);
+        dragging = true;
+      });
+      range.addEventListener('change', () => {
+        dragging = false;
+      });
     }
     container.querySelector('button')!.addEventListener('click', () => callbacks.onResetMeasurements());
   }
@@ -51,10 +59,10 @@ export class AvatarPanel {
     for (const { key } of FIELDS) this.sync(key);
   }
 
-  private commit(key: MeasurementKey, value: number): void {
+  private commit(key: MeasurementKey, value: number, continued = false): void {
     if (Number.isFinite(value) && value > 0) {
       this.measurements[key] = value;
-      this.callbacks.onChangeMeasurements({ ...this.measurements });
+      this.callbacks.onChangeMeasurements({ ...this.measurements }, continued);
     }
     this.sync(key);
   }

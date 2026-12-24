@@ -37,16 +37,18 @@ The next time your preparing to reluctantly shill out an arm and a leg for your 
 
 ## Workspace and controls
 
-Four modes (keys `1` to `4`): **Pattern** (fullscreen 2D), **Fit** (2D next to 3D), **Mannequin** (body measurements) and **Fabrics**.
+The pattern (2D) and the garment (3D) are side by side; the button in the corner of each shows it fullscreen (keys `1` and `2`). The side panel (`3`) has the tabs **Details** (the selection), **Fabrics** and **Mannequin**. Every action is in the menus with its key. A tablet must be held sideways.
+
+**Simulate** (`Space`) sews the garment and pauses it, **Reset** (`Shift+A`) puts the pieces back around the body. It is off when a pattern opens; changing the pattern pauses and resets too. The points of a piece show, and can be edited, only while **Edit points** (`Shift+V`) is on.
 
 | | Mouse | Pen | Fingers |
 | --- | --- | --- | --- |
 | 2D | Click and drag to draw and edit, wheel to zoom, middle-drag or Alt-drag to pan | Draws and edits | One moves the view, two move and zoom |
 | 3D | Drag to turn, wheel to zoom, middle-drag to pan, Alt-drag to pull cloth | Moves pieces, pulls cloth, turns the view elsewhere | One turns the view, two move and zoom |
 
-**Finger editing** in the top bar lets one finger edit like the pen. The bar under the 2D view shows the actions for the selected piece, point, edge or seam, so nothing needs a double-click, right-click or key.
+**Pen editing** in the top bar switches to **Finger editing**, which lets one finger edit like the pen. On a tablet, the bar under the 2D view shows the actions for the selected piece, point, edge or seam, so nothing needs a double-click, right-click or key.
 
-**Appearance** in the top bar chooses one of three designs, in light, dark or matching the device. All colours, fonts and sizes are in `src/theme.css`, except the seam colours in `src/pattern/seamColors.ts`.
+**Edit > Preferences** chooses one of three designs, in light, dark or matching the device. All colours, fonts and sizes are in `src/theme.css`, except the seam colours in `src/pattern/seamColors.ts`.
 
 **File > Import Reference** shows a PDF page, an SVG or an image behind the pieces. With the **Reference** tool (`R`), draw a line over a known length and enter that length to size the reference. The pieces keep their size. The file stays on the device and is included in saved project files.
 
@@ -54,7 +56,7 @@ Four modes (keys `1` to `4`): **Pattern** (fullscreen 2D), **Fit** (2D next to 3
 
 **Curve** (`C`) makes an edge follow a curve, such as one in the reference: choose the edge, then tap points along the curve. The edge becomes the single curve closest to those points; its ends, seam and marks stay. If it is more than 2 mm away from a point, the bar warns and offers to split the edge. **Fit curve** on a selected edge does the same.
 
-**Button** (`Y`) adds a button and its buttonhole with two taps, the button first; the piece with the buttonhole goes on top. On a linked mirrored piece a dashed ring marks where the two match. To make a seam a zipper, choose its edge with **Sew** and press **Zipper**; **Set opening** opens it partway. **Open** opens or closes the chosen closure, and **Fastened** above the 3D view all of them. The cloth goes on from where it hangs, except that closing a button sews the garment again, so that the right piece ends up on top.
+**Button** (`Y`) adds a button and its buttonhole with two taps, the button first; the piece with the buttonhole goes on top. On a linked mirrored piece a dashed ring marks where the two match. To make a seam a zipper, choose its edge with **Sew** and press **Zipper**; **Set opening** opens it partway. **Open** opens or closes the chosen closure, and **Fastened** in the **Garment** menu all of them. The cloth goes on from where it hangs, except that closing a button sews the garment again, so that the right piece ends up on top.
 
 ## Local Development
 

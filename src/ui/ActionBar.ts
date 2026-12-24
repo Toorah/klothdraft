@@ -1,6 +1,7 @@
-// Buttons for whatever is picked in the 2D editor, so every step works by pen or finger
-// without double-clicks, right-clicks or keys. In the desktop layout the actions for a selection are in a menu instead,
-// which shows their shortcuts.
+// Actions for whatever is picked in the 2D editor, so every step works by pen or finger without double-clicks,
+// right-clicks or keys. The steps of a drawing tool are in the bar. The actions for a selection are in the Details tab
+// of the side panel and in the Piece menu, and in the tablet layout also in the bar; on desktop the bar only says what
+// is selected.
 import type { PlacementZone } from '../types';
 import type { PointType } from '../pattern/pointType';
 import type { MarkKind } from '../pattern/marks';
@@ -11,6 +12,13 @@ import { isDesktopLayout } from './theme';
 export interface ActionBarCallbacks {
   onPlace(zone: PlacementZone): void;
   onDuplicate(): void;
+  onRename(panelId: string, name: string): void;
+  /** Put the cursor in the name field of the Details tab. */
+  onAskName(): void;
+  /** Open the list of fabrics. */
+  onChooseFabric(): void;
+  /** Run an action that needs the 2D view, and show that view first if it is hidden. */
+  onNeedCanvas(run: () => void): void;
   /** Turn the picked edge into a curve with the Curve tool. */
   onFitCurve(edgeIndex: number): void;
   onSheetPage(page: number): void;
@@ -20,10 +28,10 @@ export interface ActionBarCallbacks {
 }
 
 const ZONES: ReadonlyArray<[PlacementZone, string]> = [
-  ['front', 'Body front'],
-  ['back', 'Body back'],
-  ['left', 'Body left'],
-  ['right', 'Body right'],
+  ['front', 'Front'],
+  ['back', 'Back'],
+  ['left', 'Left'],
+  ['right', 'Right'],
 ];
 
 const POINT_TYPES: ReadonlyArray<[PointType, string, string]> = [
@@ -41,21 +49,33 @@ interface ButtonOptions {
   disabled?: boolean;
   primary?: boolean;
   pressed?: boolean;
+  /** One of a few to choose from, not a switch of its own. */
+  choice?: boolean;
+  /** Asks for a value on the canvas. */
+  asks?: boolean;
   /** False where the key of this action does something else. */
   showKey?: boolean;
 }
 
+/** Where actions are being drawn: buttons in the bar, only text in the status line, or rows in the panel or menu. */
+type Place = 'bar' | 'status' | 'details' | 'menu';
+
 export class ActionBar {
+  private host: HTMLElement;
+  private place: Place = 'bar';
   private shown = '';
   private context: EditorContext | null = null;
   private unit: Unit = 'cm';
 
   constructor(
-    private readonly host: HTMLElement,
+    private readonly bar: HTMLElement,
+    private readonly details: HTMLElement,
     private readonly menu: HTMLElement,
     private readonly editor: PatternEditor2D,
     private readonly callbacks: ActionBarCallbacks,
-  ) {}
+  ) {
+    this.host = bar;
+  }
 
   render(context: EditorContext): void {
     const key = JSON.stringify(context);
@@ -68,17 +88,26 @@ export class ActionBar {
   redraw(): void {
     const { context } = this;
     if (!context) return;
-    this.host.replaceChildren();
-    this.menu.replaceChildren();
-
-    if (context.tool === 'draw') this.renderDraw(context);
-    else if (context.tool === 'line') this.renderLine(context);
-    else if (context.tool === 'seam') this.renderSeam(context);
-    else if (context.tool === 'button') this.renderButton(context);
-    else if (context.tool === 'curve') this.renderCurve(context);
-    else if (context.tool === 'sheet') this.renderSheet(context);
-    else this.renderSelection(context);
-    this.menu.parentElement!.hidden = this.menu.childElementCount === 0;
+    const steps = context.tool !== 'select';
+    this.bar.parentElement!.classList.toggle('steps', steps);
+    const places: [Place, HTMLElement][] = [
+      [steps || !isDesktopLayout() ? 'bar' : 'status', this.bar],
+      ['details', this.details],
+      ['menu', this.menu],
+    ];
+    for (const [place, host] of places) {
+      this.place = place;
+      this.host = host;
+      host.replaceChildren();
+      if (!steps) this.renderSelection(context);
+      else if (place !== 'bar') this.text('Choose the Select tool to edit a piece.');
+      else if (context.tool === 'draw') this.renderDraw(context);
+      else if (context.tool === 'line') this.renderLine(context);
+      else if (context.tool === 'seam') this.renderSeam(context);
+      else if (context.tool === 'button') this.renderButton(context);
+      else if (context.tool === 'curve') this.renderCurve(context);
+      else if (context.tool === 'sheet') this.renderSheet(context);
+    }
   }
 
   private renderDraw({ draftPoints, canFinish }: EditorContext): void {
@@ -259,8 +288,8 @@ export class ActionBar {
     input.select();
   }
 
-  private renderSelection({ piece, point, edge, shape, mark, shownMarks, group, button, zip }: EditorContext): void {
-    const { editor } = this;
+  private renderSelection({ piece, point, edge, shape, mark, shownMarks, group, button, zip, editPoints }: EditorContext): void {
+    const { editor, place } = this;
     const shown = (kind: MarkKind) => shownMarks.includes(kind);
     if (group !== null) {
       if (group === 0) this.text('Tap the pieces to move, rotate or scale together.', true);
@@ -272,13 +301,21 @@ export class ActionBar {
       this.severalButton(true);
       if (group > 0) this.text('Tap an edge length to scale everything to it.', true);
     } else if (!piece) {
-      this.text('Choose a piece to edit it.');
-      this.severalButton(false);
+      this.text(place === 'details' ? 'Select something' : 'Choose a piece to edit it.');
+      if (place !== 'details') this.severalButton(false);
     } else if (point) {
       this.text(point.inner ? 'Point of a line' : 'Point');
-      for (const [type, label, title] of point.end ? [] : POINT_TYPES) {
-        this.button(label, () => editor.setSelectedPointType(type), { title, pressed: point.type === type });
+      const { host } = this;
+      if (place === 'details' && !point.end) {
+        this.host = document.createElement('div');
+        this.host.className = 'choices';
+        host.append(this.host);
       }
+      for (const [type, label, title] of point.end ? [] : POINT_TYPES) {
+        this.button(label, () => editor.setSelectedPointType(type), { title, pressed: point.type === type, choice: true });
+      }
+      this.host = host;
+      this.separator();
       this.button('Delete point', () => editor.deleteSelectedPoint(), {
         disabled: !point.canDelete,
         title: point.canDelete ? undefined : `A ${point.inner ? 'line this short' : 'piece with three points'} can only be deleted as a whole`,
@@ -286,12 +323,13 @@ export class ActionBar {
       if (point.inner) this.deleteLineButton(false); // here Backspace deletes the point
     } else if (button) {
       const what = button.kind === 'button' ? 'Button' : 'Buttonhole';
-      this.text(`${what}, ${button.size} cm. Drag it to move it.`, true);
+      this.text(place === 'details' ? what : `${what}, ${button.size} cm. Drag it to move it.`, true);
+      this.numberField('Size', button.size, () => editor.editButtonSize());
       if (button.outside) this.text('Not on the cloth, so it holds nothing.', true);
       if (button.open === null) {
         this.text(`Not paired. Use the Button tool to give it a ${button.kind === 'button' ? 'buttonhole' : 'button'}.`, true);
       } else this.openButton(button.open);
-      this.button('Set size', () => editor.editButtonSize());
+      if (place !== 'details') this.button('Set size', () => editor.editButtonSize(), { asks: true });
       if (button.kind === 'hole') {
         this.button('Along grain', () => editor.turnButtonhole(), {
           pressed: button.along,
@@ -305,10 +343,11 @@ export class ActionBar {
       else {
         const [a, b] = mark.legs;
         this.text(`Dart, ${mark.width} cm wide, sides ${a === b ? a : `${a} and ${b}`} cm, ${place}`, true);
-        this.button('Set width', () => editor.editDartWidth());
-        this.button('Set length', () => editor.editDartLength());
+        this.button('Set width', () => editor.editDartWidth(), { asks: true });
+        this.button('Set length', () => editor.editDartLength(), { asks: true });
       }
       this.button('Set position', () => editor.editMarkPosition(), {
+        asks: true,
         title: 'Enter the distance from the highlighted end of the edge',
       });
       this.button(mark.kind === 'notch' ? 'Delete notch' : 'Delete dart', () => editor.deleteSelectedMark());
@@ -332,17 +371,24 @@ export class ActionBar {
         });
       }
       if (shape?.cut === 'dart') {
-        this.button('Set width', () => editor.editInnerDart('width'));
-        this.button('Set length', () => editor.editInnerDart('length'));
+        this.button('Set width', () => editor.editInnerDart('width'), { asks: true });
+        this.button('Set length', () => editor.editInnerDart('length'), { asks: true });
         this.curveButton(edge);
       } else {
+        this.lengthField(edge.length);
         if (zip) this.text('Zipper');
         if (zip) this.zipButtons(zip);
         this.edgeButtons(edge);
       }
       this.deleteLineButton();
     } else if (edge) {
-      this.text(`Edge, ${edge.length} cm${edge.sewn ? `, ${edge.sewn} cm with darts closed` : ''}`, true);
+      const sewn = edge.sewn ? `${edge.sewn} cm with darts closed` : '';
+      if (place === 'details') {
+        this.text('Edge');
+        this.lengthField(edge.length);
+        if (sewn) this.text(sewn, true);
+        this.separator();
+      } else this.text(`Edge, ${edge.length} cm${sewn && `, ${sewn}`}`, true);
       if (zip) this.text('Zipper');
       if (zip) this.zipButtons(zip);
       if (shown('allowance')) this.allowanceButton('this edge');
@@ -363,6 +409,7 @@ export class ActionBar {
         });
       }
       this.button('Scale to length', () => editor.editScaleToEdge(), {
+        asks: true,
         title: 'Enter the length of this edge and scale the whole piece to match',
       });
       this.button('Level edge', () => editor.levelSelectedEdge(), {
@@ -373,11 +420,17 @@ export class ActionBar {
       });
       this.edgeButtons(edge);
     } else {
-      this.text(piece.name);
+      if (place === 'details') this.nameField(piece);
+      else if (place !== 'status') this.text(piece.name);
+      else if (editPoints) this.text('Drag a point or a handle. Double-click an edge to add a point.');
+      else this.text(`${piece.name} selected. Turn on Edit points to change its shape, or Shift+click to choose several pieces.`);
+      if (place === 'menu') this.button('Rename', () => this.callbacks.onAskName(), { asks: true });
       this.placementSelect(piece.zone);
+      if (place === 'details') this.fabricField(piece.fabric);
+      this.separator();
       if (shown('allowance')) this.allowanceButton('every edge of this piece');
       if (shown('grain')) {
-        this.button('Set grain', () => editor.editGrain(), { title: 'Enter the direction of the grainline' });
+        this.button('Set grain', () => editor.editGrain(), { asks: true, title: 'Enter the direction of the grainline' });
       }
       if (shown('darts')) {
         this.button('Add waist dart', () => editor.addInnerDart(), { title: 'Add a dart with a point at both ends' });
@@ -395,6 +448,7 @@ export class ActionBar {
         });
       }
       this.severalButton(false);
+      this.separator();
       this.button('Delete', () => editor.deleteSelectedPanel());
     }
   }
@@ -406,19 +460,23 @@ export class ActionBar {
   private zipButtons({ open, opening }: NonNullable<EditorContext['zip']>): void {
     this.text(open ? `Open ${opening} cm` : 'Closed');
     this.openButton(open);
-    this.button('Set opening', () => this.editor.editZipOpening(), { title: 'Enter how far the zipper is open' });
+    this.button('Set opening', () => this.editor.editZipOpening(), { asks: true, title: 'Enter how far the zipper is open' });
     this.button('Open from other end', () => this.editor.turnZip());
   }
 
   /** Actions for an edge of the outline or of a line inside. */
   private edgeButtons({ curved }: { curved: boolean }): void {
     const { editor } = this;
-    this.button('Set length', () => editor.editSelectedEdgeLength(), {
-      title: 'Move one end of this edge; the other points stay where they are',
-    });
+    if (this.place !== 'details') {
+      this.button('Set length', () => editor.editSelectedEdgeLength(), {
+        asks: true,
+        title: 'Move one end of this edge; the other points stay where they are',
+      });
+    }
     this.button('Add point', () => editor.addPointToSelectedEdge(), { title: 'Double-click the edge' });
     this.curveButton({ curved });
     this.button('Fit curve', () => this.callbacks.onFitCurve(editor.selectedEdgeIndex!), {
+      asks: true,
       title: 'Make this edge follow a curve by tapping points along it',
     });
   }
@@ -437,14 +495,14 @@ export class ActionBar {
   }
 
   private allowanceButton(target: string): void {
-    this.button('Seam allowance', () => this.editor.editAllowance(), { title: `Seam allowance of ${target}` });
+    this.button('Seam allowance', () => this.editor.editAllowance(), { asks: true, title: `Seam allowance of ${target}` });
   }
 
   private transformButtons(): void {
     const { editor } = this;
     this.button('Rotate 90°', () => editor.rotateSelection(90), { title: 'Rotate a quarter turn clockwise' });
-    this.button('Rotate by', () => editor.editRotation(), { title: 'Enter an angle in degrees' });
-    this.button('Scale by', () => editor.editScale(), { title: 'Enter a size in percent' });
+    this.button('Rotate by', () => editor.editRotation(), { asks: true, title: 'Enter an angle in degrees' });
+    this.button('Scale by', () => editor.editScale(), { asks: true, title: 'Enter a size in percent' });
   }
 
   private severalButton(pressed: boolean): void {
@@ -454,39 +512,122 @@ export class ActionBar {
     });
   }
 
-  /** `hint` text is shown in full instead of being shortened. */
+  /** `hint` text is shown in full instead of being shortened. In the panel, the first text is the title. */
   private text(content: string, hint = false): void {
     const el = document.createElement('span');
-    el.className = `action-label${hint ? ' hint' : ''}`;
+    if (this.place === 'details') el.className = this.host.childElementCount === 0 ? 'details-title' : 'details-note';
+    else if (this.place === 'menu') el.className = 'menu-note';
+    else el.className = `action-label${hint ? ' hint' : ''}`;
     el.textContent = content;
     this.host.append(el);
   }
 
+  private separator(): void {
+    if (this.place !== 'details' && this.place !== 'menu') return;
+    const el = document.createElement('div');
+    el.className = 'menu-sep';
+    this.host.append(el);
+  }
+
   private button(label: string, run: () => void, options: ButtonOptions = {}): void {
+    if (this.place === 'status') return;
     const el = document.createElement('button');
-    const inMenu = isDesktopLayout() && this.context!.tool === 'select';
+    const row = this.place !== 'bar';
+    const { pressed, choice } = options;
     el.type = 'button';
-    el.className = `${inMenu ? 'menu-item' : 'btn'}${options.primary ? ' primary' : ''}${options.pressed ? ' active' : ''}`;
+    el.className = row ? 'menu-item' : 'btn';
+    if (pressed !== undefined && !choice) el.classList.add(row ? 'menu-toggle' : 'toggle');
+    if (options.primary) el.classList.add('primary');
+    if (pressed) el.classList.add('active');
     el.textContent = label;
     el.title = options.title ?? '';
     if (options.showKey !== false) attachKeys(el);
+    if (row && options.asks) el.firstChild!.textContent += '…';
+    if (row && pressed !== undefined && !choice) el.insertAdjacentHTML('beforeend', '<svg class="check"><use href="#i-check" /></svg>');
     el.disabled = options.disabled ?? false;
-    if (options.pressed !== undefined) el.setAttribute('aria-pressed', String(options.pressed));
+    if (pressed !== undefined) el.setAttribute('aria-pressed', String(pressed));
     el.addEventListener('click', () => {
       // Focus first: some actions open their own input. Keys such as Backspace act on the canvas.
       this.editor.focus();
-      run();
+      if (options.asks) this.callbacks.onNeedCanvas(run);
+      else run();
     });
-    (inMenu ? this.menu : this.host).append(el);
+    this.host.append(el);
+  }
+
+  /** A labelled row for a control in the panel or a menu. */
+  private field(label: string, control: HTMLElement): void {
+    const el = document.createElement('label');
+    el.className = this.place === 'menu' ? 'menu-field' : 'field';
+    el.append(label, control);
+    this.host.append(el);
+  }
+
+  private input(value: string, commit: (value: string) => void): HTMLInputElement {
+    const input = document.createElement('input');
+    input.type = 'text';
+    input.value = value;
+    input.addEventListener('change', () => commit(input.value));
+    input.addEventListener('keydown', (event) => {
+      if (event.key === 'Escape') input.value = value;
+      if (event.key === 'Enter' || event.key === 'Escape') this.editor.focus(); // leaving the field commits it
+    });
+    return input;
+  }
+
+  /** `edit` is the action that would ask for this value on the canvas. */
+  private numberField(label: string, value: string, edit: () => void): void {
+    if (this.place !== 'details') return;
+    const input = this.input(value, (typed) => {
+      const number = Number.parseFloat(typed.trim().replace(',', '.'));
+      if (Number.isFinite(number)) this.editor.withValue(number, edit);
+      this.redraw(); // shows the value again if it was refused
+    });
+    input.inputMode = 'decimal';
+    input.className = 'length-input';
+    this.field(`${label} (cm)`, input);
+  }
+
+  private lengthField(length: string): void {
+    this.numberField('Length', length, () => this.editor.editSelectedEdgeLength());
+  }
+
+  private nameField({ id, name }: NonNullable<EditorContext['piece']>): void {
+    const input = this.input(name, (typed) => {
+      if (typed.trim()) this.callbacks.onRename(id, typed.trim());
+      else input.value = name;
+    });
+    input.id = 'piece-name';
+    input.maxLength = 60;
+    input.autocomplete = 'off';
+    this.field('Name', input);
+  }
+
+  private fabricField({ name, color }: NonNullable<EditorContext['piece']>['fabric']): void {
+    const el = document.createElement('button');
+    el.type = 'button';
+    el.className = 'btn fabric-field';
+    el.title = 'Choose another fabric';
+    const chip = document.createElement('span');
+    chip.className = 'fabric-chip';
+    chip.style.backgroundColor = color;
+    const text = document.createElement('span');
+    text.textContent = name;
+    el.append(chip, text);
+    el.addEventListener('click', () => this.callbacks.onChooseFabric());
+    this.field('Fabric', el);
   }
 
   private placementSelect(zone: PlacementZone): void {
+    if (this.place === 'status') return;
     const select = document.createElement('select');
-    select.setAttribute('aria-label', 'Place on body');
     select.title = 'Where the piece sits on the body';
-    for (const [value, label] of ZONES) select.add(new Option(label, value));
+    for (const [value, label] of ZONES) select.add(new Option(this.place === 'bar' ? `Body ${label.toLowerCase()}` : label, value));
     select.value = zone === 'flat' ? 'front' : zone;
     select.addEventListener('change', () => this.callbacks.onPlace(select.value as PlacementZone));
-    this.host.append(select);
+    if (this.place === 'bar') {
+      select.setAttribute('aria-label', 'Place on body');
+      this.host.append(select);
+    } else this.field('Place on body', select);
   }
 }

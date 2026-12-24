@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- Changed from upstream Atelier 3D: separate Pattern, Fit, Mannequin and Fabrics modes; Duplicate piece; Seam colours toggle; snapping and linked mirrored pieces; back icon; reference files; curve tool; inner line tool; sewing marks; choice of design and light or dark; actions menu and shortcut list; link preview tags; build number and list of changes. -->
+<!-- Changed from upstream Atelier 3D: menu bar, 2D and 3D side by side with a side panel; Duplicate piece; Seam colours toggle; snapping and linked mirrored pieces; back icon; reference files; curve tool; inner line tool; sewing marks; choice of design and light or dark; actions menu and shortcut list; link preview tags; build number and list of changes; Edit points switch; message on an upright tablet. -->
 <html lang="en">
 <head>
   <meta charset="utf-8" />
@@ -59,8 +59,19 @@
     <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19 7.5" /></symbol>
     <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14" /></symbol>
     <symbol id="i-minus" viewBox="0 0 24 24"><path d="M5 12h14" /></symbol>
-    <symbol id="i-fit" viewBox="0 0 24 24"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5" /></symbol>
+    <symbol id="i-fit" viewBox="0 0 24 24"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5" /><path d="M9 15.500v-6L12 8l3 1.500v6z" /></symbol>
     <symbol id="i-back" viewBox="0 0 24 24"><path d="M20 12H5M11 6l-6 6 6 6" /></symbol>
+    <symbol id="i-down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6" /></symbol>
+    <symbol id="i-play" viewBox="0 0 24 24"><path d="m8 5 11 7-11 7z" /></symbol>
+    <symbol id="i-pause" viewBox="0 0 24 24"><path d="M8 5v14M16 5v14" /></symbol>
+    <symbol id="i-reset" viewBox="0 0 24 24"><path d="M5.5 8.5A8 8 0 1 1 4 13" /><path d="M5 3.500v5h5" /></symbol>
+    <symbol id="i-pull" viewBox="0 0 24 24"><path d="M5 3c0 4.500 1.500 6 5.500 7 2.400.6 2.400 3.400 0 4-4 1-5.500 2.500-5.500 7" /><path d="M16 12h5.500M18.500 9l3 3-3 3" /></symbol>
+    <symbol id="i-full" viewBox="0 0 24 24"><path d="M14 4h6v6M20 4l-7 7M10 20H4v-6M4 20l7-7" /></symbol>
+    <symbol id="i-small" viewBox="0 0 24 24"><path d="M20 10h-6V4M14 10l7-7M4 14h6v6M10 14l-7 7" /></symbol>
+    <symbol id="i-points" viewBox="0 0 24 24"><path d="m10 10 10 4-4.500 1.800-1.800 4.700z" /><path d="M3.500 3.500h5v5h-5zM8.500 6H15M6 8.500V15" /></symbol>
+    <symbol id="i-pen" viewBox="0 0 24 24"><path d="m4 20 1.200-4.800L16 4.400a2 2 0 0 1 2.800 0l.8.8a2 2 0 0 1 0 2.800L8.800 18.800z" /><path d="m14 6.500 3.500 3.500" /></symbol>
+    <symbol id="i-finger" viewBox="0 0 24 24"><path d="M9 14V4.500a1.750 1.750 0 0 1 3.500 0V11l5 1.200a2.500 2.500 0 0 1 1.900 2.900L18.500 21h-8l-5-5.800a1.600 1.600 0 0 1 2.300-2.200L9 14" /></symbol>
+    <symbol id="i-turn" viewBox="0 0 24 24"><rect x="2.500" y="9" width="19" height="12" rx="1.500" /><path d="M7 5.500a7 7 0 0 1 10 0M17 2v3.500h-3.500" /></symbol>
     <symbol id="i-close" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18" /></symbol>
   </svg>
 
@@ -68,67 +79,125 @@
     <header class="topbar">
       <span class="brand-name"><svg aria-hidden="true"><use href="#i-logo" /></svg><span>%VITE_APP_NAME%</span></span>
 
-      <div class="dropdown">
-        <button class="btn quiet menu-trigger" aria-expanded="false">File</button>
-        <div class="dropdown-menu">
-          <button class="menu-item" id="mi-new-blank">New blank pattern</button>
-          <button class="menu-item" id="mi-new-dress">New from example: dress</button>
-          <button class="menu-item" id="mi-new-top">New from example: top</button>
-          <div class="menu-sep"></div>
-          <button class="menu-item" id="mi-open-proj">Open project…</button>
-          <button class="menu-item" id="mi-save-proj">Save project</button>
-          <div class="menu-sep"></div>
-          <button class="menu-item" id="mi-print-pdf">Print pattern at full size…</button>
-          <button class="menu-item" id="mi-import-svg">Import SVG as pieces…</button>
-          <button class="menu-item" id="mi-import-reference">Import Reference…</button>
-          <button class="menu-item" id="mi-export-svg">Export SVG</button>
-          <button class="menu-item" id="mi-snapshot">Save picture of 3D view</button>
-        </div>
-      </div>
-
-      <nav class="segmented" id="mode-switch" aria-label="Workspace">
-        <button class="btn" data-mode="pattern" title="Draft pattern pieces">Pattern</button>
-        <button class="btn" data-mode="fit" title="Sew the pieces and see them on the body">Fit</button>
-        <button class="btn" data-mode="mannequin" title="Set the body measurements">Mannequin</button>
-        <button class="btn" data-mode="fabrics" title="Choose fabric for each piece">Fabrics</button>
-      </nav>
-
-      <div class="topbar-end">
-        <button class="btn touch-only" id="btn-finger" aria-pressed="false" title="Let a finger draw and edit like the pen. Two fingers always move and zoom.">Finger editing</button>
-        <button class="btn quiet icon" id="mi-undo" aria-label="Undo" title="Undo"><svg><use href="#i-undo" /></svg></button>
-        <button class="btn quiet icon" id="mi-redo" aria-label="Redo" title="Redo"><svg><use href="#i-redo" /></svg></button>
-        <button class="btn quiet desktop-only" id="btn-shortcuts">Shortcuts</button>
-        <div class="dropdown align-end">
-          <button class="btn quiet menu-trigger" aria-expanded="false">Preferences</button>
+      <nav class="menubar" aria-label="Menu">
+        <div class="dropdown">
+          <button class="btn quiet menu-trigger" aria-expanded="false">File</button>
           <div class="dropdown-menu">
-            <div class="menu-field">
-              <label for="design-select">Design</label>
-              <select id="design-select">
-                <option value="mat">Cutting mat</option>
-                <option value="chalk">Tailor’s chalk</option>
-                <option value="trace">Tracing blue</option>
-              </select>
-            </div>
-            <div class="menu-field">
-              <label for="appearance-select">Light or dark</label>
-              <select id="appearance-select">
-                <option value="auto">Match device</option>
-                <option value="light">Light</option>
-                <option value="dark">Dark</option>
-              </select>
-            </div>
-            <div class="menu-field">
-              <label for="layout-select">Layout</label>
-              <select id="layout-select">
-                <option value="auto">Match device</option>
-                <option value="tablet">Tablet</option>
-                <option value="desktop">Desktop</option>
-              </select>
-            </div>
+            <button class="menu-item" id="mi-new-blank">New blank pattern</button>
+            <button class="menu-item" id="mi-new-dress">New from example: dress</button>
+            <button class="menu-item" id="mi-new-top">New from example: top</button>
             <div class="menu-sep"></div>
-            <button class="menu-item" id="mi-changes">What’s new<span class="build-name" id="build-name"></span></button>
+            <button class="menu-item" id="mi-open-proj">Open project…</button>
+            <button class="menu-item" id="mi-save-proj">Save project</button>
+            <div class="menu-sep"></div>
+            <button class="menu-item" id="mi-import-svg">Import SVG as pieces…</button>
+            <button class="menu-item" id="mi-import-reference">Import Reference…</button>
+            <button class="menu-item" id="mi-export-svg">Export SVG</button>
+            <button class="menu-item" id="mi-snapshot">Save picture of 3D view</button>
+            <div class="menu-sep"></div>
+            <button class="menu-item" id="mi-print-pdf">Print pattern at full size…</button>
           </div>
         </div>
+        <div class="dropdown">
+          <button class="btn quiet menu-trigger" aria-expanded="false">Edit</button>
+          <div class="dropdown-menu">
+            <button class="menu-item" data-press="#mi-undo">Undo</button>
+            <button class="menu-item" data-press="#mi-redo">Redo</button>
+            <div class="menu-sep"></div>
+            <button class="menu-item" id="mi-copy">Copy</button>
+            <button class="menu-item" id="mi-paste" disabled>Paste</button>
+            <div class="menu-sep"></div>
+            <button class="menu-item menu-toggle" data-press="#btn-points" aria-pressed="false">Edit points<svg class="check"><use href="#i-check" /></svg></button>
+            <button class="menu-item menu-toggle" data-press="#btn-symmetry" aria-pressed="false">Symmetry<svg class="check"><use href="#i-check" /></svg></button>
+            <button class="menu-item menu-toggle" data-press="#btn-mirror-pair" aria-pressed="false">Mirror pair<svg class="check"><use href="#i-check" /></svg></button>
+            <button class="menu-item menu-toggle" data-press="#btn-snap" aria-pressed="false">Snap<svg class="check"><use href="#i-check" /></svg></button>
+            <div class="menu-sep"></div>
+            <button class="menu-item" id="mi-preferences">Preferences…</button>
+          </div>
+        </div>
+        <div class="dropdown">
+          <button class="btn quiet menu-trigger" aria-expanded="false">Piece</button>
+          <div class="dropdown-menu" id="piece-menu"></div>
+        </div>
+        <div class="dropdown">
+          <button class="btn quiet menu-trigger" aria-expanded="false">Garment</button>
+          <div class="dropdown-menu">
+            <button class="menu-item menu-toggle" data-press="#btn-sim-toggle" aria-pressed="false">Simulate<svg class="check"><use href="#i-check" /></svg></button>
+            <button class="menu-item" data-press="#btn-sim-arrange">Reset</button>
+            <button class="menu-item menu-toggle" id="btn-fasten" title="Close or open every button and zipper" hidden aria-pressed="false">Fastened<svg class="check"><use href="#i-check" /></svg></button>
+            <button class="menu-item menu-toggle" data-press="#btn-grab3d" aria-pressed="false">Pull cloth<svg class="check"><use href="#i-check" /></svg></button>
+            <div class="menu-sep"></div>
+            <div class="menu-field">
+              <label for="quality-select">Cloth detail</label>
+              <select id="quality-select">
+                <option value="fast">Low, faster</option>
+                <option value="studio" selected>Medium</option>
+                <option value="high">High, slower</option>
+              </select>
+            </div>
+            <details class="menu-details">
+              <summary>Simulation settings</summary>
+              <div class="menu-field"><label for="inp-mesh-cm">Mesh size (cm)</label><input id="inp-mesh-cm" type="number" min="1.0" max="5.0" step="0.2" value="2.2" /></div>
+              <div class="menu-field"><label for="inp-nedo-iters">Steps per frame</label><input id="inp-nedo-iters" type="number" min="2" max="64" step="2" value="24" /></div>
+              <div class="menu-field" id="sim-stats"></div>
+            </details>
+          </div>
+        </div>
+        <div class="dropdown">
+          <button class="btn quiet menu-trigger" aria-expanded="false">View</button>
+          <div class="dropdown-menu">
+            <button class="menu-item menu-toggle" data-fullscreen="2d" aria-pressed="false">2D fullscreen<svg class="check"><use href="#i-check" /></svg></button>
+            <button class="menu-item menu-toggle" data-fullscreen="3d" aria-pressed="false">3D fullscreen<svg class="check"><use href="#i-check" /></svg></button>
+            <button class="menu-item menu-toggle" data-press="#btn-panel" aria-pressed="false">Side panel<svg class="check"><use href="#i-check" /></svg></button>
+            <div class="menu-sep"></div>
+            <button class="menu-item menu-toggle" data-press="[data-mark='allowance']" aria-pressed="false">Seam allowance<svg class="check"><use href="#i-check" /></svg></button>
+            <button class="menu-item menu-toggle" data-press="[data-mark='darts']" aria-pressed="false">Darts<svg class="check"><use href="#i-check" /></svg></button>
+            <button class="menu-item menu-toggle" data-press="[data-mark='notches']" aria-pressed="false">Notches<svg class="check"><use href="#i-check" /></svg></button>
+            <button class="menu-item menu-toggle" data-press="[data-mark='grain']" aria-pressed="false">Grainlines<svg class="check"><use href="#i-check" /></svg></button>
+            <div class="menu-sep"></div>
+            <button class="menu-item" data-press="#btn-zoom-in">Zoom in</button>
+            <button class="menu-item" data-press="#btn-zoom-out">Zoom out</button>
+            <button class="menu-item" data-press="#mi-fit2d">Show all pieces</button>
+            <div class="menu-sep"></div>
+            <button class="menu-item" data-press="[data-view='front']">Front</button>
+            <button class="menu-item" data-press="[data-view='side']">Side</button>
+            <button class="menu-item" data-press="[data-view='back']">Back</button>
+            <div class="menu-sep"></div>
+            <button class="menu-item menu-toggle active" id="btn-show-body" aria-pressed="true">Show mannequin<svg class="check"><use href="#i-check" /></svg></button>
+            <button class="menu-item menu-toggle active" id="btn-show-garment" aria-pressed="true">Show garment<svg class="check"><use href="#i-check" /></svg></button>
+            <button class="menu-item menu-toggle active" id="btn-seam-colors" aria-pressed="true">Seam colours<svg class="check"><use href="#i-check" /></svg></button>
+            <button class="menu-item menu-toggle" id="btn-heatmap" aria-pressed="false">Tight and loose areas<svg class="check"><use href="#i-check" /></svg></button>
+            <button class="menu-item menu-toggle" id="btn-turntable" aria-pressed="false">Turn slowly<svg class="check"><use href="#i-check" /></svg></button>
+            <div class="menu-field">
+              <label for="scene-select">Background</label>
+              <select id="scene-select">
+                <option value="daylight-loft" selected>Daylight loft</option>
+                <option value="white-cyclorama">White studio</option>
+                <option value="golden-editorial">Golden light</option>
+                <option value="dark-runway">Dark runway</option>
+              </select>
+            </div>
+          </div>
+        </div>
+        <div class="dropdown">
+          <button class="btn quiet menu-trigger" aria-expanded="false">Help</button>
+          <div class="dropdown-menu">
+            <button class="menu-item desktop-only" id="btn-shortcuts">Keyboard shortcuts</button>
+            <button class="menu-item" id="mi-changes">What’s new<span class="build-name"></span></button>
+          </div>
+        </div>
+      </nav>
+
+      <div class="tabbar">
+        <div class="tabbar-tabs" id="tabs-list"></div>
+        <button class="btn quiet icon" id="btn-add-tab" aria-label="New blank pattern" title="New blank pattern"><svg><use href="#i-plus" /></svg></button>
+      </div>
+
+      <div class="topbar-end">
+        <button class="btn toggle touch-only" id="btn-finger" aria-label="Finger editing" aria-pressed="false" title="Let a finger draw and edit like the pen. Two fingers always move and zoom."><svg class="when-off"><use href="#i-pen" /></svg><span class="when-off">Pen editing</span><svg class="when-on"><use href="#i-finger" /></svg><span class="when-on">Finger editing</span></button>
+        <button class="btn icon tablet-only" id="mi-undo" aria-label="Undo" title="Undo"><svg><use href="#i-undo" /></svg></button>
+        <button class="btn icon tablet-only" id="mi-redo" aria-label="Redo" title="Redo"><svg><use href="#i-redo" /></svg></button>
+        <button class="btn toggle" id="btn-panel" aria-pressed="false" title="Show or hide the side panel">Panel</button>
       </div>
 
       <input id="svg-file-input" type="file" accept=".svg,image/svg+xml" hidden />
@@ -136,94 +205,57 @@
       <input id="proj-file-input" type="file" accept=".json,.atelier.json" hidden />
     </header>
 
-    <div class="tabbar">
-      <div class="tabbar-tabs" id="tabs-list"></div>
-      <button class="btn quiet icon" id="btn-add-tab" aria-label="New blank pattern" title="New blank pattern"><svg><use href="#i-plus" /></svg></button>
-    </div>
-
     <main class="workspace" id="workspace">
-      <section class="pane pane-2d" aria-label="Pattern">
-        <div class="tool-rail" id="tool-rail">
-          <div id="tool-group">
-            <button class="btn quiet tool" data-tool="select" title="Select and edit"><svg><use href="#i-select" /></svg>Select</button>
-            <button class="btn quiet tool" data-tool="draw" title="Draw a new piece"><svg><use href="#i-draw" /></svg>Draw</button>
-            <button class="btn quiet tool" data-tool="line" title="Draw a line inside a piece"><svg><use href="#i-line" /></svg>Inner line</button>
-            <button class="btn quiet tool" data-tool="seam" title="Join two edges with a seam"><svg><use href="#i-seam" /></svg>Sew</button>
-            <button class="btn quiet tool" data-tool="button" title="Add buttons with their buttonholes"><svg><use href="#i-button" /></svg>Button</button>
-            <button class="btn quiet tool" data-tool="curve" title="Make an edge follow a curve"><svg><use href="#i-curve" /></svg>Curve</button>
-            <button class="btn quiet tool" id="btn-sheet" data-tool="sheet" title="Set the size of the reference" hidden><svg><use href="#i-sheet" /></svg>Reference</button>
-          </div>
-          <button class="btn quiet tool" id="btn-symmetry" aria-pressed="false" title="Edit both halves of a piece together"><svg><use href="#i-symmetry" /></svg>Symmetry</button>
-          <button class="btn quiet tool" id="btn-mirror-pair" aria-pressed="false" title="Draw a piece together with its linked mirror image"><svg><use href="#i-pair" /></svg>Mirror pair</button>
-          <button class="btn quiet tool" id="btn-snap" aria-pressed="false" title="Snap to the grid, points and alignment lines"><svg><use href="#i-snap" /></svg>Snap</button>
+      <div class="tool-rail" id="tool-rail">
+        <div id="tool-group">
+          <button class="btn quiet tool" data-tool="select" title="Select and edit"><svg><use href="#i-select" /></svg>Select</button>
+          <button class="btn quiet tool" data-tool="draw" title="Draw a new piece"><svg><use href="#i-draw" /></svg>Draw</button>
+          <button class="btn quiet tool" data-tool="line" title="Draw a line inside a piece"><svg><use href="#i-line" /></svg>Inner line</button>
+          <button class="btn quiet tool" data-tool="seam" title="Join two edges with a seam"><svg><use href="#i-seam" /></svg>Sew</button>
+          <button class="btn quiet tool" data-tool="button" title="Add buttons with their buttonholes"><svg><use href="#i-button" /></svg>Button</button>
+          <button class="btn quiet tool" data-tool="curve" title="Make an edge follow a curve"><svg><use href="#i-curve" /></svg>Curve</button>
+          <button class="btn quiet tool" id="btn-sheet" data-tool="sheet" title="Set the size of the reference" hidden><svg><use href="#i-sheet" /></svg>Reference</button>
         </div>
-        <div class="pane-main">
-          <div id="pattern-editor-host" class="pane-body">
-            <div class="dropdown align-end marks-menu">
-              <button class="btn menu-trigger" aria-expanded="false">Marks</button>
-              <div class="dropdown-menu" id="marks-menu">
-                <button class="menu-item menu-toggle" data-mark="allowance" aria-pressed="false">Seam allowance<svg class="check"><use href="#i-check" /></svg></button>
-                <button class="menu-item menu-toggle" data-mark="darts" aria-pressed="false">Darts<svg class="check"><use href="#i-check" /></svg></button>
-                <button class="menu-item menu-toggle" data-mark="notches" aria-pressed="false">Notches<svg class="check"><use href="#i-check" /></svg></button>
-                <button class="menu-item menu-toggle" data-mark="grain" aria-pressed="false">Grainlines<svg class="check"><use href="#i-check" /></svg></button>
-              </div>
-            </div>
-            <div class="zoom-controls">
-              <button class="btn icon" id="btn-zoom-in" aria-label="Zoom in" title="Zoom in"><svg><use href="#i-plus" /></svg></button>
-              <button class="btn icon" id="btn-zoom-out" aria-label="Zoom out" title="Zoom out"><svg><use href="#i-minus" /></svg></button>
-              <button class="btn icon" id="mi-fit2d" aria-label="Show all pieces" title="Show all pieces"><svg><use href="#i-fit" /></svg></button>
+        <button class="btn toggle tool" id="btn-points" aria-pressed="false" title="Show the points of a piece and change its shape"><svg><use href="#i-points" /></svg>Edit points</button>
+        <button class="btn toggle tool" id="btn-symmetry" aria-pressed="false" title="Edit both halves of a piece together"><svg><use href="#i-symmetry" /></svg>Symmetry</button>
+        <button class="btn toggle tool" id="btn-mirror-pair" aria-pressed="false" title="Draw a piece together with its linked mirror image"><svg><use href="#i-pair" /></svg>Mirror pair</button>
+        <button class="btn toggle tool" id="btn-snap" aria-pressed="false" title="Snap to the grid, points and alignment lines"><svg><use href="#i-snap" /></svg>Snap</button>
+      </div>
+
+      <section class="pane pane-2d" aria-label="Pattern">
+        <div class="pane-toolbar">
+          <div class="dropdown marks-menu">
+            <button class="btn menu-trigger" aria-expanded="false">Marks<svg class="arrow"><use href="#i-down" /></svg></button>
+            <div class="dropdown-menu" id="marks-menu">
+              <button class="menu-item menu-toggle" data-mark="allowance" aria-pressed="false">Seam allowance<svg class="check"><use href="#i-check" /></svg></button>
+              <button class="menu-item menu-toggle" data-mark="darts" aria-pressed="false">Darts<svg class="check"><use href="#i-check" /></svg></button>
+              <button class="menu-item menu-toggle" data-mark="notches" aria-pressed="false">Notches<svg class="check"><use href="#i-check" /></svg></button>
+              <button class="menu-item menu-toggle" data-mark="grain" aria-pressed="false">Grainlines<svg class="check"><use href="#i-check" /></svg></button>
             </div>
           </div>
-          <div class="action-bar" role="toolbar" aria-label="Actions for the current selection">
-            <div class="action-items" id="action-bar"></div>
-            <div class="dropdown align-end drop-up desktop-only">
-              <button class="btn menu-trigger" aria-expanded="false">Actions</button>
-              <div class="dropdown-menu" id="action-menu"></div>
-            </div>
+          <button class="btn desktop-only" data-press="#mi-fit2d">Show all pieces</button>
+          <button class="btn toggle icon pane-full" data-fullscreen="2d" aria-label="2D fullscreen" aria-pressed="false" title="2D fullscreen"><svg class="when-off"><use href="#i-full" /></svg><svg class="when-on"><use href="#i-small" /></svg></button>
+        </div>
+        <div id="pattern-editor-host" class="pane-body">
+          <div class="zoom-controls">
+            <button class="btn icon" id="btn-zoom-in" aria-label="Zoom in" title="Zoom in"><svg><use href="#i-plus" /></svg></button>
+            <button class="btn icon" id="btn-zoom-out" aria-label="Zoom out" title="Zoom out"><svg><use href="#i-minus" /></svg></button>
+            <button class="btn icon" id="mi-fit2d" aria-label="Show all pieces" title="Show all pieces"><svg><use href="#i-fit" /></svg></button>
           </div>
         </div>
       </section>
 
+      <div class="action-bar">
+        <div class="action-items" id="action-bar" role="toolbar" aria-label="Steps and actions"></div>
+        <span class="build-name desktop-only"></span>
+      </div>
+
       <section class="pane pane-3d" aria-label="3D view">
-        <div class="pane-toolbar" id="sim-toolbar">
-          <button id="btn-sim-reset" class="btn primary" title="Place the pieces around the body and sew them">Sew and fit</button>
-          <button id="btn-sim-toggle" class="btn" title="Pause or continue the cloth">Pause</button>
-          <button id="btn-sim-arrange" class="btn" aria-pressed="false" title="Hold the pieces still around the body so they can be moved and turned">Arrange pieces</button>
-          <button id="btn-fasten" class="btn" aria-pressed="true" title="Close or open every button and zipper" hidden>Fastened</button>
-          <button id="btn-grab3d" class="btn" aria-pressed="false" title="Drag the sewn cloth on the body">Pull cloth</button>
-          <div class="dropdown align-end">
-            <button class="btn quiet menu-trigger" aria-expanded="false">View</button>
-            <div class="dropdown-menu">
-              <button class="menu-item menu-toggle active" id="btn-show-body" aria-pressed="true">Mannequin<svg class="check"><use href="#i-check" /></svg></button>
-              <button class="menu-item menu-toggle active" id="btn-seam-colors" aria-pressed="true">Seam colours<svg class="check"><use href="#i-check" /></svg></button>
-              <button class="menu-item menu-toggle" id="btn-heatmap" aria-pressed="false">Tight and loose areas<svg class="check"><use href="#i-check" /></svg></button>
-              <button class="menu-item menu-toggle" id="btn-turntable" aria-pressed="false">Turn slowly<svg class="check"><use href="#i-check" /></svg></button>
-              <div class="menu-sep"></div>
-              <div class="menu-field">
-                <label for="scene-select">Background</label>
-                <select id="scene-select">
-                  <option value="daylight-loft" selected>Daylight loft</option>
-                  <option value="white-cyclorama">White studio</option>
-                  <option value="golden-editorial">Golden light</option>
-                  <option value="dark-runway">Dark runway</option>
-                </select>
-              </div>
-              <div class="menu-field">
-                <label for="quality-select">Cloth detail</label>
-                <select id="quality-select">
-                  <option value="fast">Low, faster</option>
-                  <option value="studio" selected>Medium</option>
-                  <option value="high">High, slower</option>
-                </select>
-              </div>
-              <details class="menu-details">
-                <summary>Simulation settings</summary>
-                <div class="menu-field"><label for="inp-mesh-cm">Mesh size (cm)</label><input id="inp-mesh-cm" type="number" min="1.0" max="5.0" step="0.2" value="2.2" /></div>
-                <div class="menu-field"><label for="inp-nedo-iters">Steps per frame</label><input id="inp-nedo-iters" type="number" min="2" max="64" step="2" value="24" /></div>
-                <div class="menu-field" id="sim-stats"></div>
-              </details>
-            </div>
-          </div>
+        <div class="pane-toolbar">
+          <button id="btn-sim-toggle" class="btn toggle labelled" aria-label="Simulate" aria-pressed="false" title="Simulate"><svg class="when-off"><use href="#i-play" /></svg><svg class="when-on"><use href="#i-pause" /></svg><span>Simulate</span></button>
+          <button id="btn-sim-arrange" class="btn labelled" aria-label="Reset" title="Reset: stop and put the pieces back around the body"><svg><use href="#i-reset" /></svg><span>Reset</span></button>
+          <button id="btn-grab3d" class="btn toggle labelled" aria-label="Pull cloth" aria-pressed="false" title="Pull cloth: drag the garment on the body"><svg><use href="#i-pull" /></svg><span>Pull cloth</span></button>
+          <button class="btn toggle icon pane-full" data-fullscreen="3d" aria-label="3D fullscreen" aria-pressed="false" title="3D fullscreen"><svg class="when-off"><use href="#i-full" /></svg><svg class="when-on"><use href="#i-small" /></svg></button>
         </div>
         <div class="pane-body">
           <canvas id="viewport-3d" aria-label="3D view of the garment on the body"></canvas>
@@ -236,29 +268,35 @@
         </div>
       </section>
 
-      <aside class="pane side-panel panel-mannequin" aria-label="Mannequin">
-        <h2>Mannequin</h2>
-        <div class="field">
-          <label for="avatar-select">Body</label>
-          <select id="avatar-select">
-            <option value="female" selected>Female</option>
-            <option value="male">Male</option>
-          </select>
+      <aside class="pane side-panel" aria-label="Panel">
+        <div class="panel-tabs" role="tablist" aria-label="Panel">
+          <button role="tab" id="tab-details" aria-controls="page-details">Details</button>
+          <button role="tab" id="tab-fabrics" aria-controls="page-fabrics">Fabrics</button>
+          <button role="tab" id="tab-mannequin" aria-controls="page-mannequin">Mannequin</button>
         </div>
-        <div id="avatar-panel-host"></div>
-        <div class="field">
-          <label for="figure-select">Surface</label>
-          <select id="figure-select">
-            <option value="bisque" selected>Warm bisque</option>
-            <option value="porcelain">Porcelain</option>
-            <option value="linen-form">Linen</option>
-            <option value="warm-skin">Warm skin</option>
-          </select>
+        <div class="panel-page" id="page-details" role="tabpanel" aria-labelledby="tab-details"></div>
+        <div class="panel-page" id="page-fabrics" role="tabpanel" aria-labelledby="tab-fabrics">
+          <div id="fabric-panel-host"></div>
         </div>
-      </aside>
-
-      <aside class="pane side-panel panel-fabrics" aria-label="Fabrics">
-        <div id="fabric-panel-host"></div>
+        <div class="panel-page" id="page-mannequin" role="tabpanel" aria-labelledby="tab-mannequin">
+          <div class="field">
+            <label for="avatar-select">Body</label>
+            <select id="avatar-select">
+              <option value="female" selected>Female</option>
+              <option value="male">Male</option>
+            </select>
+          </div>
+          <div id="avatar-panel-host"></div>
+          <div class="field">
+            <label for="figure-select">Surface</label>
+            <select id="figure-select">
+              <option value="bisque" selected>Warm bisque</option>
+              <option value="porcelain">Porcelain</option>
+              <option value="linen-form">Linen</option>
+              <option value="warm-skin">Warm skin</option>
+            </select>
+          </div>
+        </div>
       </aside>
     </main>
 
@@ -268,6 +306,13 @@
       <button class="btn quiet icon" id="notice-close" aria-label="Dismiss"><svg><use href="#i-close" /></svg></button>
     </div>
   </div>
+  <div class="turn-tablet" role="status">
+    <span class="brand-name"><svg aria-hidden="true"><use href="#i-logo" /></svg><span>%VITE_APP_NAME%</span></span>
+    <svg class="turn-icon" aria-hidden="true"><use href="#i-turn" /></svg>
+    <h2>Turn your tablet sideways</h2>
+    <p>The pattern and the garment need the full width.</p>
+  </div>
+
   <!-- 1:1 Print Export Modal -->
   <div id="print-modal" class="modal-backdrop" hidden>
     <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="print-modal-title">
@@ -301,6 +346,41 @@
     </div>
   </div>
 
+  <div id="preferences-modal" class="modal-backdrop" hidden>
+    <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="preferences-title">
+      <div class="modal-header">
+        <span id="preferences-title">Preferences</span>
+        <button id="btn-preferences-close" class="btn quiet icon" aria-label="Close"><svg><use href="#i-close" /></svg></button>
+      </div>
+      <div class="modal-body">
+        <div class="modal-field">
+          <label for="design-select">Design</label>
+          <select id="design-select">
+            <option value="mat">Cutting mat</option>
+            <option value="chalk">Tailor’s chalk</option>
+            <option value="trace">Tracing blue</option>
+          </select>
+        </div>
+        <div class="modal-field">
+          <label for="appearance-select">Light or dark</label>
+          <select id="appearance-select">
+            <option value="auto">Match device</option>
+            <option value="light">Light</option>
+            <option value="dark">Dark</option>
+          </select>
+        </div>
+        <div class="modal-field">
+          <label for="layout-select">Layout</label>
+          <select id="layout-select">
+            <option value="auto">Match device</option>
+            <option value="tablet">Tablet</option>
+            <option value="desktop">Desktop</option>
+          </select>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <div id="shortcuts-modal" class="modal-backdrop" hidden>
     <div class="modal-card shortcuts-card" role="dialog" aria-modal="true" aria-labelledby="shortcuts-title">
       <div class="modal-header">
@@ -308,7 +388,7 @@
         <button id="btn-shortcuts-close" class="btn quiet icon" aria-label="Close"><svg><use href="#i-close" /></svg></button>
       </div>
       <div class="shortcut-list" id="shortcut-list" tabindex="0"></div>
-      <p class="modal-note">Keys for seam allowance, darts, notches and grain work while that mark is switched on under Marks. Double-click an edge to add a point. Right-click an edge to curve or straighten it, or a point to delete it.</p>
+      <p class="modal-note">Keys for seam allowance, darts, notches and grain work while that mark is switched on under Marks. While Edit points is on, double-click an edge to add a point. Right-click an edge to curve or straighten it, or a point to delete it.</p>
     </div>
   </div>
 

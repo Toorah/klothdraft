@@ -30,7 +30,7 @@ const licenses: Plugin = {
   },
 };
 
-// Shown in the app under Preferences. deploy.yml sets the number; other builds are test builds.
+// Shown in the app under Help. deploy.yml sets the number; other builds are test builds.
 const build = {
   number: process.env.BUILD_NUMBER || null,
   commit: execSync("git describe --always --dirty --exclude '*'", { encoding: 'utf8' }).trim(),
