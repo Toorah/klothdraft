@@ -6,7 +6,7 @@ export const CHANGES: ReadonlyArray<{ date: string; items: readonly string[] }> 
     items: [
       'New layout: pattern and garment side by side, each with a fullscreen button. A side panel has Details, Fabrics and Mannequin.',
       'All actions are in the menus File, Edit, Piece, Garment, View and Help. Preferences are under Edit, and this list is under Help.',
-      'Simulate starts and pauses the garment, and Reset puts the pieces back around the body. Changing the pattern also resets it.',
+      'Simulate starts and pauses the garment, and Reset puts the pieces back around the body. It is off when a pattern opens, and changing the pattern also resets it.',
       'Points of a piece only show while Edit points is on.',
       'Pieces can be renamed under Details.',
       'Undo also covers the body measurements.',

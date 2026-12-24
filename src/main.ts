@@ -297,7 +297,7 @@ async function main(): Promise<void> {
   let avatars: Record<AvatarGender, LoadedAvatar> | null = null;
   let viewport: Viewport3D | null = null;
   let solver: NedoSolver | null = null;
-  let simPaused = false;
+  let simPaused = true;
   let simStepsSinceReset = 0;
   /** From this step on, seams and gravity have their full strength. */
   const SEWN_STEPS = 42;
@@ -513,12 +513,12 @@ async function main(): Promise<void> {
       return;
     }
     if (closedButtons(getProject().panels) > buttonsBefore) {
-      rebuildSimulation(true);
+      rebuildSimulation(!simPaused);
       return;
     }
     const cloth = await worn.readPositions().catch(() => null); // fails if the garment is rebuilt meanwhile
     if (!cloth || solver !== worn || remeshTimer !== null) return;
-    rebuildSimulation(true);
+    rebuildSimulation(!simPaused);
     if (!solver || solver === worn || solver.numVerts * 4 !== cloth.length) return;
     solver.setPositions(cloth);
     simStepsSinceReset = SEWN_STEPS;
@@ -594,7 +594,7 @@ async function main(): Promise<void> {
     syncUI();
     scheduleAutosave();
     requestAnimationFrame(() => editor2d.fitToView());
-    rebuildSimulation(getProject().seams.length > 0 ? true : undefined);
+    rebuildSimulation(false);
   }
 
   function openNewTab(project: GarmentProject): void {
@@ -913,7 +913,7 @@ async function main(): Promise<void> {
   avatarSelect.value = avatarGender;
   syncUI();
   requestAnimationFrame(() => editor2d.fitToView());
-  rebuildSimulation(getProject().seams.length > 0 ? true : undefined);
+  rebuildSimulation(false);
 
   // Tab "+" button
   document.getElementById('btn-add-tab')!.addEventListener('click', () => {

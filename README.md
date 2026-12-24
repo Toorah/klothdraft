@@ -39,7 +39,7 @@ The next time your preparing to reluctantly shill out an arm and a leg for your 
 
 The pattern (2D) and the garment (3D) are side by side; the button in the corner of each shows it fullscreen (keys `1` and `2`). The side panel (`3`) has the tabs **Details** (the selection), **Fabrics** and **Mannequin**. Every action is in the menus with its key. A tablet must be held sideways.
 
-**Simulate** (`Space`) sews the garment and pauses it, **Reset** (`Shift+A`) puts the pieces back around the body. Changing the pattern pauses and resets too. The points of a piece show, and can be edited, only while **Edit points** (`Shift+V`) is on.
+**Simulate** (`Space`) sews the garment and pauses it, **Reset** (`Shift+A`) puts the pieces back around the body. It is off when a pattern opens; changing the pattern pauses and resets too. The points of a piece show, and can be edited, only while **Edit points** (`Shift+V`) is on.
 
 | | Mouse | Pen | Fingers |
 | --- | --- | --- | --- |
