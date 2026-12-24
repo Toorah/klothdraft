@@ -3,7 +3,7 @@
 import type { SheetReference } from '../types';
 import { findOutlines, type Outline } from '../pattern/outlines';
 import { getReferenceFile } from '../project/referenceStore';
-import { openReference, type ReferencePage, type ReferenceSource } from './referenceSource';
+import { openReference, openSheet, type ReferencePage, type ReferenceSource } from './referenceSource';
 
 const OVERVIEW_PIXELS = 2000;
 const DETAIL_DELAY_MS = 150;
@@ -42,6 +42,11 @@ export function paperToOverlay(data: Uint8ClampedArray): void {
   }
 }
 
+/** Changes when the reference shows something else, not when it is moved or resized. */
+export function sheetKey(ref: SheetReference): string {
+  return `${ref.fileId}#${ref.joined ? JSON.stringify(ref.joined) : ref.page}`;
+}
+
 export class SheetLayer {
   private light = false;
   private wanted = '';
@@ -69,7 +74,7 @@ export class SheetLayer {
 
   /** Load the page `ref` points at, unless it is already loaded or loading. */
   show(ref: SheetReference | null): void {
-    const wanted = ref ? `${ref.fileId}#${ref.page}` : '';
+    const wanted = ref ? sheetKey(ref) : '';
     if (wanted === this.wanted) return;
     this.wanted = wanted;
     this.page = null;
@@ -143,7 +148,7 @@ export class SheetLayer {
       this.source = source;
       this.sourceFileId = ref.fileId;
     }
-    const page = await this.source!.openPage(ref.page);
+    const page = await openSheet(this.source!, ref);
     const { width, height } = page;
     const { tile, task } = this.render(page, 0, 0, width, height, OVERVIEW_PIXELS / Math.max(width, height));
     await task.promise;

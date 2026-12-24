@@ -29,6 +29,7 @@ import { FabricPanel } from './ui/FabricPanel';
 import { ActionBar } from './ui/ActionBar';
 import { AvatarPanel } from './ui/AvatarPanel';
 import { initChangeList } from './ui/changeList';
+import { ImportDialog, type ImportChoice } from './ui/ImportDialog';
 import { openReference } from './ui/referenceSource';
 import { PatternEditor2D, type EditorTool } from './ui/PatternEditor2D';
 import { attachStaticKeys, fillShortcutList, isUsable, pressShortcut, pressTarget } from './ui/shortcuts';
@@ -818,6 +819,7 @@ async function main(): Promise<void> {
       editor2d.startCurve(edgeIndex);
     },
     onSheetPage: (page) => void showSheetPage(page),
+    onSheetArrange: () => void arrangeSheetPages(),
     onSheetHidden: (hidden) => changeSheet({ ...getProject().reference!, hidden }),
     onSheetRemove: () => changeSheet(undefined),
     onSheetSizeRejected: () => showNotice('Enter the length of the line as a number above zero.'),
@@ -1013,6 +1015,23 @@ async function main(): Promise<void> {
     }
   }
 
+  const importDialog = new ImportDialog();
+
+  async function arrangeSheetPages(): Promise<void> {
+    const sheet = getProject().reference!;
+    try {
+      const file = await getReferenceFile(sheet.fileId);
+      if (!file) throw new Error('The file is no longer stored on this device');
+      await importDialog.open(await openReference(file), sheet, (choice) => {
+        changeSheet({ ...getProject().reference!, ...choice });
+        requestAnimationFrame(() => editor2d.fitToView());
+      });
+    } catch (err) {
+      console.error('Reference pages:', err);
+      showNotice('The pages could not be read.');
+    }
+  }
+
   const referenceInput = document.getElementById('reference-file-input') as HTMLInputElement;
   document.getElementById('mi-import-reference')!.addEventListener('click', () => {
     closeMenus();
@@ -1022,16 +1041,17 @@ async function main(): Promise<void> {
     const file = referenceInput.files?.[0];
     referenceInput.value = '';
     if (!file) return;
-    const project = getProject();
-    let page: Awaited<ReturnType<typeof readReferencePage>>;
     try {
-      page = await readReferencePage(file, 1);
+      await importDialog.open(await openReference(file), null, (choice) => void importReference(file, choice));
     } catch (err) {
       console.error('Reference import:', err);
       const locked = err instanceof Error && err.name === 'PasswordException';
       showNotice(locked ? 'That PDF needs a password. Import a copy without one.' : 'That file could not be read. Use a PDF, an SVG or an image such as PNG or JPG.');
-      return;
     }
+  });
+
+  async function importReference(file: File, choice: ImportChoice): Promise<void> {
+    const project = getProject();
     let fileId: string;
     try {
       fileId = await putReferenceFile(file);
@@ -1045,9 +1065,7 @@ async function main(): Promise<void> {
     changeSheet({
       fileId,
       name: file.name,
-      page: 1,
-      ...page,
-      scale: 1,
+      ...choice,
       // To the right of the pieces, level with their top.
       x: points.length > 0 ? Math.max(...points.map((p) => p.x)) + 12 : 0,
       y: points.length > 0 ? Math.max(...points.map((p) => p.y)) : 0,
@@ -1055,7 +1073,7 @@ async function main(): Promise<void> {
     if (fullView === '3d') setFullView('');
     setTool('sheet');
     requestAnimationFrame(() => editor2d.fitToView());
-  });
+  }
 
   document.getElementById('mi-export-svg')!.addEventListener('click', () => {
     closeMenus();
