@@ -70,7 +70,7 @@ export interface ButtonMark {
   open?: true;
 }
 
-export type PlacementZone = 'front' | 'back' | 'left' | 'right' | 'flat';
+export type PlacementZone = 'front' | 'back' | 'left' | 'right' | 'left-arm' | 'right-arm' | 'flat';
 
 /** 3D initial placement of a 2D pattern panel around the dress form (in meters). */
 export interface PanelPlacement {
@@ -86,6 +86,15 @@ export interface PanelPlacement {
   /** Outline to body: undo this turn (radians), then shift (cm). See bodyOutline in pattern/turn.ts. */
   turn?: number;
   shift?: Vec2;
+  /** Where a piece around an arm follows its joints, from the top down. */
+  bends?: ArmBend[];
+}
+
+/** From height `at` on the body (m, before the piece is moved) a piece runs along `down`, at least `radius` (m) wide. */
+export interface ArmBend {
+  at: number;
+  down: Vec3;
+  radius: number;
 }
 
 /** A single 2D sewing pattern piece. */

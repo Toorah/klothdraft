@@ -1,5 +1,5 @@
 // Changed from upstream Atelier 3D: emits coloured seam lines and connectors; tilted placements;
-// darts are cut out and sewn shut; the mesh follows inner lines and leaves out holes; the print follows the grainline; stacked start layers; buttons and zippers;
+// darts are cut out and sewn shut; the mesh follows inner lines and leaves out holes; the print follows the grainline; stacked start layers; buttons and zippers; a piece sewn to itself starts rolled up;
 // which way is out of a closed shape.
 // Pattern outline sampling, constrained Delaunay triangulation and garment
 // mesh assembly for the Atelier 3D solver.
@@ -13,7 +13,7 @@
 import { fastenings, isJoinedAt, sliderAt } from './closures';
 import { dartSides, openHoles } from './holes';
 import { allPoints, edgeEnd, placeOf } from './innerLines';
-import { placementRotation, rotate, type Triple } from './placement';
+import { aroundAxis, multiply, NO_ROTATION, placementRotation, rotate, turnBetween, type Mat3, type Triple } from './placement';
 import { curvePoint, edgeCurve, type EdgeCurve } from './curve';
 import { closedShapes } from './pressure';
 import { edgePath, grainOf, pointOn, sewnDarts, toSewn, type DartShape, type EdgePath } from './marks';
@@ -22,6 +22,7 @@ import { bodyPiece, turnPoints } from './turn';
 import type {
   FabricPreset,
   GarmentMeshData,
+  PanelPlacement,
   PatternPanel,
   Seam,
   Vec2,
@@ -553,28 +554,115 @@ function forceEdge(points: Vec2[], triangles: Triangle[], u: number, v: number):
 /* 3D placement                                                        */
 /* ------------------------------------------------------------------ */
 
-export function wrappingRadius(curvature: number, maxAbsXm: number): number {
+/** How far around a tube each side of its piece starts (radians); a little open, so that the edges do not touch. */
+const TUBE_HALF_ANGLE = 2.8;
+
+/** Radius (m) of the tube that a piece reaching `maxAbsXm` to the side is rolled into. */
+export function tubeRadius(maxAbsXm: number): number {
+  return Math.max(maxAbsXm / TUBE_HALF_ANGLE, 1e-4);
+}
+
+function wrappingRadius(curvature: number, maxAbsXm: number): number {
   if (!(curvature > 0)) return 0;
   // The placement value is a cylinder radius.  For very wide panels we gently
   // widen the effective radius so the wrap never folds past ~69 degrees.
   return Math.max(curvature, maxAbsXm / 1.2, 1e-4);
 }
 
-function make3DMapper(panel: PatternPanel, maxAbsXm: number): (p: Vec2) => Vec3 {
-  const placement = panel.placement;
-  const radius = wrappingRadius(placement.curvature, maxAbsXm);
+/**
+ * The sewn sides of a piece (as put on the body) whose left and right are sewn together, as in a sleeve, else empty.
+ * Such a piece starts rolled up, because the edges of a flatter one would be pulled together in front of the arm, not
+ * around it.
+ */
+function tubeSides(panel: PatternPanel, seams: Seam[]): Vec2[][] {
+  return seams.flatMap(({ panelA, edgeA, panelB, edgeB }) => {
+    if (panelA !== panel.id || panelB !== panel.id || Math.max(edgeA, edgeB) >= panel.points.length) return [];
+    const sides = [edgeA, edgeB].map((edge) => edgePath(panel.points, edge).points);
+    const [a, b] = sides.map((path) => {
+      const [p, q] = [path[0]!, path.at(-1)!];
+      return { x: (p.x + q.x) / 2, y: (p.y + q.y) / 2 };
+    }) as [Vec2, Vec2];
+    return a.x * b.x < 0 && Math.abs(a.x - b.x) > Math.abs(a.y - b.y) ? sides : [];
+  });
+}
+
+/** How far (m) the wider of the sewn `sides` is from the middle at height `y` (m); beyond their ends, as at that end. */
+function halfWidthAt(sides: Vec2[][], y: number): number {
+  const heights = sides.flat().map((p) => p.y);
+  const at = Math.min(Math.max(...heights), Math.max(Math.min(...heights), y * 100));
+  let width = 0;
+  for (const side of sides) {
+    for (let i = 1; i < side.length; i += 1) {
+      const [p, q] = [side[i - 1]!, side[i]!];
+      if (at < Math.min(p.y, q.y) || at > Math.max(p.y, q.y)) continue;
+      width = Math.max(width, Math.abs(p.y === q.y ? p.x : p.x + ((q.x - p.x) * (at - p.y)) / (q.y - p.y)));
+    }
+  }
+  return Math.max(width * 0.01, 1e-4);
+}
+
+/** Radius (m) that a piece starts wrapped with. `panel` is as put on the body, and reaches `maxAbsXm` to the side. */
+export function startRadius(panel: PatternPanel, seams: Seam[], maxAbsXm: number): number {
+  if (tubeSides(panel, seams).length > 0) return tubeRadius(maxAbsXm);
+  return wrappingRadius(panel.placement.curvature, maxAbsXm);
+}
+
+const BEND_STEP = 0.005;
+/** Length (m) over which a piece widens to the radius that a bend asks for. */
+const WIDENING = 0.05;
+
+/** The line that a piece is wrapped around, at height `y` (m): its middle, its direction and its smallest radius. */
+type Axis = (y: number) => { middle: Triple; turn: Mat3; radius: number };
+
+function wrapAxis({ bends = [] }: PanelPlacement, radius: number, top: number): Axis {
+  if (bends.length === 0) return (y) => ({ middle: [0, y, -radius], turn: NO_ROTATION, radius: 0 });
+  let before: Triple = [0, -1, 0];
+  const joints = bends.map(({ at, down, radius: least }) => {
+    const next: Triple = [down.x, down.y, down.z];
+    const { axis, angle } = turnBetween(before, next);
+    before = next;
+    // Bent along an arc that is wider than the piece, so that the inside of the bend does not fold over.
+    return { at, axis, angle, half: Math.max(0.6 * angle * radius, BEND_STEP), least };
+  });
+  const turnAt = (y: number) =>
+    joints.reduce((turn, { at, axis, angle, half }) => {
+      const done = Math.min(1, Math.max(0, (at + half - y) / (2 * half)));
+      return done === 0 ? turn : multiply(aroundAxis(axis, angle * done), turn);
+    }, NO_ROTATION);
+  const middles: Triple[] = [[0, top, -radius]];
+  const step = (from: Triple, y: number, length: number): Triple => {
+    const down = rotate(turnAt(y), [0, -length, 0]);
+    return [from[0] + down[0], from[1] + down[1], from[2] + down[2]];
+  };
+  return (y) => {
+    const steps = Math.max(0, Math.floor((top - y) / BEND_STEP));
+    while (middles.length <= steps) {
+      middles.push(step(middles.at(-1)!, top - (middles.length - 0.5) * BEND_STEP, BEND_STEP));
+    }
+    const least = joints.map((j) => j.least * Math.min(1, Math.max(0, (j.at + WIDENING - y) / WIDENING)));
+    return { middle: step(middles[steps]!, y, top - y - steps * BEND_STEP), turn: turnAt(y), radius: Math.max(...least) };
+  };
+}
+
+function make3DMapper(panel: PatternPanel, seams: Seam[], boundary: Vec2[]): (p: Vec2) => Vec3 {
+  const { placement } = panel;
+  const radius = startRadius(panel, seams, Math.max(...boundary.map((p) => Math.abs(p.x))) * 0.01);
+  const sides = tubeSides(panel, seams);
+  const axisAt = wrapAxis(placement, radius, Math.max(...boundary.map((p) => p.y)) * 0.01);
   const rotation = placementRotation(placement);
 
   return (p: Vec2): Vec3 => {
-    const xm = p.x * 0.01;
-    let x = xm;
-    let z = 0;
+    const [xm, ym] = [p.x * 0.01, p.y * 0.01];
+    let local: Triple = [xm, ym, 0];
     if (radius > 0) {
-      const theta = xm / radius;
-      x = radius * Math.sin(theta);
-      z = -radius * (1 - Math.cos(theta));
+      const { middle, turn, radius: least } = axisAt(ym);
+      const width = sides.length > 0 ? halfWidthAt(sides, ym) : 0;
+      const r = width > 0 ? Math.max(tubeRadius(width), least) : radius;
+      const theta = width > 0 ? (xm / width) * TUBE_HALF_ANGLE : xm / radius;
+      const out = rotate(turn, [r * Math.sin(theta), 0, r * Math.cos(theta)]);
+      local = [middle[0] + out[0], middle[1] + out[1], middle[2] + out[2]];
     }
-    const r = rotate(rotation, [x, p.y * 0.01, z]);
+    const r = rotate(rotation, local);
     return {
       x: placement.position.x + r[0],
       y: placement.position.y + r[1],
@@ -694,7 +782,6 @@ export function buildGarmentMesh(
     const globalStart = positionValues.length / 4;
     const boundaryCount = boundary.length;
 
-    let maxAbsXm = 0;
     let bboxMinX = Infinity;
     let bboxMinY = Infinity;
     let bboxMaxX = -Infinity;
@@ -702,7 +789,6 @@ export function buildGarmentMesh(
     // The print runs along the grainline.
     const printTurn = Math.PI / 2 - (grainOf(source) - (source.placement.turn ?? 0));
     const onFabric = (p: Vec2): Vec2 => (Math.abs(printTurn) < 1e-9 ? p : turnPoints([p], printTurn)[0]!);
-    for (const p of boundary) maxAbsXm = Math.max(maxAbsXm, Math.abs(p.x * 0.01));
     for (const p of boundary.map(onFabric)) {
       if (p.x < bboxMinX) bboxMinX = p.x;
       if (p.y < bboxMinY) bboxMinY = p.y;
@@ -714,7 +800,7 @@ export function buildGarmentMesh(
     const invW = bboxW > 1e-9 ? 1 / bboxW : 0;
     const invH = bboxH > 1e-9 ? 1 / bboxH : 0;
 
-    const map3D = make3DMapper(panel, maxAbsXm);
+    const map3D = make3DMapper(panel, seams, boundary);
 
     const addVertex = (p: Vec2): void => {
       const p3 = map3D(p);

@@ -31,10 +31,30 @@ export function axisRotation(axis: 0 | 1 | 2, angle: number): Mat3 {
   return [c, -s, 0, s, c, 0, 0, 0, 1];
 }
 
-function multiply(a: Mat3, b: Mat3): Mat3 {
+export function multiply(a: Mat3, b: Mat3): Mat3 {
   const col = (i: 0 | 1 | 2) => rotate(a, [b[i], b[i + 3]!, b[i + 6]!]);
   const [p, q, r] = [col(0), col(1), col(2)];
   return [p[0], q[0], r[0], p[1], q[1], r[1], p[2], q[2], r[2]];
+}
+
+/** Rotation by `angle` around a unit `axis`. */
+export function aroundAxis([x, y, z]: Triple, angle: number): Mat3 {
+  const c = Math.cos(angle);
+  const s = Math.sin(angle);
+  const t = 1 - c;
+  return [
+    c + t * x * x, t * x * y - s * z, t * x * z + s * y,
+    t * x * y + s * z, c + t * y * y, t * y * z - s * x,
+    t * x * z - s * y, t * y * z + s * x, c + t * z * z,
+  ];
+}
+
+/** The shortest turn from one unit direction to another. */
+export function turnBetween(a: Triple, b: Triple): { axis: Triple; angle: number } {
+  const cross: Triple = [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+  const sine = Math.hypot(...cross);
+  const angle = Math.atan2(sine, a[0] * b[0] + a[1] * b[1] + a[2] * b[2]);
+  return { axis: sine < 1e-9 ? [1, 0, 0] : [cross[0] / sine, cross[1] / sine, cross[2] / sine], angle };
 }
 
 /** Applies rotationZ, then rotationX, then rotationY. A positive rotationY turns +x towards +z. */

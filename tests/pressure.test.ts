@@ -38,6 +38,16 @@ describe('closed shapes', () => {
     expect(shapes(pillow((p) => Object.assign(p.seams[0]!, { zip: { from: 'start', opening: 1 }, open: true })))).toBe(0);
   });
 
+  it('finds a single piece folded and sewn to itself', () => {
+    const folded = pillow((p) => {
+      p.panels.pop();
+      const id = p.panels[0]!.id;
+      p.seams = [[0, 1], [2, 3]].map(([edgeA, edgeB]) => ({ id: `fold-${edgeA}`, panelA: id, edgeA: edgeA!, panelB: id, edgeB: edgeB!, reversed: true }));
+    });
+    expect(shapes(folded)).toBe(1);
+    expect(sides(folded)[0]).not.toBe(0);
+  });
+
   it('is not closed when one seam is twisted', () => {
     expect(shapes(pillow((p) => { p.seams[1]!.reversed = false; }))).toBe(0);
   });
