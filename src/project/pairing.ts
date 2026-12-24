@@ -1,5 +1,5 @@
-// Links two devices on the same network, directly from browser to browser and without any server: the computer shows
-// a code, the tablet answers with another one. A code holds what WebRTC needs to know about the other side.
+// Links two devices on the same network, directly from browser to browser: the computer shows a code, the tablet answers
+// with another one. A code holds what WebRTC needs to know about the other side.
 
 /** One side of the connection. */
 export interface Endpoint {
@@ -112,22 +112,34 @@ function unpack(bytes: number[]): Endpoint | null {
   return fingerprint.length === 32 && hosts.length >= ipv4Count ? { ufrag, pwd, fingerprint, hosts } : null;
 }
 
-/** The computer's code: an address that opens the app, so that the tablet's own camera app can read it too. */
-export function writeLinkHash(endpoint: Endpoint): string {
-  return LINK_KEY + toBase64(pack(endpoint, 4)).replaceAll('+', '-').replaceAll('/', '_').replaceAll('=', '');
+export function encodeEndpoint(endpoint: Endpoint): string {
+  return toBase64(pack(endpoint, 4)).replaceAll('+', '-').replaceAll('/', '_').replaceAll('=', '');
+}
+
+/** Returns `null` for text that is damaged or not an endpoint. */
+export function decodeEndpoint(text: string): Endpoint | null {
+  try {
+    return unpack(fromBinary(atob(text.replaceAll('-', '+').replaceAll('_', '/'))));
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The computer's code: an address that opens the app, so that the tablet's own camera app can read it too.
+ * The secret is for the notes at the pairing server, see letterbox.ts; without a server there is none.
+ */
+export function writeLinkHash(offer: string, secret: string | null): string {
+  return LINK_KEY + offer + (secret ? `.${secret}` : '');
 }
 
 export function isLinkHash(hash: string): boolean {
   return hash.startsWith(LINK_KEY);
 }
 
-export function readLinkHash(hash: string): Endpoint | null {
-  if (!isLinkHash(hash)) return null;
-  try {
-    return unpack(fromBinary(atob(hash.slice(LINK_KEY.length).replaceAll('-', '+').replaceAll('_', '/'))));
-  } catch {
-    return null;
-  }
+export function readLinkHash(hash: string): { offer: string; secret: string | null } | null {
+  const match = /^([\w-]+)(?:\.([0-9a-f]{32}))?$/.exec(isLinkHash(hash) ? hash.slice(LINK_KEY.length) : '');
+  return match && decodeEndpoint(match[1]!) ? { offer: match[1]!, secret: match[2] ?? null } : null;
 }
 
 /** The tablet's code, kept short because it may be typed. One place to reach it is enough: the computer's code has more. */
@@ -150,23 +162,26 @@ export function readAnswerCode(text: string): Endpoint | null {
 
 /** How long to look for ways to reach this device. On one network that takes well under a second. */
 const GATHER_MS = 3000;
+/** Sent before closing on purpose, so that the other device does not try to connect again. */
+const GOODBYE = 'goodbye';
 
 export class DeviceLink {
-  // No servers: the devices find each other on the network they share.
+  // No STUN or TURN servers: the devices find each other on the network they share.
   private readonly pc = new RTCPeerConnection();
   private readonly channel = this.pc.createDataChannel('pattern', { negotiated: true, id: 0 });
   private wakeLock: WakeLockSentinel | null = null;
   private opened = false;
   private closed = false;
 
-  constructor(private readonly on: { open(): void; message(text: string): void; lost(): void }) {
+  constructor(private readonly on: { open(): void; message(text: string): void; lost(onPurpose: boolean): void }) {
     this.channel.onopen = () => {
       this.opened = true;
       void this.stayAwake();
       on.open();
     };
     this.channel.onmessage = ({ data }) => {
-      if (typeof data === 'string') on.message(data);
+      if (data === GOODBYE) this.lose(true);
+      else if (typeof data === 'string') on.message(data);
     };
     this.channel.onclose = () => this.lose();
     this.pc.onconnectionstatechange = () => {
@@ -203,6 +218,13 @@ export class DeviceLink {
     this.channel.send(text);
   }
 
+  /** End the link on both devices. */
+  unlink(): void {
+    if (this.isOpen) this.channel.send(GOODBYE);
+    this.closed = true;
+    window.setTimeout(this.close, 300); // closing at once would drop the message
+  }
+
   close = (): void => {
     this.closed = true;
     document.removeEventListener('visibilitychange', this.stayAwake);
@@ -211,10 +233,10 @@ export class DeviceLink {
     this.pc.close();
   };
 
-  private lose(): void {
+  private lose(onPurpose = false): void {
     if (this.closed) return;
     this.close();
-    this.on.lost();
+    this.on.lost(onPurpose);
   }
 
   private async ownEndpoint(): Promise<Endpoint> {
