@@ -1,7 +1,7 @@
 // Atelier 3D — 3D WebGPU Studio Viewport (Orbit + 3D Grab/Pin, Skinned MakeHuman Avatars, Fit Heatmap, PNG Snapshot)
 // Changed from upstream Atelier 3D: single-pointer drag tracking, two-finger pan/pinch, seam colours, body-only view,
 // pen moves cloth while fingers move the view, sideways panning, front/side/back buttons,
-// move and turn handles on the selected piece; the garment can be unbound; buttons and zippers.
+// move and turn handles on the selected piece; the garment can be unbound; buttons and zippers; pictures of the garment for the library.
 import type { AvatarMeasurements } from '../types';
 import { type AvatarGender } from './avatar';
 import { deformSkinnedVertices, SKINNED_VERTEX_STRIDE, type LoadedAvatarMesh } from './avatarLoader';
@@ -16,6 +16,9 @@ import {
   type FigureFinishId,
   type StudioSceneId,
 } from './studioScenes';
+
+/** In pixels. The width is a multiple of 64, because rows of 256 bytes can be read back without padding. */
+const PICTURE_SIZE = [384, 480] as const;
 
 export type Viewport3DTool = 'orbit' | 'grab';
 
@@ -853,9 +856,69 @@ export class Viewport3D {
     }
 
     this.gizmo.update(this._gizmoCenter(), this._gizmoView());
+    this._draw(encoder, solver, this.context.getCurrentTexture(), this.depthTex!);
+  }
 
+  /** A picture of the garment, whose corners are at `cloth`, from the same side and in the same light for every pattern. */
+  async takePicture(solver: NedoSolver, cloth: Float32Array): Promise<ImageData> {
+    const min = [Infinity, Infinity, Infinity];
+    const max = [-Infinity, -Infinity, -Infinity];
+    cloth.forEach((value, i) => {
+      const axis = i % 4;
+      if (axis === 3) return;
+      min[axis] = Math.min(min[axis]!, value);
+      max[axis] = Math.max(max[axis]!, value);
+    });
+    const size = min.map((low, axis) => max[axis]! - low);
+    const [width, height] = PICTURE_SIZE;
+    const texture = (format: GPUTextureFormat) =>
+      this.device.createTexture({
+        size: [width, height],
+        format,
+        usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC,
+      });
+    const format = navigator.gpu.getPreferredCanvasFormat();
+    const color = texture(format);
+    const depth = texture('depth24plus');
+    const bytesPerRow = width * 4;
+    const pixels = this.device.createBuffer({ size: bytesPerRow * height, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
+
+    const lies = size[1]! < Math.max(size[0]!, size[2]!) / 2; // such as a pillow: seen from above, without the mannequin
+    const pictureView = {
+      yaw: 0.36,
+      pitch: lies ? 0.6 : 0.1,
+      dist: 1.35 * Math.max(size[1]!, (Math.hypot(size[0]!, size[2]!) * height) / width) + 0.25,
+      targetX: (min[0]! + max[0]!) / 2,
+      targetY: (min[1]! + max[1]!) / 2,
+      targetZ: (min[2]! + max[2]!) / 2,
+      sceneId: 'daylight-loft' as const,
+      showDressForm: !lies,
+      showSeamColors: false,
+      heatmapMode: false,
+    };
+    const { yaw, pitch, dist, targetX, targetY, targetZ, sceneId, showDressForm, showSeamColors, heatmapMode } = this;
+    const encoder = this.device.createCommandEncoder({ label: 'library_picture' });
+    solver.encodeNormals(encoder);
+    Object.assign(this, pictureView);
+    this._draw(encoder, solver, color, depth);
+    Object.assign(this, { yaw, pitch, dist, targetX, targetY, targetZ, sceneId, showDressForm, showSeamColors, heatmapMode });
+    encoder.copyTextureToBuffer({ texture: color }, { buffer: pixels, bytesPerRow }, [width, height]);
+    this.device.queue.submit([encoder.finish()]);
+
+    await pixels.mapAsync(GPUMapMode.READ);
+    const image = new ImageData(new Uint8ClampedArray(pixels.getMappedRange()).slice(), width, height);
+    if (format === 'bgra8unorm') {
+      for (let i = 0; i < image.data.length; i += 4) {
+        [image.data[i], image.data[i + 2]] = [image.data[i + 2]!, image.data[i]!];
+      }
+    }
+    for (const resource of [color, depth, pixels]) resource.destroy();
+    return image;
+  }
+
+  private _draw(encoder: GPUCommandEncoder, solver: NedoSolver | null, target: GPUTexture, depth: GPUTexture): void {
     const { eye } = this._cameraBasis();
-    const proj = mat4Perspective(Math.PI / 4, this.canvas.width / this.canvas.height, 0.02, 20.0);
+    const proj = mat4Perspective(Math.PI / 4, target.width / target.height, 0.02, 20.0);
     const view = mat4LookAt(eye, [this.targetX, this.targetY, this.targetZ], [0, 1, 0]);
     const vp = mat4Mul(proj, view);
 
@@ -915,13 +978,13 @@ export class Viewport3D {
     const rpass = encoder.beginRenderPass({
       label: 'studio_main_pass',
       colorAttachments: [{
-        view: this.context.getCurrentTexture().createView(),
+        view: target.createView(),
         clearValue: { r: 0.08, g: 0.085, b: 0.105, a: 1.0 },
         loadOp: 'clear',
         storeOp: 'store',
       }],
       depthStencilAttachment: {
-        view: this.depthTex!.createView(),
+        view: depth.createView(),
         depthClearValue: 1.0,
         depthLoadOp: 'clear',
         depthStoreOp: 'store',
