@@ -1,5 +1,5 @@
 // Changed from upstream Atelier 3D: reads the mirrorId and mirrorTurn of linked mirrored pieces; saves only the added fabrics a project uses;
-// reads the reference sheet, tilted placements and point types; sewing marks and grain; inner lines; closures; the autosave holds every open tab.
+// reads the reference sheet and its joined pages, tilted placements and point types; sewing marks and grain; inner lines; closures; the autosave holds every open tab.
 // Local autosave persistence for Atelier 3D garment projects.
 //
 // The on-disk format is a plain GarmentProject with a top-level `version`
@@ -20,6 +20,8 @@ import type {
   PatternPoint,
   PlacementZone,
   Seam,
+  JoinedPages,
+  PageTile,
   SheetReference,
   Vec2,
   Vec3,
@@ -341,7 +343,29 @@ function parseReference(value: unknown): SheetReference | null {
   if (!page || !pageCount || page > pageCount || x === null || y === null) return null;
   if (!(pageWidth && pageWidth > 0 && pageHeight && pageHeight > 0 && scale && scale > 0)) return null;
   const { fileId, name } = value;
-  return { fileId, name, page, pageCount, pageWidth, pageHeight, scale, x, y, hidden: value.hidden === true };
+  const reference: SheetReference = { fileId, name, page, pageCount, pageWidth, pageHeight, scale, x, y, hidden: value.hidden === true };
+  if (value.joined === undefined) return reference;
+  const joined = parseJoinedPages(value.joined, pageCount);
+  return joined && { ...reference, joined };
+}
+
+function parseJoinedPages(value: unknown, pageCount: number): JoinedPages | null {
+  if (!isRecord(value) || !isRecord(value.box) || !Array.isArray(value.tiles) || value.tiles.length === 0) return null;
+  const x = asFiniteNumber(value.box.x);
+  const y = asFiniteNumber(value.box.y);
+  const width = asFiniteNumber(value.box.width);
+  const height = asFiniteNumber(value.box.height);
+  if (x === null || y === null || !(width && width > 0 && height && height > 0)) return null;
+  const tiles: PageTile[] = [];
+  for (const tile of value.tiles) {
+    if (!isRecord(tile)) return null;
+    const page = asNonNegativeInteger(tile.page);
+    const col = asNonNegativeInteger(tile.col);
+    const row = asNonNegativeInteger(tile.row);
+    if (!page || page > pageCount || col === null || row === null) return null;
+    tiles.push({ page, col, row });
+  }
+  return { box: { x, y, width, height }, tiles };
 }
 
 function parseProject(value: unknown): GarmentProject | null {

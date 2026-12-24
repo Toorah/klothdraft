@@ -2,6 +2,13 @@
 // Every pull request that people using the app will notice adds a line at the top, in plain words.
 export const CHANGES: ReadonlyArray<{ date: string; items: readonly string[] }> = [
   {
+    date: '2026-12-24',
+    items: [
+      'Import Reference joins the pages of a tiled pattern. A dialog shows how they fit, where you can move pages, set their overlap and leave pages out.',
+      'Set the size of a reference while importing it, as a percentage or as a width or height.',
+    ],
+  },
+  {
     date: '2026-12-23',
     items: [
       'New layout: pattern and garment side by side, each with a fullscreen button. A side panel has Details, Fabrics and Mannequin.',

@@ -22,6 +22,8 @@ export interface ActionBarCallbacks {
   /** Turn the picked edge into a curve with the Curve tool. */
   onFitCurve(edgeIndex: number): void;
   onSheetPage(page: number): void;
+  /** Open the dialog that joins pages. */
+  onSheetArrange(): void;
   onSheetHidden(hidden: boolean): void;
   onSheetRemove(): void;
   onSheetSizeRejected(): void;
@@ -233,10 +235,14 @@ export class ActionBar {
       return;
     }
     if (!sheet.hidden) this.text(`Reference is ${sheet.size}. To correct that, draw a line over a known length.`, true);
-    if (sheet.pageCount > 1) {
+    if (sheet.joined > 0) {
+      this.text(`${sheet.joined} of ${sheet.pageCount} pages joined`);
+      this.button('Arrange pages', () => callbacks.onSheetArrange(), { title: 'Move pages, or change their overlap' });
+    } else if (sheet.pageCount > 1) {
       this.button('Previous page', () => callbacks.onSheetPage(sheet.page - 1), { disabled: sheet.page === 1 });
       this.text(`Page ${sheet.page} of ${sheet.pageCount}`);
       this.button('Next page', () => callbacks.onSheetPage(sheet.page + 1), { disabled: sheet.page === sheet.pageCount });
+      this.button('Join pages', () => callbacks.onSheetArrange(), { title: 'Put the pages of a tiled pattern together' });
     }
     if (sheet.hasLines && !sheet.hidden) {
       this.button('Make pieces', () => void editor.startPicking(), { title: 'Turn outlines in the reference into pieces' });
