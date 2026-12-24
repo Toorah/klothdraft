@@ -135,6 +135,7 @@ function createPresetProject(preset: Preset | null, fabrics: FabricPreset[]): Ga
     fabrics,
     selectedPanelId: panels[0]?.id ?? null,
     ...(preset?.pressure && { pressure: preset.pressure }),
+    ...(preset?.hideBody && { hideBody: true }),
     avatarGender: 'female',
     measurements: getDefaultMeasurements('female'),
   };
@@ -596,6 +597,12 @@ async function main(): Promise<void> {
     }
   }
 
+  function syncBodyVisible(): void {
+    const shown = !getProject().hideBody;
+    if (viewport) viewport.showDressForm = shown;
+    setToggle(document.getElementById('btn-show-body')!, shown);
+  }
+
   function syncUI(): void {
     const project = getProject();
     const sel = project.panels.find((p) => p.id === project.selectedPanelId) ?? null;
@@ -603,6 +610,7 @@ async function main(): Promise<void> {
     document.getElementById('btn-sheet')!.hidden = !project.reference;
     if (!project.reference && editor2d.activeTool === 'sheet') setTool('select');
     if (viewport) viewport.selectedPanel = project.panels.findIndex((p) => p.id === project.selectedPanelId);
+    syncBodyVisible();
     avatarPanel.render(avatarGender, measurements);
     fabricPanel.render(library, new Set(fabricTargets().map((p) => p.fabricId)), sel?.name ?? null, project.panels.length);
     const closures = closureState(project);
@@ -1362,6 +1370,7 @@ async function main(): Promise<void> {
     const open = linkedTab && tabs.includes(linkedTab) ? linkedTab : null;
     if (open && linkedState(open.project) === linkedText) {
       const before = open.project;
+      project.hideBody = before.hideBody; // each device keeps its own view
       open.project = project;
       if (open.id === activeTabId) {
         const bodyChanged = bodyText(before) !== bodyText(project);
@@ -1761,11 +1770,12 @@ async function main(): Promise<void> {
     setToggle(seamColorsBtn, viewport.showSeamColors);
   });
 
-  const bodyBtn = document.getElementById('btn-show-body')!;
-  bodyBtn.addEventListener('click', () => {
+  document.getElementById('btn-show-body')!.addEventListener('click', () => {
     if (!viewport) return;
-    viewport.showDressForm = !viewport.showDressForm;
-    setToggle(bodyBtn, viewport.showDressForm);
+    const project = getProject();
+    project.hideBody = !project.hideBody;
+    syncBodyVisible();
+    scheduleAutosave();
   });
 
   const garmentBtn = document.getElementById('btn-show-garment')!;

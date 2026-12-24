@@ -79,9 +79,9 @@ describe('outward side', () => {
   });
 });
 
-it('keeps the pressure in saved files, share links and what a linked tablet sends', async () => {
-  const project = { ...createPillow(), name: 'Pillow', fabrics: DEFAULT_FABRICS, selectedPanelId: null, pressure: 12 };
-  expect(parseProjectJson(serializeProject(project))?.pressure).toBe(12);
-  expect((await decodeShareHash(await encodeShareHash(project)))?.pressure).toBe(12);
-  expect((await decodeFromDevice(await encodeForDevice(project)))?.pressure).toBe(12);
+it('keeps the pressure and a hidden mannequin in saved files, share links and what a linked tablet sends', async () => {
+  const project = { ...createPillow(), name: 'Pillow', fabrics: DEFAULT_FABRICS, selectedPanelId: null, pressure: 12, hideBody: true };
+  expect(parseProjectJson(serializeProject(project))).toMatchObject({ pressure: 12, hideBody: true });
+  expect(await decodeShareHash(await encodeShareHash(project))).toMatchObject({ pressure: 12, hideBody: true });
+  expect(await decodeFromDevice(await encodeForDevice(project))).toMatchObject({ pressure: 12, hideBody: true });
 });
