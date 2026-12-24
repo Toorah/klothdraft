@@ -3,7 +3,7 @@
 import type { Arm } from '../pattern/onArm';
 import type { Triple } from '../pattern/placement';
 import type { AvatarMeasurements } from '../types';
-import { measurementLimits, type AvatarGender, type FullMeasurements, type MeasurementKey } from './avatar';
+import { getDefaultMeasurements, measurementLimits, type AvatarGender, type FullMeasurements, type MeasurementKey } from './avatar';
 import { SKINNED_VERTEX_STRIDE, type LoadedAvatar, type LoadedAvatarSdf } from './avatarLoader';
 import { bakeSdf } from './bodySdf';
 
@@ -40,6 +40,8 @@ export interface ShapedBody {
   sizes: FullMeasurements;
   /** The arms in the standing pose. */
   arms: Record<'left-arm' | 'right-arm', Arm>;
+  /** How much higher the shoulders are than those of the standard body (m). */
+  shoulderRise: number;
   /** Made when it is first asked for, because that takes much longer than the shape. */
   readonly sdf: LoadedAvatarSdf;
 }
@@ -405,6 +407,9 @@ export function shapeBody(avatar: LoadedAvatar, wanted: AvatarMeasurements): Sha
     f32.set(normals.subarray(i * 3, i * 3 + 3), i * 11 + 3);
   }
   const [left, right] = shaped.arms;
+  // On the standard body, everything above the waist is in proportion to the height.
+  const jointY = base.arms[0]![0][1];
+  const standardJointY = waist + ((jointY - waist) * getDefaultMeasurements(gender).heightCm) / plain.heightCm;
   let sdf: LoadedAvatarSdf | null = null;
   return {
     gender,
@@ -412,6 +417,7 @@ export function shapeBody(avatar: LoadedAvatar, wanted: AvatarMeasurements): Sha
     floorY: shaped.mapY(mesh.floorY),
     sizes,
     arms: { 'left-arm': left!, 'right-arm': right! },
+    shoulderRise: left![0][1] - standardJointY,
     get sdf() {
       return (sdf ??= bakeSdf(positions, mesh.indices));
     },

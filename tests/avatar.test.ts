@@ -5,7 +5,7 @@ import { getDefaultMeasurements, measurementLimits, type AvatarGender, type Meas
 import { parseAvatar } from '../src/sim/avatarLoader';
 import { distanceToBody } from '../src/sim/bodySdf';
 import { shapeBody, type ShapedBody } from '../src/sim/bodyShape';
-import { clearBody } from '../src/sim/clearBody';
+import { startAround } from '../src/sim/startAround';
 import { DEFAULT_FABRICS } from '../src/fabric/presets';
 import { createBodiceALineDress } from '../src/pattern/presets';
 import { buildGarmentMesh } from '../src/pattern/triangulate';
@@ -153,13 +153,13 @@ describe('pieces that start inside a larger body', () => {
   it('are moved out of it', () => {
     const cloth = mesh();
     expect(inside(cloth, large)).toBeGreaterThan(50);
-    clearBody(cloth, large.sdf);
+    startAround(cloth, garment.panels, large);
     expect(inside(cloth, large)).toBe(0);
   });
 
   it('keep their shape and height, and move with the pieces that face the same way', () => {
     const [before, after] = [mesh(), mesh()];
-    clearBody(after, large.sdf);
+    startAround(after, garment.panels, large);
     const shifts = new Map<string, Set<string>>();
     for (let i = 0; i < before.numVerts; i++) {
       const by = [0, 1, 2].map((k) => (after.positions[i * 4 + k]! - before.positions[i * 4 + k]!).toFixed(4)).join();
@@ -167,5 +167,19 @@ describe('pieces that start inside a larger body', () => {
       shifts.set(zone, (shifts.get(zone) ?? new Set()).add(by));
     }
     for (const seen of shifts.values()) expect(seen.size).toBe(1);
+  });
+
+  it('follow the shoulders when they hang from them', () => {
+    const long = make('female', { backCm: 40 });
+    expect(long.shoulderRise).toBeGreaterThan(0.04);
+    expect(Math.abs(make('female').shoulderRise)).toBeLessThan(0.001);
+    const lift = (panels: typeof garment.panels) => {
+      const seams = garment.seams.filter((s) => [s.panelA, s.panelB].every((id) => panels.some((p) => p.id === id)));
+      const [before, after] = [0, 1].map(() => buildGarmentMesh(panels, seams, DEFAULT_FABRICS, 3)) as [ReturnType<typeof mesh>, ReturnType<typeof mesh>];
+      startAround(after, panels, long);
+      return Array.from({ length: before.numVerts }, (_, i) => after.positions[i * 4 + 1]! - before.positions[i * 4 + 1]!);
+    };
+    for (const by of lift(garment.panels)) expect(by).toBeCloseTo(long.shoulderRise, 4);
+    for (const by of lift(garment.panels.filter((p) => /skirt/i.test(p.name)))) expect(by).toBe(0);
   });
 });

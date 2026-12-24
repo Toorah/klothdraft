@@ -45,7 +45,7 @@ import { isDesktopLayout, isLightTheme, onThemeChange, savedLayout, setLayout, s
 import { getDefaultMeasurements, type AvatarGender } from './sim/avatar';
 import { loadAvatar, type LoadedAvatar } from './sim/avatarLoader';
 import { shapeBody, type ShapedBody } from './sim/bodyShape';
-import { clearBody } from './sim/clearBody';
+import { startAround } from './sim/startAround';
 import { computeSkinMatrices, evaluateSkeletalClip } from './sim/skeleton';
 import { NedoSolver, type NedoShaderBundle } from './sim/NedoSolver';
 import { Viewport3D } from './sim/Viewport3D';
@@ -499,7 +499,7 @@ async function main(): Promise<void> {
     }
     try {
       const mesh = buildGarmentMesh(project.panels, project.seams, project.fabrics, meshEdgeCm);
-      clearBody(mesh, body.sdf);
+      startAround(mesh, project.panels, body);
       const av = avatars[avatarGender];
       solver?.destroy();
       solver = new NedoSolver(device, shaders, weightsF32, mesh, body.sdf);

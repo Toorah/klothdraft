@@ -1,16 +1,51 @@
-// Moves pieces that would start inside the body out of it, for bodies larger than the pieces were placed for.
-import type { GarmentMeshData } from '../types';
+// Pieces are placed for a standard body. This moves them to start around a body of another size.
+import type { GarmentMeshData, PatternPanel } from '../types';
 import type { LoadedAvatarSdf } from './avatarLoader';
 import { distanceToBody } from './bodySdf';
+import type { ShapedBody } from './bodyShape';
 
 const STEP = 0.005;
 const MAX_SHIFT = 0.15;
+
+/** A garment that starts higher than this hangs from the shoulders (m). */
+const ABOVE_BUST = 0.22;
+
+export function startAround(mesh: GarmentMeshData, panels: readonly PatternPanel[], body: ShapedBody): void {
+  followShoulders(mesh, panels, body.shoulderRise);
+  clearBody(mesh, body.sdf);
+}
+
+/**
+ * Lifts or lowers garments that hang from the shoulders with them. Below the shoulders, their straps could not be sewn
+ * together over them. Sleeves stay, because Place on body puts them on the arms of the body that is there.
+ */
+function followShoulders(mesh: GarmentMeshData, panels: readonly PatternPanel[], rise: number): void {
+  if (Math.abs(rise) < 0.001) return;
+  const { positions, pinTargets, panelIds, stitchesU32, numStitches, numVerts } = mesh;
+  const garmentOf = panels.map((_, i) => i);
+  for (let i = 0; i < numStitches; i++) {
+    const a = garmentOf[panelIds[stitchesU32[i * 2]!]!]!;
+    const b = garmentOf[panelIds[stitchesU32[i * 2 + 1]!]!]!;
+    if (a !== b) garmentOf.forEach((garment, k) => garment === b && (garmentOf[k] = a));
+  }
+  const hanging = new Set<number>();
+  const onArm = (panel: number) => /-arm$/.test(panels[panel]!.placement.zone);
+  for (let i = 0; i < numVerts; i++) {
+    if (positions[i * 4 + 1]! > ABOVE_BUST && !onArm(panelIds[i]!)) hanging.add(garmentOf[panelIds[i]!]!);
+  }
+  for (let i = 0; i < numVerts; i++) {
+    const panel = panelIds[i]!;
+    if (!hanging.has(garmentOf[panel]!) || onArm(panel)) continue;
+    positions[i * 4 + 1]! += rise;
+    pinTargets[i * 4 + 1]! += rise;
+  }
+}
 
 /**
  * A piece facing the front, back or a side goes straight out until it is clear. All pieces that face the same way move
  * together, so that layers keep their order. Sleeves and other tubes face nowhere and stay, as do pieces lying down.
  */
-export function clearBody({ positions, pinTargets, panelIds, facesU32, numFaces, numVerts }: GarmentMeshData, sdf: LoadedAvatarSdf): void {
+function clearBody({ positions, pinTargets, panelIds, facesU32, numFaces, numVerts }: GarmentMeshData, sdf: LoadedAvatarSdf): void {
   const panels = new Map<number, { verts: number[]; normal: [number, number, number]; area: number; x: number; z: number }>();
   for (let i = 0; i < numVerts; i++) {
     let panel = panels.get(panelIds[i]!);
