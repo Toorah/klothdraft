@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- Changed from upstream Atelier 3D: menu bar, 2D and 3D side by side with a side panel; Duplicate piece; Seam colours toggle; snapping and linked mirrored pieces; back icon; reference files; curve tool; inner line tool; sewing marks; choice of design and light or dark; actions menu and shortcut list; link preview tags; build number and list of changes; Edit points switch; message on an upright tablet. -->
+<!-- Changed from upstream Atelier 3D: menu bar, 2D and 3D side by side with a side panel; Duplicate piece; Seam colours toggle; snapping and linked mirrored pieces; back icon; reference files; curve tool; inner line tool; sewing marks; choice of design and light or dark; actions menu and shortcut list; link preview tags; build number and list of changes; Edit points switch; message on an upright tablet; share link. -->
 <html lang="en">
 <head>
   <meta charset="utf-8" />
@@ -89,6 +89,7 @@
             <div class="menu-sep"></div>
             <button class="menu-item" id="mi-open-proj">Open project…</button>
             <button class="menu-item" id="mi-save-proj">Save project</button>
+            <button class="menu-item" id="mi-share-link">Share link…</button>
             <div class="menu-sep"></div>
             <button class="menu-item" id="mi-import-svg">Import SVG as pieces…</button>
             <button class="menu-item" id="mi-import-reference">Import Reference…</button>
@@ -342,6 +343,27 @@
       <div class="modal-footer">
         <button id="btn-print-cancel" class="btn">Cancel</button>
         <button id="btn-print-download" class="btn primary">Download PDF</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="share-modal" class="modal-backdrop" hidden>
+    <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="share-title">
+      <div class="modal-header">
+        <span id="share-title">Share link</span>
+        <button id="btn-share-close" class="btn quiet icon" aria-label="Close"><svg><use href="#i-close" /></svg></button>
+      </div>
+      <div class="modal-body">
+        <p class="modal-note">Anyone with this link can open a copy of the pattern: pieces, seams, sewing marks and fabrics. The pattern is in the link itself, so later changes need a new link.</p>
+        <p class="modal-note">Left out: imported reference, fabric photos and body measurements. Save project keeps those.</p>
+        <div class="modal-field">
+          <label for="share-url">Link</label>
+          <input id="share-url" type="text" readonly />
+        </div>
+        <div id="share-length" class="modal-summary"></div>
+      </div>
+      <div class="modal-footer">
+        <button id="btn-share-copy" class="btn primary">Copy link</button>
       </div>
     </div>
   </div>
