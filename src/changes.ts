@@ -3,7 +3,10 @@
 export const CHANGES: ReadonlyArray<{ date: string; items: readonly string[] }> = [
   {
     date: '2026-12-24',
-    items: ['Share link in the File menu: the link itself holds the pattern and opens it in a new tab.'],
+    items: [
+      'Share link in the File menu: the link itself holds the pattern and opens it in a new tab.',
+      'Working in the pattern pauses the simulation. Press Simulate to go on.',
+    ],
   },
   {
     date: '2026-12-23',
