@@ -4,6 +4,8 @@ export const CHANGES: ReadonlyArray<{ date: string; items: readonly string[] }> 
   {
     date: '2026-12-24',
     items: [
+      'Sew a piece to itself, such as the two sides of a sleeve. Place on body has Left arm and Right arm, which put a sleeve around the arm.',
+      'Pieces placed on the left or right of the body now have their right side out.',
       'Share link in the File menu: the link itself holds the pattern and opens it in a new tab.',
       'Working in the pattern pauses the simulation. Press Simulate to go on.',
       'Cutting mat and Tracing blue are calmer: greys with a hint of green or blue.',

@@ -10,6 +10,7 @@
 // never crash the editor.
 import { canSewShut } from '../pattern/holes';
 import type {
+  ArmBend,
   AvatarMeasurements,
   ButtonMark,
   FabricPreset,
@@ -34,7 +35,7 @@ export const STORAGE_KEY = 'atelier3d.autosave.v2';
 
 const PROJECT_VERSION = 1;
 
-const PLACEMENT_ZONES: readonly PlacementZone[] = ['front', 'back', 'left', 'right', 'flat'];
+const PLACEMENT_ZONES: readonly PlacementZone[] = ['front', 'back', 'left', 'right', 'left-arm', 'right-arm', 'flat'];
 
 const FABRIC_CATEGORIES: readonly FabricPreset['category'][] = ['woven', 'knit', 'sheer', 'heavy'];
 
@@ -153,6 +154,14 @@ function parseButton(value: unknown): ButtonMark[] {
   return [button];
 }
 
+function parseBend(value: unknown): ArmBend[] {
+  if (!isRecord(value)) return [];
+  const at = asFiniteNumber(value.at);
+  const down = parseVec3(value.down);
+  const radius = asFiniteNumber(value.radius);
+  return at === null || !down || radius === null ? [] : [{ at, down, radius }];
+}
+
 function parsePlacement(value: unknown): PanelPlacement | null {
   if (!isRecord(value)) return null;
 
@@ -178,6 +187,7 @@ function parsePlacement(value: unknown): PanelPlacement | null {
   if (turn) placement.turn = turn;
   const shift = parseVec2(value.shift);
   if (shift) placement.shift = shift;
+  if (Array.isArray(value.bends)) placement.bends = value.bends.flatMap(parseBend);
   return placement;
 }
 

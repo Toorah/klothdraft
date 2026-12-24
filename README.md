@@ -56,6 +56,8 @@ The pattern (2D) and the garment (3D) are side by side; the button in the corner
 
 **Curve** (`C`) makes an edge follow a curve, such as one in the reference: choose the edge, then tap points along the curve. The edge becomes the single curve closest to those points; its ends, seam and marks stay. If it is more than 2 mm away from a point, the bar warns and offers to split the edge. **Fit curve** on a selected edge does the same.
 
+**Sew** (`S`) joins two edges, of two pieces or of the same one, such as the two sides of a sleeve. **Place on body** then puts the sleeve around the left or right arm.
+
 **Button** (`Y`) adds a button and its buttonhole with two taps, the button first; the piece with the buttonhole goes on top. On a linked mirrored piece a dashed ring marks where the two match. To make a seam a zipper, choose its edge with **Sew** and press **Zipper**; **Set opening** opens it partway. **Open** opens or closes the chosen closure, and **Fastened** in the **Garment** menu all of them. The cloth goes on from where it hangs, except that closing a button sews the garment again, so that the right piece ends up on top.
 
 ## Local Development

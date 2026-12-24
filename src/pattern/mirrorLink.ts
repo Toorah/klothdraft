@@ -3,7 +3,7 @@
 // Only the shape is linked, with its inner lines, darts, notches, seam allowance and grain direction: seams, buttons, fabric, placement and how far it is turned belong to each piece.
 import { flipPoints, mapLines, setLines } from './innerLines';
 import { grainOf, mirrorMarks, setGrain } from './marks';
-import type { PanelPlacement, PatternPanel, PatternPoint } from '../types';
+import type { PanelPlacement, PlacementZone, PatternPanel, PatternPoint } from '../types';
 import { bodyOutline, turnPoints } from './turn';
 
 export function findTwin(panels: PatternPanel[], panel: PatternPanel | undefined): PatternPanel | undefined {
@@ -33,16 +33,24 @@ export function mirrorEdge(edge: number, count: number): number {
   return (((count - 2 - edge) % count) + count) % count;
 }
 
+const OPPOSITE: Partial<Record<PlacementZone, PlacementZone>> = {
+  left: 'right',
+  right: 'left',
+  'left-arm': 'right-arm',
+  'right-arm': 'left-arm',
+};
+
 /** Reflect a 3D placement across the body's centre plane. */
 export function mirrorPlacement(placement: PanelPlacement): PanelPlacement {
   const { zone, position, turn, shift } = placement;
   const mirrored: PanelPlacement = {
     ...placement,
-    zone: zone === 'left' ? 'right' : zone === 'right' ? 'left' : zone,
+    zone: OPPOSITE[zone] ?? zone,
     position: { ...position, x: -position.x },
     rotationY: -placement.rotationY,
     rotationZ: -(placement.rotationZ ?? 0),
   };
+  if (placement.bends) mirrored.bends = placement.bends.map((b) => ({ ...b, down: { ...b.down, x: -b.down.x } }));
   if (turn) mirrored.turn = -turn;
   if (shift) mirrored.shift = { x: -shift.x, y: shift.y };
   return mirrored;
