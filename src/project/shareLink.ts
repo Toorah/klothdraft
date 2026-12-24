@@ -2,7 +2,7 @@
 // Browsers never send that part to the server. A link holds the same document as a saved project file, without
 // the reference, fabric photos and body measurements, and is read back through the same checks.
 import type { GarmentProject } from '../types';
-import { parseProjectJson, serializeProject } from './storage';
+import { parseMeasurements, parseProjectJson, serializeProject } from './storage';
 import { isBuiltInFabric } from '../fabric/presets';
 import { allPoints } from '../pattern/innerLines';
 
@@ -115,6 +115,22 @@ export async function decodeShareHash(hash: string): Promise<GarmentProject | nu
     const json = await pump(bytes, new DecompressionStream('deflate-raw'), MAX_UNPACKED_BYTES);
     const project = parseProjectJson(new TextDecoder().decode(json));
     return project && isDrawable(project) ? sharedProject(project) : null;
+  } catch {
+    return null;
+  }
+}
+
+/** What a linked tablet sends to the computer: the same as a share link, plus the body measurements. */
+export async function encodeForDevice(project: GarmentProject): Promise<string> {
+  return JSON.stringify({ pattern: await encodeShareHash(project), measurements: project.measurements });
+}
+
+export async function decodeFromDevice(text: string): Promise<GarmentProject | null> {
+  try {
+    const { pattern, measurements } = JSON.parse(text) as { pattern: string; measurements: unknown };
+    const project = await decodeShareHash(pattern);
+    if (project) project.measurements = parseMeasurements(measurements) ?? undefined;
+    return project;
   } catch {
     return null;
   }

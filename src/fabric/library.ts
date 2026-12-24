@@ -101,3 +101,24 @@ export function adoptProjectFabrics(project: GarmentProject, library: FabricPres
   project.fabrics = library;
   return outdated;
 }
+
+/**
+ * Point a pattern sent by a linked tablet at the library. Its own fabrics follow the tablet in entries of their own,
+ * so that a fabric of this device never changes. Returns whether any of them changed.
+ */
+export function followLinkedFabrics(project: GarmentProject, library: FabricPreset[]): boolean {
+  let changed = false;
+  for (const fabric of project.fabrics) {
+    const wearers = project.panels.filter((p) => p.fabricId === fabric.id);
+    if (isBuiltInFabric(fabric.id) || wearers.length === 0) continue;
+    const linked = { ...fabric, id: `linked-${fabric.id}`, name: `${fabric.name}, from tablet` };
+    for (const panel of wearers) panel.fabricId = linked.id;
+    const known = library.find((f) => f.id === linked.id);
+    if (!known) library.push(linked);
+    else if (known.name !== linked.name || !sameCloth(known, linked)) Object.assign(known, linked);
+    else continue;
+    changed = true;
+  }
+  project.fabrics = library;
+  return changed;
+}
