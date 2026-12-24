@@ -29,6 +29,7 @@ import { FabricPanel } from './ui/FabricPanel';
 import { ActionBar } from './ui/ActionBar';
 import { AvatarPanel } from './ui/AvatarPanel';
 import { initChangeList } from './ui/changeList';
+import { ImportDialog, type ImportChoice } from './ui/ImportDialog';
 import { openReference } from './ui/referenceSource';
 import { PatternEditor2D, type EditorTool } from './ui/PatternEditor2D';
 import { attachStaticKeys, fillShortcutList, isUsable, pressShortcut, pressTarget } from './ui/shortcuts';
@@ -40,7 +41,8 @@ import { NedoSolver, type NedoShaderBundle } from './sim/NedoSolver';
 import { Viewport3D } from './sim/Viewport3D';
 import type { FigureFinishId, StudioSceneId } from './sim/studioScenes';
 import { blobToDataUrl, dataUrlToBlob, getReferenceFile, pruneReferenceFiles, putReferenceFile } from './project/referenceStore';
-import { loadAutosave, parseProjectJson, saveAutosave, serializeProject } from './project/storage';
+import { loadAutosave, parseProjectJson, saveAutosave, serializeProject, STORAGE_KEY } from './project/storage';
+import { decodeShareHash, encodeShareHash, isShareHash } from './project/shareLink';
 
 interface GarmentTab {
   id: string;
@@ -50,6 +52,8 @@ interface GarmentTab {
 }
 
 const MAX_UNDO_HISTORY = 60;
+/** The shortest message limit among common chat apps is Discord's 2,000 characters. */
+const SAFE_LINK_LENGTH = 2000;
 
 function snapshotPatternState(project: GarmentProject): string {
   return JSON.stringify({
@@ -815,6 +819,7 @@ async function main(): Promise<void> {
       editor2d.startCurve(edgeIndex);
     },
     onSheetPage: (page) => void showSheetPage(page),
+    onSheetArrange: () => void arrangeSheetPages(),
     onSheetHidden: (hidden) => changeSheet({ ...getProject().reference!, hidden }),
     onSheetRemove: () => changeSheet(undefined),
     onSheetSizeRejected: () => showNotice('Enter the length of the line as a number above zero.'),
@@ -1010,6 +1015,23 @@ async function main(): Promise<void> {
     }
   }
 
+  const importDialog = new ImportDialog();
+
+  async function arrangeSheetPages(): Promise<void> {
+    const sheet = getProject().reference!;
+    try {
+      const file = await getReferenceFile(sheet.fileId);
+      if (!file) throw new Error('The file is no longer stored on this device');
+      await importDialog.open(await openReference(file), sheet, (choice) => {
+        changeSheet({ ...getProject().reference!, ...choice });
+        requestAnimationFrame(() => editor2d.fitToView());
+      });
+    } catch (err) {
+      console.error('Reference pages:', err);
+      showNotice('The pages could not be read.');
+    }
+  }
+
   const referenceInput = document.getElementById('reference-file-input') as HTMLInputElement;
   document.getElementById('mi-import-reference')!.addEventListener('click', () => {
     closeMenus();
@@ -1019,16 +1041,17 @@ async function main(): Promise<void> {
     const file = referenceInput.files?.[0];
     referenceInput.value = '';
     if (!file) return;
-    const project = getProject();
-    let page: Awaited<ReturnType<typeof readReferencePage>>;
     try {
-      page = await readReferencePage(file, 1);
+      await importDialog.open(await openReference(file), null, (choice) => void importReference(file, choice));
     } catch (err) {
       console.error('Reference import:', err);
       const locked = err instanceof Error && err.name === 'PasswordException';
       showNotice(locked ? 'That PDF needs a password. Import a copy without one.' : 'That file could not be read. Use a PDF, an SVG or an image such as PNG or JPG.');
-      return;
     }
+  });
+
+  async function importReference(file: File, choice: ImportChoice): Promise<void> {
+    const project = getProject();
     let fileId: string;
     try {
       fileId = await putReferenceFile(file);
@@ -1042,9 +1065,7 @@ async function main(): Promise<void> {
     changeSheet({
       fileId,
       name: file.name,
-      page: 1,
-      ...page,
-      scale: 1,
+      ...choice,
       // To the right of the pieces, level with their top.
       x: points.length > 0 ? Math.max(...points.map((p) => p.x)) + 12 : 0,
       y: points.length > 0 ? Math.max(...points.map((p) => p.y)) : 0,
@@ -1052,7 +1073,7 @@ async function main(): Promise<void> {
     if (fullView === '3d') setFullView('');
     setTool('sheet');
     requestAnimationFrame(() => editor2d.fitToView());
-  });
+  }
 
   document.getElementById('mi-export-svg')!.addEventListener('click', () => {
     closeMenus();
@@ -1161,6 +1182,64 @@ async function main(): Promise<void> {
       }
     }
     downloadText(`${slug || 'garment'}.atelier.json`, serializeProject({ ...project, referenceFile }), 'application/json');
+  });
+
+  // Share link
+  const shareModal = document.getElementById('share-modal')!;
+  const shareUrl = document.getElementById('share-url') as HTMLInputElement;
+  const shareCopyBtn = document.getElementById('btn-share-copy') as HTMLButtonElement;
+  document.getElementById('mi-share-link')!.addEventListener('click', async () => {
+    closeMenus();
+    shareUrl.value = location.href.split('#')[0] + (await encodeShareHash(getProject()));
+    document.getElementById('share-length')!.textContent =
+      `${shareUrl.value.length.toLocaleString('en-GB')} characters. ` +
+      (shareUrl.value.length > SAFE_LINK_LENGTH
+        ? 'Some chat apps cut off or refuse a link this long. If it does not open, send the file from Save project instead.'
+        : 'Short enough for common chat apps.');
+    shareCopyBtn.textContent = 'Copy link';
+    shareModal.hidden = false;
+    shareCopyBtn.focus(); // keys must not reach the pieces behind the dialog
+  });
+  shareCopyBtn.addEventListener('click', async () => {
+    try {
+      await navigator.clipboard.writeText(shareUrl.value);
+      shareCopyBtn.textContent = 'Copied';
+    } catch {
+      // The browser refused: leave the link selected for copying by hand.
+      shareUrl.select();
+      shareCopyBtn.textContent = 'Copy the selected link';
+    }
+  });
+  document.getElementById('btn-share-close')!.addEventListener('click', () => {
+    shareModal.hidden = true;
+  });
+  shareModal.addEventListener('click', (e) => {
+    if (e.target === shareModal) shareModal.hidden = true;
+  });
+
+  async function openSharedLink(): Promise<void> {
+    const { hash } = location;
+    if (!isShareHash(hash)) return;
+    // Otherwise a reload would open the pattern once more.
+    history.replaceState(null, '', location.pathname + location.search);
+    const project = await decodeShareHash(hash);
+    if (!project) {
+      showNotice('That link does not hold a complete pattern. It may have been cut off on the way. Ask for the project file instead.');
+      return;
+    }
+    // A missing photo must not make a fabric of this device look changed.
+    for (const fabric of project.fabrics) fabric.textureUrl = library.find((f) => f.id === fabric.id)?.textureUrl;
+    showNotice(`${project.name} was opened from a link, in a new tab. References, fabric photos and body measurements are not part of a link.`);
+    openNewTab(project);
+  }
+  window.addEventListener('hashchange', () => void openSharedLink());
+
+  let otherWindowSeen = false;
+  // A link usually opens a second window, and all windows store their open patterns in the same place.
+  window.addEventListener('storage', (e) => {
+    if (e.key !== STORAGE_KEY || otherWindowSeen) return;
+    otherWindowSeen = true;
+    showNotice('This app is also open in another window. Close one of them: after a reload, only the patterns of the window changed last are there.');
   });
 
   document.getElementById('mi-snapshot')!.addEventListener('click', () => {
@@ -1610,6 +1689,7 @@ async function main(): Promise<void> {
   }
 
   requestAnimationFrame(frame);
+  await openSharedLink();
 }
 
 main().catch((err) => console.error(err));

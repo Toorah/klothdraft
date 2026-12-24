@@ -1,6 +1,8 @@
 // Opens the files that can lie behind the pieces: PDFs, and any image or SVG the browser can show.
 import type { LinePath } from '../pattern/outlines';
+import { joinLines, layoutSize, type PageContent } from '../pattern/pageTiles';
 import { blobToDataUrl } from '../project/referenceStore';
+import type { JoinedPages, SheetReference } from '../types';
 
 /** Sizes and positions are in points, 72 to the inch, from the top-left corner. */
 export interface ReferencePage {
@@ -10,6 +12,8 @@ export interface ReferencePage {
   render(canvas: HTMLCanvasElement, x: number, y: number, zoom: number): { promise: Promise<void>; cancel(): void };
   /** The visible lines drawn on the page, as far as the file stores lines. */
   readLines?(): Promise<LinePath[]>;
+  /** Lines, clipping areas and texts, for working out how pages fit together. */
+  readContent?(): Promise<PageContent>;
 }
 
 export interface ReferenceSource {
@@ -52,4 +56,63 @@ async function openImage(file: Blob): Promise<ReferenceSource> {
     },
   };
   return { pageCount: 1, openPage: async () => page, close() {} };
+}
+
+/** What a reference shows: one page, or several joined into one. */
+export function openSheet(source: ReferenceSource, ref: Pick<SheetReference, 'page' | 'joined'>): Promise<ReferencePage> {
+  return ref.joined ? openJoined(source, ref.joined) : source.openPage(ref.page);
+}
+
+async function openJoined(source: ReferenceSource, joined: JoinedPages): Promise<ReferencePage> {
+  const { box, tiles } = joined;
+  const pages = await Promise.all(tiles.map((tile) => source.openPage(tile.page)));
+  const { columns, rows } = layoutSize(tiles);
+  const width = columns * box.width;
+  const height = rows * box.height;
+
+  return {
+    width,
+    height,
+    render(canvas, x, y, zoom) {
+      let cancelled = false;
+      let task: ReturnType<ReferencePage['render']> | null = null;
+      const draw = async () => {
+        const ctx = canvas.getContext('2d')!;
+        ctx.fillStyle = '#fff';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        const part = document.createElement('canvas');
+        for (const [i, { col, row }] of tiles.entries()) {
+          // Whole pixels, so that no gap shows between pages.
+          const edge = (n: number, size: number, from: number, end: number) =>
+            Math.min(end, Math.max(0, Math.round((n * size - from) * zoom)));
+          const left = edge(col, box.width, x, canvas.width);
+          const right = edge(col + 1, box.width, x, canvas.width);
+          const top = edge(row, box.height, y, canvas.height);
+          const bottom = edge(row + 1, box.height, y, canvas.height);
+          if (right <= left || bottom <= top) continue;
+          part.width = right - left;
+          part.height = bottom - top;
+          const inPageX = box.x + x + left / zoom - col * box.width;
+          const inPageY = box.y + y + top / zoom - row * box.height;
+          task = pages[i]!.render(part, inPageX, inPageY, zoom);
+          await task.promise;
+          if (cancelled) throw new Error('Cancelled');
+          ctx.drawImage(part, left, top);
+        }
+      };
+      return {
+        promise: draw(),
+        cancel() {
+          cancelled = true;
+          task?.cancel();
+        },
+      };
+    },
+    readLines: pages.some((page) => page.readLines)
+      ? async () => {
+          const lines = await Promise.all(pages.map((page) => page.readLines?.() ?? []));
+          return joinLines(lines, joined);
+        }
+      : undefined,
+  };
 }

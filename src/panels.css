@@ -74,3 +74,32 @@ input[type="range"] { width: 100%; height: calc(var(--control) * 0.75); margin: 
 .fabric-ends { color: var(--muted); font-size: var(--text-s); }
 .fabric-end-actions { display: flex; justify-content: space-between; gap: 8px; margin-top: 8px; padding-top: 16px; border-top: 1px solid var(--border); }
 .btn.danger { color: var(--danger); }
+
+/* Import dialog */
+.import-card { width: 1100px; height: calc(100vh - 32px); grid-template-rows: auto minmax(0, 1fr) auto; }
+.import-body { display: flex; gap: 20px; min-height: 0; }
+.import-stage { flex: 1; min-width: 0; position: relative; overflow: hidden; border: 1px solid var(--border); border-radius: var(--radius); background: var(--canvas); }
+.import-stage.closer { overflow: auto; }
+.import-stage.closer .import-tile { pointer-events: none; outline: none; }
+#import-sheet { position: relative; }
+#import-sheet .import-tile { position: absolute; }
+.import-tile {
+  position: relative;
+  overflow: hidden;
+  padding: 0;
+  border: 0;
+  background: #fff;
+  outline: 1px solid var(--border-strong);
+  cursor: grab;
+  touch-action: none;
+}
+.import-tile[style*="fixed"] { z-index: 1; box-shadow: var(--shadow); cursor: grabbing; }
+.import-tile:focus-visible { z-index: 1; outline: 2px solid var(--accent); }
+.import-tile canvas { position: absolute; max-width: none; }
+.import-options { flex: none; width: 260px; display: flex; flex-direction: column; gap: 8px; overflow-y: auto; }
+.import-options .btn { flex: none; align-self: flex-start; }
+.import-left-out { flex: none; width: 90px; align-content: start; overflow-y: auto; }
+.import-body h3 { font-size: var(--text-m); font-weight: 600; }
+div.import-pages:not([hidden]) { display: grid; gap: 8px; }
+.import-options h3 { margin-top: 8px; }
+.import-tray { display: grid; gap: 8px; padding: 1px; }

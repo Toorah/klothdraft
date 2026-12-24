@@ -49,7 +49,17 @@ export async function openPdf(file: Blob): Promise<ReferenceSource> {
             viewport: page.getViewport({ scale: zoom }),
             transform: [1, 0, 0, 1, -x * zoom, -y * zoom],
           }),
-        readLines: () => readLines(doc, page),
+        readLines: async () => (await readPaths(doc, page)).lines,
+        readContent: async () => {
+          const [paths, { items }] = await Promise.all([readPaths(doc, page), page.getTextContent()]);
+          const toPage = page.getViewport({ scale: 1 }).transform;
+          const texts = items.flatMap((item) => {
+            if (!('str' in item) || !item.str.trim()) return [];
+            const m = multiply(toPage, item.transform);
+            return [{ text: item.str, x: m[4]!, y: m[5]! }];
+          });
+          return { width, height, ...paths, texts };
+        },
       };
     },
     close: () => void doc.loadingTask.destroy(),
@@ -78,12 +88,13 @@ function multiply(m: Matrix, n: Matrix): Matrix {
   ];
 }
 
-async function readLines(doc: PDFDocumentProxy, page: PDFPageProxy): Promise<LinePath[]> {
+async function readPaths(doc: PDFDocumentProxy, page: PDFPageProxy): Promise<{ lines: LinePath[]; clips: LinePath[] }> {
   const [{ fnArray, argsArray }, layers] = await Promise.all([
     page.getOperatorList(),
     doc.getOptionalContentConfig(),
   ]);
-  const paths: LinePath[] = [];
+  const lines: LinePath[] = [];
+  const clips: LinePath[] = [];
   const saved: Matrix[] = [];
   const layerShown: boolean[] = [];
   let matrix: Matrix = page.getViewport({ scale: 1 }).transform;
@@ -116,13 +127,13 @@ async function readLines(doc: PDFDocumentProxy, page: PDFPageProxy): Promise<Lin
         break;
       case OPS.constructPath:
         // endPath draws nothing; it only sets a clipping area.
-        if (args[0] !== OPS.endPath && args[1][0] && !layerShown.includes(false)) {
-          paths.push(...toLinePaths(args[1][0], matrix));
+        if (args[1][0] && !layerShown.includes(false)) {
+          (args[0] === OPS.endPath ? clips : lines).push(...toLinePaths(args[1][0], matrix));
         }
         break;
     }
   });
-  return paths;
+  return { lines, clips };
 }
 
 function toLinePaths(steps: ArrayLike<number>, m: Matrix): LinePath[] {
