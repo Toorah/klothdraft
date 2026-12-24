@@ -353,6 +353,17 @@ kbd { color: var(--muted); font: inherit; white-space: nowrap; }
 .modal-note { color: var(--muted); line-height: 1.45; }
 .modal-footer { display: flex; justify-content: flex-end; gap: 8px; }
 
+/* Link between tablet and computer */
+#link-modal .modal-card { max-height: calc(100vh - 16px); overflow-y: auto; }
+#link-qr { width: 280px; justify-self: center; background: #fff; } /* cameras need black on white in every design */
+#link-qr svg { display: block; width: 280px; height: 280px; stroke: none; }
+#link-video { width: 100%; max-height: 45vh; border-radius: var(--radius); background: #000; }
+#link-video.mirrored { transform: scaleX(-1); }
+#link-code { font: 16px/1.6 ui-monospace, monospace; text-align: center; user-select: all; }
+#link-entry { display: grid; gap: 8px; }
+#link-entry textarea { padding: 8px; border: 1px solid var(--border-strong); border-radius: var(--radius); background: var(--surface-3); color: inherit; font: 14px/1.5 ui-monospace, monospace; resize: none; }
+#link-status:empty { display: none; }
+
 /* Shortcut list */
 .shortcuts-card { width: 880px; max-height: calc(100vh - 48px); grid-template-rows: auto minmax(0, 1fr) auto; }
 .shortcut-list { outline: none; overflow-y: auto; }

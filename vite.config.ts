@@ -16,6 +16,8 @@ const LICENSES: [title: string, file: string][] = [
   ['PDF.js: character maps', `${PDFJS}/cmaps/LICENSE`],
   ['PDF.js: Foxit fonts', `${PDFJS}/standard_fonts/LICENSE_FOXIT`],
   ['PDF.js: Liberation Sans', `${PDFJS}/standard_fonts/LICENSE_LIBERATION`],
+  ['jsQR (https://github.com/cozmo/jsQR)', 'node_modules/jsqr/LICENSE'],
+  ['uqr (https://github.com/unjs/uqr)', 'node_modules/uqr/LICENSE'],
   ['Archivo', 'node_modules/@fontsource-variable/archivo/LICENSE'],
   ['Hanken Grotesk', 'node_modules/@fontsource-variable/hanken-grotesk/LICENSE'],
   ['IBM Plex Sans', 'node_modules/@fontsource-variable/ibm-plex-sans/LICENSE'],

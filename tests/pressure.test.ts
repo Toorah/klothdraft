@@ -3,7 +3,7 @@ import { DEFAULT_FABRICS } from '../src/fabric/presets';
 import { createBodiceALineDress, createPillow } from '../src/pattern/presets';
 import { closedShapes } from '../src/pattern/pressure';
 import { buildGarmentMesh } from '../src/pattern/triangulate';
-import { decodeShareHash, encodeShareHash } from '../src/project/shareLink';
+import { decodeFromDevice, decodeShareHash, encodeForDevice, encodeShareHash } from '../src/project/shareLink';
 import { parseProjectJson, serializeProject } from '../src/project/storage';
 
 type Pattern = ReturnType<typeof createPillow>;
@@ -79,8 +79,9 @@ describe('outward side', () => {
   });
 });
 
-it('keeps the pressure in saved files and share links', async () => {
+it('keeps the pressure in saved files, share links and what a linked tablet sends', async () => {
   const project = { ...createPillow(), name: 'Pillow', fabrics: DEFAULT_FABRICS, selectedPanelId: null, pressure: 12 };
   expect(parseProjectJson(serializeProject(project))?.pressure).toBe(12);
   expect((await decodeShareHash(await encodeShareHash(project)))?.pressure).toBe(12);
+  expect((await decodeFromDevice(await encodeForDevice(project)))?.pressure).toBe(12);
 });

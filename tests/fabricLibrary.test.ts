@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { addFabricCopy, adoptProjectFabrics, FALLBACK_FABRIC_ID, LIBRARY_KEY, loadLibrary, saveLibrary } from '../src/fabric/library';
+import { addFabricCopy, adoptProjectFabrics, FALLBACK_FABRIC_ID, followLinkedFabrics, LIBRARY_KEY, loadLibrary, saveLibrary } from '../src/fabric/library';
 import { DEFAULT_FABRICS } from '../src/fabric/presets';
 import { createSimpleTop } from '../src/pattern/presets';
 import { parseProjectJson, serializeProject } from '../src/project/storage';
@@ -97,5 +97,21 @@ describe('fabric library', () => {
     }
     expect(library).toHaveLength(DEFAULT_FABRICS.length + 1);
     expect(library[0]!.density).toBe(0.14);
+  });
+
+  it('follows the fabrics of a linked tablet without touching its own', () => {
+    const library = loadLibrary();
+    const mine = addFabricCopy(library, library[0]!, 'Mine');
+    const count = library.length;
+    const fromTablet = (density: number) => {
+      const project = projectWith([{ ...mine, density }], mine.id);
+      const changed = followLinkedFabrics(project, library);
+      return { changed, worn: library.find((f) => f.id === project.panels[0]!.fabricId)! };
+    };
+    expect(fromTablet(0.3)).toMatchObject({ changed: true, worn: { density: 0.3 } });
+    expect(fromTablet(0.3).changed).toBe(false);
+    expect(fromTablet(0.4)).toMatchObject({ changed: true, worn: { density: 0.4 } });
+    expect(mine.density).toBe(library[0]!.density);
+    expect(library).toHaveLength(count + 1);
   });
 });

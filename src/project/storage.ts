@@ -327,7 +327,7 @@ export function parseFabric(value: unknown): FabricPreset | null {
   return fabric;
 }
 
-function parseMeasurements(value: unknown): AvatarMeasurements | null {
+export function parseMeasurements(value: unknown): AvatarMeasurements | null {
   if (!isRecord(value)) return null;
 
   const bustCm = asFiniteNumber(value.bustCm);

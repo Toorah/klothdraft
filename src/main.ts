@@ -6,7 +6,8 @@
 // open projects; reference file behind the pieces, and pieces made from it; move and turn handles in 3D;
 // switches for the sewing marks, also when printing; all open tabs return after a reload;
 // choice of design and light or dark; shortcuts run from the table in ui/shortcuts.ts;
-// buttons and zippers that open and close; build number and list of changes; sleeves placed around an arm; pressure inside closed shapes.
+// buttons and zippers that open and close; build number and list of changes; sleeves placed around an arm;
+// a linked tablet sends its pattern to the computer; pressure inside closed shapes.
 import type { AvatarMeasurements, FabricPreset, GarmentProject, PatternPanel, PlacementZone, SheetReference } from './types';
 import { createBodiceALineDress, createPillow, createSimpleTop } from './pattern/presets';
 import { closedButtons, closureState, renewButtons, setAllOpen } from './pattern/closures';
@@ -24,6 +25,7 @@ import {
   addFabricCopy,
   adoptProjectFabrics,
   FALLBACK_FABRIC_ID,
+  followLinkedFabrics,
   loadLibrary,
   saveLibrary,
 } from './fabric/library';
@@ -32,6 +34,7 @@ import { ActionBar } from './ui/ActionBar';
 import { AvatarPanel } from './ui/AvatarPanel';
 import { initChangeList } from './ui/changeList';
 import { ImportDialog, type ImportChoice } from './ui/ImportDialog';
+import { LinkDialog } from './ui/LinkDialog';
 import { openReference } from './ui/referenceSource';
 import { PatternEditor2D, type EditorTool } from './ui/PatternEditor2D';
 import { attachStaticKeys, fillShortcutList, isUsable, pressShortcut, pressTarget } from './ui/shortcuts';
@@ -44,7 +47,8 @@ import { Viewport3D } from './sim/Viewport3D';
 import type { FigureFinishId, StudioSceneId } from './sim/studioScenes';
 import { blobToDataUrl, dataUrlToBlob, getReferenceFile, pruneReferenceFiles, putReferenceFile } from './project/referenceStore';
 import { loadAutosave, parseProjectJson, saveAutosave, serializeProject, STORAGE_KEY } from './project/storage';
-import { decodeShareHash, encodeShareHash, isShareHash } from './project/shareLink';
+import { decodeFromDevice, decodeShareHash, encodeForDevice, encodeShareHash, isShareHash } from './project/shareLink';
+import { isLinkHash } from './project/pairing';
 
 interface GarmentTab {
   id: string;
@@ -398,6 +402,7 @@ async function main(): Promise<void> {
         showNotice('This device could not store your open patterns, so a reload would lose recent changes. Use Save project in the File menu.');
       }
       autosaveFailed = !stored;
+      void sendToComputer();
     }, 350);
   }
 
@@ -1262,6 +1267,94 @@ async function main(): Promise<void> {
   }
   window.addEventListener('hashchange', () => void openSharedLink());
 
+  // Link between a tablet, where the pattern is edited, and a computer, which simulates it.
+  const linkDialog = new LinkDialog(closeMenus, {
+    onOpen(role) {
+      setFullView(role === 'tablet' ? '2d' : '3d');
+      showNotice(
+        role === 'tablet'
+          ? 'Linked. The computer shows the open pattern and follows your changes.'
+          : 'Linked. The pattern of the tablet opens in its own tab and simulates again after each change.',
+      );
+      lastSent = '';
+      if (role === 'tablet') void sendToComputer();
+      else linkedTab = null;
+    },
+    onMessage: (text) => void receiveFromTablet(text),
+    onLost: () => showNotice('The link to the other device ended. Both keep their pattern. Link them again from the File menu.'),
+  });
+
+  let lastSent = '';
+  let sendTurn = 0;
+  async function sendToComputer(): Promise<void> {
+    if (linkDialog.linkedAs !== 'tablet') return;
+    storeBody();
+    const turn = ++sendTurn;
+    const text = await encodeForDevice(getProject());
+    if (turn !== sendTurn || text === lastSent || linkDialog.linkedAs !== 'tablet') return;
+    try {
+      linkDialog.send(text);
+      lastSent = text;
+    } catch (err) {
+      console.error('Link:', err);
+      showNotice('The last change could not be sent to the computer.');
+    }
+  }
+
+  /** The tab on the computer that follows the tablet, and its pattern as it arrived. */
+  let linkedTab: GarmentTab | null = null;
+  let linkedText = '';
+  let receiveTurn = 0;
+  const bodyText = ({ avatarGender, measurements }: GarmentProject) => JSON.stringify([avatarGender, measurements]);
+  const linkedState = (project: GarmentProject) => patternText(project, []) + bodyText(project) + (project.pressure ?? 0);
+
+  async function receiveFromTablet(text: string): Promise<void> {
+    const turn = ++receiveTurn;
+    const project = await decodeFromDevice(text);
+    if (turn !== receiveTurn) return;
+    if (!project) {
+      showNotice('The pattern from the tablet could not be read. Both devices need the same version of the app: reload it on both.');
+      return;
+    }
+    project.name += ' (tablet)';
+    project.avatarGender ??= 'female';
+    project.measurements ??= getDefaultMeasurements(project.avatarGender);
+    const clothChanged = followLinkedFabrics(project, library);
+    if (clothChanged) persistLibrary();
+    normalizePanelFabrics(project.panels, project.fabrics);
+
+    const open = linkedTab && tabs.includes(linkedTab) ? linkedTab : null;
+    if (open && linkedState(open.project) === linkedText) {
+      const before = open.project;
+      open.project = project;
+      if (open.id === activeTabId) {
+        const bodyChanged = bodyText(before) !== bodyText(project);
+        if (bodyChanged) loadBody();
+        syncUI();
+        if (clothChanged || bodyChanged || patternText(before, FLAT_ONLY) !== patternText(project, FLAT_ONLY)) scheduleRemesh(120, true);
+      } else {
+        renderTabs();
+      }
+      scheduleAutosave();
+    } else {
+      // Work done here is never replaced.
+      if (open) showNotice('You changed this pattern on the computer. That version stays in its own tab, and a new tab follows the tablet.');
+      linkedTab = { id: makeTabId(), project, undoStack: [], redoStack: [] };
+      tabs.push(linkedTab);
+      switchTab(linkedTab.id);
+      rebuildSimulation(true);
+    }
+    linkedText = linkedState(project);
+  }
+
+  const openLinkHash = () => {
+    const { hash } = location;
+    if (!isLinkHash(hash)) return;
+    history.replaceState(null, '', location.pathname + location.search);
+    void linkDialog.answerHash(hash);
+  };
+  window.addEventListener('hashchange', openLinkHash);
+
   let otherWindowSeen = false;
   // A link usually opens a second window, and all windows store their open patterns in the same place.
   window.addEventListener('storage', (e) => {
@@ -1731,6 +1824,7 @@ async function main(): Promise<void> {
 
   requestAnimationFrame(frame);
   await openSharedLink();
+  openLinkHash();
 }
 
 main().catch((err) => console.error(err));
