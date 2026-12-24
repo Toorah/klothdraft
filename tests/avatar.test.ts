@@ -3,7 +3,12 @@ import { describe, expect, it } from 'vitest';
 
 import { getDefaultMeasurements, measurementLimits, type AvatarGender, type MeasurementKey } from '../src/sim/avatar';
 import { parseAvatar } from '../src/sim/avatarLoader';
+import { distanceToBody } from '../src/sim/bodySdf';
 import { shapeBody, type ShapedBody } from '../src/sim/bodyShape';
+import { clearBody } from '../src/sim/clearBody';
+import { DEFAULT_FABRICS } from '../src/fabric/presets';
+import { createBodiceALineDress } from '../src/pattern/presets';
+import { buildGarmentMesh } from '../src/pattern/triangulate';
 import type { AvatarMeasurements } from '../src/types';
 
 const GENDERS = ['female', 'male'] as const;
@@ -18,15 +23,7 @@ const avatars = { female: load('female'), male: load('male') };
 const make = (gender: AvatarGender, changes: Partial<AvatarMeasurements> = {}) =>
   shapeBody(avatars[gender], { ...getDefaultMeasurements(gender), ...changes });
 
-/** Distance to the surface at a point, from the nearest grid cell (m). */
-function distanceAt({ sdf }: ShapedBody, p: ArrayLike<number>): number {
-  const size = [sdf.nx, sdf.ny, sdf.nz];
-  const [i, j, k] = size.map((n, a) => Math.round(((p[a]! - sdf.min[a]!) / (sdf.max[a]! - sdf.min[a]!)) * (n - 1)));
-  const half = sdf.dataF16[(k! * sdf.ny + j!) * sdf.nx + i!]!;
-  const exponent = (half >> 10) & 31;
-  const fraction = (half & 1023) / 1024;
-  return (half & 0x8000 ? -1 : 1) * (exponent ? (1 + fraction) * 2 ** (exponent - 15) : fraction * 2 ** -14);
-}
+const distanceAt = ({ sdf }: ShapedBody, p: ArrayLike<number>) => distanceToBody(sdf, p[0]!, p[1]!, p[2]!);
 
 describe.each(GENDERS)('%s body', (gender) => {
   it('has the standard sizes, and lengths that match the limits', () => {
@@ -122,4 +119,31 @@ it('has no small points on the chest that come through cloth', () => {
   expect(around.length).toBeGreaterThan(5);
   const mean = around.reduce((sum, p) => sum + p[2], 0) / around.length;
   expect(tip[2] - mean).toBeLessThan(0.005);
+});
+
+describe('pieces that start inside a larger body', () => {
+  const garment = createBodiceALineDress();
+  const mesh = () => buildGarmentMesh(garment.panels, garment.seams, DEFAULT_FABRICS, 3);
+  const large = make('female', { bustCm: 112, waistCm: 88, hipCm: 116 });
+  const inside = ({ positions, numVerts }: ReturnType<typeof mesh>, body: ShapedBody) =>
+    Array.from({ length: numVerts }, (_, i) => distanceAt(body, positions.subarray(i * 4, i * 4 + 3))).filter((d) => d < 0).length;
+
+  it('are moved out of it', () => {
+    const cloth = mesh();
+    expect(inside(cloth, large)).toBeGreaterThan(50);
+    clearBody(cloth, large.sdf);
+    expect(inside(cloth, large)).toBe(0);
+  });
+
+  it('keep their shape and height, and move with the pieces that face the same way', () => {
+    const [before, after] = [mesh(), mesh()];
+    clearBody(after, large.sdf);
+    const shifts = new Map<string, Set<string>>();
+    for (let i = 0; i < before.numVerts; i++) {
+      const by = [0, 1, 2].map((k) => (after.positions[i * 4 + k]! - before.positions[i * 4 + k]!).toFixed(4)).join();
+      const { zone } = garment.panels[before.panelIds[i]!]!.placement;
+      shifts.set(zone, (shifts.get(zone) ?? new Set()).add(by));
+    }
+    for (const seen of shifts.values()) expect(seen.size).toBe(1);
+  });
 });

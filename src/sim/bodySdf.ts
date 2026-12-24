@@ -248,3 +248,33 @@ export function bakeSdf(positions: Float32Array, indices: Uint32Array, nx = 64, 
   }
   return { nx, ny, nz, min: [minX, minY, minZ], max: [maxX, maxY, maxZ], dataF16: sdfF16 };
 }
+
+function f16ToF32(half: number): number {
+  const exponent = (half >> 10) & 31;
+  const fraction = (half & 1023) / 1024;
+  return (half & 0x8000 ? -1 : 1) * (exponent ? (1 + fraction) * 2 ** (exponent - 15) : fraction * 2 ** -14);
+}
+
+/** Distance from a point to the surface, negative inside the body (m). The same as in physics.wgsl. */
+export function distanceToBody(sdf: LoadedAvatarSdf, x: number, y: number, z: number): number {
+  const { min, max } = sdf;
+  const size = [sdf.nx, sdf.ny, sdf.nz] as const;
+  const low = [0, 0, 0];
+  const part = [0, 0, 0];
+  let outside = 0;
+  [x, y, z].forEach((value, axis) => {
+    const held = Math.max(min[axis]!, Math.min(max[axis]!, value));
+    outside += (value - held) ** 2;
+    const at = ((held - min[axis]!) / (max[axis]! - min[axis]!)) * (size[axis]! - 1);
+    low[axis] = Math.min(size[axis]! - 2, Math.floor(at));
+    part[axis] = at - low[axis]!;
+  });
+  let distance = Math.sqrt(outside);
+  for (let corner = 0; corner < 8; corner++) {
+    const step = [corner & 1, (corner >> 1) & 1, corner >> 2] as const;
+    const weight = step.reduce<number>((w, up, axis) => w * (up ? part[axis]! : 1 - part[axis]!), 1);
+    const cell = ((low[2]! + step[2]) * sdf.ny + low[1]! + step[1]) * sdf.nx + low[0]! + step[0];
+    distance += weight * f16ToF32(sdf.dataF16[cell]!);
+  }
+  return distance;
+}
