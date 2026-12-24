@@ -6,7 +6,7 @@
 // open projects; reference file behind the pieces, and pieces made from it; move and turn handles in 3D;
 // switches for the sewing marks, also when printing; all open tabs return after a reload;
 // choice of design and light or dark; shortcuts run from the table in ui/shortcuts.ts;
-// buttons and zippers that open and close; build number and list of changes.
+// buttons and zippers that open and close; build number and list of changes; sleeves placed around an arm.
 import type { AvatarMeasurements, FabricPreset, GarmentProject, PatternPanel, PlacementZone, SheetReference } from './types';
 import { createBodiceALineDress, createSimpleTop } from './pattern/presets';
 import { closedButtons, closureState, renewButtons, setAllOpen } from './pattern/closures';
@@ -14,7 +14,8 @@ import { exportPanelsToSvg, importSvgToPanels } from './pattern/svgIO';
 import { exportPanelsToPdf, planPdfTiles, type PaperFormat } from './pattern/pdfExport';
 import { MARK_KINDS, type MarkKind } from './pattern/marks';
 import { CM_PER_POINT } from './pattern/reference';
-import { movePlacement } from './pattern/placement';
+import { armPlacement, type Arm } from './pattern/onArm';
+import { movePlacement, type Triple } from './pattern/placement';
 import { useLightSeamColors } from './pattern/seamColors';
 import { buildGarmentMesh } from './pattern/triangulate';
 import { isBuiltInFabric } from './fabric/presets';
@@ -1247,6 +1248,16 @@ async function main(): Promise<void> {
     viewport?.requestSnapshot(`${import.meta.env.VITE_APP_NAME.toLowerCase()}-lookbook.png`);
   });
 
+  /** The joints of one arm of the mannequin in its standing pose, at its current height. */
+  function armOf(zone: 'left-arm' | 'right-arm', { rig }: LoadedAvatar): Arm {
+    const { limbCapsules } = computeSkinMatrices(rig, evaluateSkeletalClip('idle', 0));
+    const height = currentBodyScales()[3];
+    // Upper arm and forearm of the left arm, then of the right arm; each has two ends of four values.
+    const start = zone === 'left-arm' ? 0 : 16;
+    const joint = (i: number): Triple => [limbCapsules[i]!, limbCapsules[i + 1]! * height, limbCapsules[i + 2]!];
+    return [joint(start), joint(start + 4), joint(start + 12)];
+  }
+
   // Pattern Menu actions
   function placeSelectedPanel(zone: PlacementZone): void {
     const project = getProject();
@@ -1257,9 +1268,11 @@ async function main(): Promise<void> {
     if (zone === 'back') {
       sel.placement = { zone: 'back', position: { x: 0, y, z: -0.22 }, rotationY: Math.PI, curvature: 0.18 };
     } else if (zone === 'left') {
-      sel.placement = { zone: 'left', position: { x: 0.26, y, z: 0 }, rotationY: Math.PI / 2, curvature: 0.14 };
+      sel.placement = { zone: 'left', position: { x: 0.26, y, z: 0 }, rotationY: -Math.PI / 2, curvature: 0.14 };
     } else if (zone === 'right') {
-      sel.placement = { zone: 'right', position: { x: -0.26, y, z: 0 }, rotationY: -Math.PI / 2, curvature: 0.14 };
+      sel.placement = { zone: 'right', position: { x: -0.26, y, z: 0 }, rotationY: Math.PI / 2, curvature: 0.14 };
+    } else if ((zone === 'left-arm' || zone === 'right-arm') && avatars) {
+      sel.placement = armPlacement(sel, zone, armOf(zone, avatars[avatarGender]));
     } else {
       sel.placement = { zone: 'front', position: { x: 0, y, z: 0.22 }, rotationY: 0, curvature: 0.18 };
     }

@@ -34,7 +34,7 @@ export const STORAGE_KEY = 'atelier3d.autosave.v2';
 
 const PROJECT_VERSION = 1;
 
-const PLACEMENT_ZONES: readonly PlacementZone[] = ['front', 'back', 'left', 'right', 'flat'];
+const PLACEMENT_ZONES: readonly PlacementZone[] = ['front', 'back', 'left', 'right', 'left-arm', 'right-arm', 'flat'];
 
 const FABRIC_CATEGORIES: readonly FabricPreset['category'][] = ['woven', 'knit', 'sheer', 'heavy'];
 

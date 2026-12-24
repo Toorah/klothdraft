@@ -4,7 +4,7 @@
 // reference sheet behind the pieces, sized with a reference line; rotating, scaling and choosing several pieces;
 // pieces made from outlines in the reference; point types that link the two curve handles;
 // edges turned into curves through sampled points; seam allowance, darts, notches and grainlines; lines, holes and darts inside pieces;
-// buttons, buttonholes and zippers; points only shown while they are edited.
+// buttons, buttonholes and zippers; points only shown while they are edited; two edges of one piece can be sewn together.
 import type { ButtonMark, EdgeMarks, FabricPreset, InnerLine, PatternPanel, PatternPoint, PlacementZone, Seam, SheetReference, Vec2 } from '../types';
 import { allEdges, allPoints, edgeEnd, flipPoints, mapLines, minPoints, placeOf, setLines } from '../pattern/innerLines';
 import {
@@ -1511,6 +1511,7 @@ export class PatternEditor2D {
     const removed = this.pickedSeams();
     if (removed.length === 0) return;
     this.seams = this.seams.filter((seam) => !removed.includes(seam));
+    this.placePatches(this.sewnToAny(removed.filter((s) => s.panelA === s.panelB).map((s) => s.panelA)));
     this.pendingSeam = null;
     this.emitChange(true);
     this.requestRender();
@@ -4753,6 +4754,11 @@ export class PatternEditor2D {
     for (const id of new Set(ids)) this.panels = placeOnLines(this.panels, this.seams, id);
   }
 
+  /** The pieces sewn to any of these. */
+  private sewnToAny(ids: Array<string | undefined>): string[] {
+    return this.seams.flatMap((s) => (ids.includes(s.panelA) ? [s.panelB] : ids.includes(s.panelB) ? [s.panelA] : []));
+  }
+
   private findSeamForEdgePair(
     panelAId: string,
     edgeA: number,
@@ -4794,6 +4800,8 @@ export class PatternEditor2D {
     panelB: PatternPanel,
     edgeB: number,
   ): boolean {
+    // Two outline edges of one piece always run in opposite directions; otherwise the tube they form is twisted.
+    if (panelA === panelB && Math.max(edgeA, edgeB) < panelA.points.length) return true;
     const [a0, a1] = this.edgeEnds(bodyPiece(panelA), edgeA) ?? [];
     const [b0, b1] = this.edgeEnds(bodyPiece(panelB), edgeB) ?? [];
     if (!a0 || !a1 || !b0 || !b1) return true;
@@ -4840,7 +4848,8 @@ export class PatternEditor2D {
       }
     }
 
-    this.placePatches([panelAId, panelBId]);
+    // A piece that is now sewn to itself starts rolled up, so what lies on it has to follow.
+    this.placePatches(panelAId === panelBId ? this.sewnToAny([panelAId]) : [panelAId, panelBId]);
     this.multiEdge = false;
     this.pendingSeam = null;
     this.pendingSeamB = null;
@@ -4868,6 +4877,18 @@ export class PatternEditor2D {
     this.emitChange(true);
     this.pendingSeam = picked; // emitting clears it; keep the edge picked so it can be flipped back
     this.requestRender();
+  }
+
+  /**
+   * Whether tapping `edge` sews it to the picked edge of the same piece, such as the two sides of a sleeve.
+   * If either is already sewn to something else, the tap picks `edge` instead, to change its seam.
+   */
+  private canSewWithin(panelId: string, edge: number): boolean {
+    const [picked, ...more] = this.pendingSeam?.edges ?? [];
+    if (picked === undefined || more.length > 0) return false;
+    const isSewn = (e: number) =>
+      this.seams.some((s) => (s.panelA === panelId && s.edgeA === e) || (s.panelB === panelId && s.edgeB === e));
+    return !!this.findSeamForEdgePair(panelId, picked, panelId, edge) || (!isSewn(picked) && !isSewn(edge));
   }
 
   private handleSeamClick(position: ScreenPoint, shiftKey: boolean): void {
@@ -4909,6 +4930,9 @@ export class PatternEditor2D {
       ) {
         this.pendingSeam = null;
         this.pendingSeamB = null;
+      } else if (this.canSewWithin(hit.panelId, hit.edgeIndex)) {
+        this.commitPendingSeams(hit.panelId, this.pendingSeam.edges, hit.panelId, [hit.edgeIndex]);
+        return;
       } else {
         this.pendingSeam = { panelId: hit.panelId, edges: [hit.edgeIndex] };
         this.pendingSeamB = null;
@@ -5252,9 +5276,7 @@ export class PatternEditor2D {
         const twin = findTwin(this.panels, panel);
         if (drag.kind === 'inner' || drag.pointIndex >= (panel?.points.length ?? 0)) {
           const ids = [panel?.id, twin?.id];
-          this.placePatches(
-            this.seams.flatMap((s) => (ids.includes(s.panelA) ? [s.panelB] : ids.includes(s.panelB) ? [s.panelA] : [])),
-          );
+          this.placePatches(this.sewnToAny(ids));
         }
         this.emitChange(true);
       }

@@ -1,5 +1,5 @@
 // Changed from upstream Atelier 3D: emits coloured seam lines and connectors; tilted placements;
-// darts are cut out and sewn shut; the mesh follows inner lines and leaves out holes; the print follows the grainline; stacked start layers; buttons and zippers.
+// darts are cut out and sewn shut; the mesh follows inner lines and leaves out holes; the print follows the grainline; stacked start layers; buttons and zippers; a piece sewn to itself starts rolled up.
 // Pattern outline sampling, constrained Delaunay triangulation and garment
 // mesh assembly for the Atelier 3D solver.
 //
@@ -551,16 +551,45 @@ function forceEdge(points: Vec2[], triangles: Triangle[], u: number, v: number):
 /* 3D placement                                                        */
 /* ------------------------------------------------------------------ */
 
-export function wrappingRadius(curvature: number, maxAbsXm: number): number {
+/** How far around a tube each side of its piece starts (radians); a little open, so that the edges do not touch. */
+const TUBE_HALF_ANGLE = 2.8;
+
+/** Radius (m) of the tube that a piece reaching `maxAbsXm` to the side is rolled into. */
+export function tubeRadius(maxAbsXm: number): number {
+  return Math.max(maxAbsXm / TUBE_HALF_ANGLE, 1e-4);
+}
+
+function wrappingRadius(curvature: number, maxAbsXm: number): number {
   if (!(curvature > 0)) return 0;
   // The placement value is a cylinder radius.  For very wide panels we gently
   // widen the effective radius so the wrap never folds past ~69 degrees.
   return Math.max(curvature, maxAbsXm / 1.2, 1e-4);
 }
 
-function make3DMapper(panel: PatternPanel, maxAbsXm: number): (p: Vec2) => Vec3 {
+/**
+ * Whether the left and right side of a piece (as put on the body) are sewn together, as in a sleeve. Such a piece
+ * starts rolled up, because the edges of a flatter one would be pulled together in front of the arm, not around it.
+ */
+function isTube(panel: PatternPanel, seams: Seam[]): boolean {
+  return seams.some(({ panelA, edgeA, panelB, edgeB }) => {
+    if (panelA !== panel.id || panelB !== panel.id || Math.max(edgeA, edgeB) >= panel.points.length) return false;
+    const middle = (edge: number): Vec2 => {
+      const [a, b] = [panel.points[edge]!, panel.points[(edge + 1) % panel.points.length]!];
+      return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+    };
+    const [a, b] = [middle(edgeA), middle(edgeB)];
+    return a.x * b.x < 0 && Math.abs(a.x - b.x) > Math.abs(a.y - b.y);
+  });
+}
+
+/** Radius (m) that a piece starts wrapped with. `panel` is as put on the body, and reaches `maxAbsXm` to the side. */
+export function startRadius(panel: PatternPanel, seams: Seam[], maxAbsXm: number): number {
+  if (isTube(panel, seams)) return tubeRadius(maxAbsXm);
+  return wrappingRadius(panel.placement.curvature, maxAbsXm);
+}
+
+function make3DMapper(panel: PatternPanel, radius: number): (p: Vec2) => Vec3 {
   const placement = panel.placement;
-  const radius = wrappingRadius(placement.curvature, maxAbsXm);
   const rotation = placementRotation(placement);
 
   return (p: Vec2): Vec3 => {
@@ -696,7 +725,7 @@ export function buildGarmentMesh(
     const invW = bboxW > 1e-9 ? 1 / bboxW : 0;
     const invH = bboxH > 1e-9 ? 1 / bboxH : 0;
 
-    const map3D = make3DMapper(panel, maxAbsXm);
+    const map3D = make3DMapper(panel, startRadius(panel, seams, maxAbsXm));
 
     const addVertex = (p: Vec2): void => {
       const p3 = map3D(p);

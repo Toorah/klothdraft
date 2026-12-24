@@ -70,7 +70,7 @@ export interface ButtonMark {
   open?: true;
 }
 
-export type PlacementZone = 'front' | 'back' | 'left' | 'right' | 'flat';
+export type PlacementZone = 'front' | 'back' | 'left' | 'right' | 'left-arm' | 'right-arm' | 'flat';
 
 /** 3D initial placement of a 2D pattern panel around the dress form (in meters). */
 export interface PanelPlacement {
