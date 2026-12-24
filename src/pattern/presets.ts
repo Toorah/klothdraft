@@ -1,3 +1,4 @@
+// Changed from upstream Atelier 3D: pillow.
 // Built-in 2D pattern presets for Atelier 3D.
 //
 // All pattern coordinates are centimetres in a y-up drafting space.  The
@@ -274,4 +275,27 @@ export function createSimpleTop(): { panels: PatternPanel[]; seams: Seam[] } {
   ];
 
   return { panels: [front, back], seams };
+}
+
+/** Two squares sewn together all the way round, lying on the floor beside the mannequin. */
+export function createPillow(): { panels: PatternPanel[]; seams: Seam[] } {
+  const side = (id: string, name: string, y: number, rotationX: number, offsetX: number): PatternPanel => ({
+    id,
+    name,
+    points: [pt(-20, -20), pt(20, -20), pt(20, 20), pt(-20, 20)],
+    fabricId: DEFAULT_FABRIC_ID,
+    canvasOffset: { x: offsetX, y: 0 },
+    placement: { zone: 'flat', position: { x: -0.45, y, z: -0.25 }, rotationY: 0, rotationX, curvature: 0, moved: true },
+  });
+  const panels = [side('pillow-top', 'Pillow Top', -0.79, -Math.PI / 2, 0), side('pillow-bottom', 'Pillow Bottom', -0.85, Math.PI / 2, 50)];
+  // The bottom is turned over around the x axis, so its edges 0 and 2 trade places.
+  const seams = [[0, 2], [1, 1], [2, 0], [3, 3]].map(([edgeA, edgeB]) => ({
+    id: `seam-pillow-${edgeA}`,
+    panelA: 'pillow-top',
+    edgeA: edgeA!,
+    panelB: 'pillow-bottom',
+    edgeB: edgeB!,
+    reversed: true,
+  }));
+  return { panels, seams };
 }

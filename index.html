@@ -86,6 +86,7 @@
             <button class="menu-item" id="mi-new-blank">New blank pattern</button>
             <button class="menu-item" id="mi-new-dress">New from example: dress</button>
             <button class="menu-item" id="mi-new-top">New from example: top</button>
+            <button class="menu-item" id="mi-new-pillow">New from example: pillow</button>
             <div class="menu-sep"></div>
             <button class="menu-item" id="mi-open-proj">Open project…</button>
             <button class="menu-item" id="mi-save-proj">Save project</button>
@@ -125,6 +126,10 @@
             <button class="menu-item menu-toggle" data-press="#btn-sim-toggle" aria-pressed="false">Simulate<svg class="check"><use href="#i-check" /></svg></button>
             <button class="menu-item" data-press="#btn-sim-arrange">Reset</button>
             <button class="menu-item menu-toggle" id="btn-fasten" title="Close or open every button and zipper" hidden aria-pressed="false">Fastened<svg class="check"><use href="#i-check" /></svg></button>
+            <div class="menu-field" id="pressure-field" title="Inflates pieces that are sewn together on every edge" hidden>
+              <label for="inp-pressure">Pressure inside</label>
+              <input id="inp-pressure" type="range" min="0" step="1" />
+            </div>
             <button class="menu-item menu-toggle" data-press="#btn-grab3d" aria-pressed="false">Pull cloth<svg class="check"><use href="#i-check" /></svg></button>
             <div class="menu-sep"></div>
             <div class="menu-field">

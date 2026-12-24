@@ -1,5 +1,5 @@
 // Changed from upstream Atelier 3D: handleType in PatternPoint; seamLines in GarmentMeshData; mirrorId and mirrorTurn in PatternPanel; rotationX, rotationZ, moved, turn and shift in PanelPlacement; SheetReference;
-// sewing marks (Dart, EdgeMarks) and grain; InnerLine; closures (ButtonMark, zip and open in Seam, buttons and closureLines in GarmentMeshData).
+// sewing marks (Dart, EdgeMarks) and grain; InnerLine; closures (ButtonMark, zip and open in Seam, buttons and closureLines in GarmentMeshData); pressure.
 // Shared domain contracts for Atelier 3D (OSS CLO 3D alternative powered by NeDO WebGPU)
 
 export interface Vec2 {
@@ -177,6 +177,8 @@ export interface GarmentMeshData {
   faceMu: Float32Array;          // numFaces
   faceBulk: Float32Array;        // numFaces
   faceSlope: Float32Array;       // numFaces
+  /** Which way pressure inside pushes a face: 1 along its normal, -1 against it, 0 if it is not on a closed shape. */
+  faceOutward: Float32Array;     // numFaces
   // Per-vertex color (from panel fabric)
   vertexColors: Float32Array;    // numVerts * 4 (r, g, b, sheen)
 }
@@ -211,6 +213,8 @@ export interface GarmentProject {
   selectedPanelId: string | null;
   avatarGender?: 'female' | 'male';
   measurements?: AvatarMeasurements;
+  /** Pressure inside pieces sewn into a closed shape (Pa); undefined is none. */
+  pressure?: number;
   reference?: SheetReference;
   /** The file of `reference` as a data URL. Only in saved project files, never in the autosave. */
   referenceFile?: string;

@@ -6,14 +6,15 @@
 // open projects; reference file behind the pieces, and pieces made from it; move and turn handles in 3D;
 // switches for the sewing marks, also when printing; all open tabs return after a reload;
 // choice of design and light or dark; shortcuts run from the table in ui/shortcuts.ts;
-// buttons and zippers that open and close; build number and list of changes.
+// buttons and zippers that open and close; build number and list of changes; pressure inside closed shapes.
 import type { AvatarMeasurements, FabricPreset, GarmentProject, PatternPanel, PlacementZone, SheetReference } from './types';
-import { createBodiceALineDress, createSimpleTop } from './pattern/presets';
+import { createBodiceALineDress, createPillow, createSimpleTop } from './pattern/presets';
 import { closedButtons, closureState, renewButtons, setAllOpen } from './pattern/closures';
 import { exportPanelsToSvg, importSvgToPanels } from './pattern/svgIO';
 import { exportPanelsToPdf, planPdfTiles, type PaperFormat } from './pattern/pdfExport';
 import { MARK_KINDS, type MarkKind } from './pattern/marks';
 import { CM_PER_POINT } from './pattern/reference';
+import { closedShapes, MAX_PRESSURE } from './pattern/pressure';
 import { movePlacement } from './pattern/placement';
 import { useLightSeamColors } from './pattern/seamColors';
 import { buildGarmentMesh } from './pattern/triangulate';
@@ -59,6 +60,7 @@ function snapshotPatternState(project: GarmentProject): string {
     reference: project.reference,
     avatarGender: project.avatarGender,
     measurements: project.measurements,
+    pressure: project.pressure,
   });
 }
 
@@ -77,7 +79,9 @@ function applyPatternSnapshot(project: GarmentProject, snap: string): void {
     reference?: SheetReference;
     avatarGender: AvatarGender;
     measurements: AvatarMeasurements;
+    pressure?: number;
   };
+  project.pressure = parsed.pressure;
   project.avatarGender = parsed.avatarGender;
   project.measurements = parsed.measurements;
   project.panels = parsed.panels;
@@ -109,7 +113,7 @@ function normalizePanelFabrics(panels: PatternPanel[], fabrics: FabricPreset[]):
   }
 }
 
-function createPresetProject(kind: 'dress' | 'top' | 'blank', fabrics: FabricPreset[]): GarmentProject {
+function createPresetProject(kind: 'dress' | 'top' | 'pillow' | 'blank', fabrics: FabricPreset[]): GarmentProject {
   if (kind === 'blank') {
     return {
       name: 'Untitled Pattern',
@@ -121,14 +125,18 @@ function createPresetProject(kind: 'dress' | 'top' | 'blank', fabrics: FabricPre
       measurements: getDefaultMeasurements('female'),
     };
   }
-  const preset = kind === 'top' ? createSimpleTop() : createBodiceALineDress();
+  const [name, preset] =
+    kind === 'top' ? ['Classic Top', createSimpleTop()] as const
+    : kind === 'pillow' ? ['Pillow', createPillow()] as const
+    : ['Bodice + A-Line Dress', createBodiceALineDress()] as const;
   for (const p of preset.panels) p.fabricId = FALLBACK_FABRIC_ID;
   return {
-    name: kind === 'top' ? 'Classic Top' : 'Bodice + A-Line Dress',
+    name,
     panels: preset.panels,
     seams: preset.seams,
     fabrics,
     selectedPanelId: preset.panels[0]?.id ?? null,
+    ...(kind === 'pillow' && { pressure: 10 }),
     avatarGender: 'female',
     measurements: getDefaultMeasurements('female'),
   };
@@ -417,6 +425,19 @@ async function main(): Promise<void> {
     scheduleAutosave();
     void updateClosures(before);
   });
+  const pressureInput = document.getElementById('inp-pressure') as HTMLInputElement;
+  pressureInput.max = String(MAX_PRESSURE);
+  let changingPressure = false;
+  pressureInput.addEventListener('input', () => {
+    if (!changingPressure) pushUndoState(); // one step for the whole drag
+    changingPressure = true;
+    getProject().pressure = Number(pressureInput.value); // the next simulation step uses it
+    scheduleAutosave();
+  });
+  pressureInput.addEventListener('change', () => {
+    changingPressure = false;
+    syncUI();
+  });
   const arrangeBtn = document.getElementById('btn-sim-arrange')!;
   const grabBtn = document.getElementById('btn-grab3d') as HTMLButtonElement;
   /** Pieces can be moved only at their start positions: paused, with no simulation step taken yet. */
@@ -588,6 +609,8 @@ async function main(): Promise<void> {
     const closures = closureState(project);
     fastenBtn.hidden = closures === 'none';
     setToggle(fastenBtn, closures === 'closed');
+    pressureInput.value = String(project.pressure ?? 0);
+    document.getElementById('pressure-field')!.hidden = closedShapes(project.panels, project.seams).length === 0;
     renderTabs();
   }
 
@@ -935,6 +958,10 @@ async function main(): Promise<void> {
   document.getElementById('mi-new-top')!.addEventListener('click', () => {
     closeMenus();
     openNewTab(createPresetProject('top', library));
+  });
+  document.getElementById('mi-new-pillow')!.addEventListener('click', () => {
+    closeMenus();
+    openNewTab(createPresetProject('pillow', library));
   });
 
   const svgInput = document.getElementById('svg-file-input') as HTMLInputElement;
@@ -1566,6 +1593,7 @@ async function main(): Promise<void> {
           bodyStiffness: 2200.0,
           stitchStiffness: 20.0 + 180.0 * sewT,
           friction: 0.65,
+          pressure: (getProject().pressure ?? 0) * sewT,
           enableDressForm: true,
           enableFloor: true,
           animatedLimbs: false,
