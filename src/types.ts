@@ -247,6 +247,8 @@ export interface GarmentProject {
   measurements?: AvatarMeasurements;
   /** Pressure inside pieces sewn into a closed shape (Pa); undefined is none. */
   pressure?: number;
+  /** The mannequin is not drawn in 3D. */
+  hideBody?: boolean;
   reference?: SheetReference;
   /** The file of `reference` as a data URL. Only in saved project files, never in the autosave. */
   referenceFile?: string;

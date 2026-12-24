@@ -4,6 +4,9 @@ export const CHANGES: ReadonlyArray<{ date: string; items: readonly string[] }> 
   {
     date: '2026-12-24',
     items: [
+      'Print pattern at full size has a page overlap: neighbouring pages repeat a strip of the pattern, so they can be glued together.',
+      'The first tap on a piece selects the piece, also on its edge. Tap an edge of a selected piece to pick the edge.',
+      'The pillow opens without the mannequin. Show mannequin in the View menu is now remembered for each pattern.',
       'New project in the File menu opens a library with a picture of each preset. Save to library adds your own patterns to it, in this browser.',
       'Pieces sewn together on every edge can be inflated with Pressure inside in the Garment menu. New project has a pillow to try it on.',
       'Privacy and cookies in the Help menu: what the app stores on your device, and what leaves it.',

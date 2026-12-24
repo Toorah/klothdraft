@@ -307,11 +307,13 @@ export interface Preset {
   create(): { panels: PatternPanel[]; seams: Seam[] };
   /** Pressure inside closed shapes, in pascals. */
   pressure?: number;
+  /** Start without the mannequin, for things that are not worn. */
+  hideBody?: boolean;
 }
 
 /** The presets of the library, in the order it shows them. A first visit opens the first one. */
 export const PRESETS: readonly Preset[] = [
   { id: 'dress', name: 'Bodice + A-Line Dress', create: createBodiceALineDress },
   { id: 'top', name: 'Classic Top', create: createSimpleTop },
-  { id: 'pillow', name: 'Pillow', create: createPillow, pressure: 10 },
+  { id: 'pillow', name: 'Pillow', create: createPillow, pressure: 10, hideBody: true },
 ];

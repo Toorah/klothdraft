@@ -135,6 +135,7 @@ function createPresetProject(preset: Preset | null, fabrics: FabricPreset[]): Ga
     fabrics,
     selectedPanelId: panels[0]?.id ?? null,
     ...(preset?.pressure && { pressure: preset.pressure }),
+    ...(preset?.hideBody && { hideBody: true }),
     avatarGender: 'female',
     measurements: getDefaultMeasurements('female'),
   };
@@ -596,6 +597,12 @@ async function main(): Promise<void> {
     }
   }
 
+  function syncBodyVisible(): void {
+    const shown = !getProject().hideBody;
+    if (viewport) viewport.showDressForm = shown;
+    setToggle(document.getElementById('btn-show-body')!, shown);
+  }
+
   function syncUI(): void {
     const project = getProject();
     const sel = project.panels.find((p) => p.id === project.selectedPanelId) ?? null;
@@ -603,6 +610,7 @@ async function main(): Promise<void> {
     document.getElementById('btn-sheet')!.hidden = !project.reference;
     if (!project.reference && editor2d.activeTool === 'sheet') setTool('select');
     if (viewport) viewport.selectedPanel = project.panels.findIndex((p) => p.id === project.selectedPanelId);
+    syncBodyVisible();
     avatarPanel.render(avatarGender, measurements);
     fabricPanel.render(library, new Set(fabricTargets().map((p) => p.fabricId)), sel?.name ?? null, project.panels.length);
     const closures = closureState(project);
@@ -1134,6 +1142,7 @@ async function main(): Promise<void> {
   // 1:1 Print Export (PDF) modal
   const printModal = document.getElementById('print-modal') as HTMLElement;
   const printPaperSelect = document.getElementById('print-paper-select') as HTMLSelectElement;
+  const printOverlapSelect = document.getElementById('print-overlap-select') as HTMLSelectElement;
   const printMarksEl = document.getElementById('print-marks')!;
   const printMarks = () =>
     new Set(Array.from(printMarksEl.querySelectorAll<HTMLInputElement>(':checked'), (el) => el.value as MarkKind));
@@ -1143,7 +1152,7 @@ async function main(): Promise<void> {
   const updatePrintSummary = () => {
     const project = getProject();
     const paper = printPaperSelect.value as PaperFormat;
-    const plan = planPdfTiles(project.panels, paper, printMarks());
+    const plan = planPdfTiles(project.panels, paper, printMarks(), Number(printOverlapSelect.value));
     if (plan.totalPages === 0) {
       printSummaryEl.textContent = 'There are no pieces to print.';
       printDownloadBtn.disabled = true;
@@ -1163,6 +1172,7 @@ async function main(): Promise<void> {
     printPaperSelect.focus(); // keys must not reach the pieces behind the dialog
   });
   printPaperSelect.addEventListener('change', updatePrintSummary);
+  printOverlapSelect.addEventListener('change', updatePrintSummary);
   printMarksEl.addEventListener('change', updatePrintSummary);
   document.getElementById('btn-print-close')!.addEventListener('click', closePrintModal);
   document.getElementById('btn-print-cancel')!.addEventListener('click', closePrintModal);
@@ -1176,6 +1186,7 @@ async function main(): Promise<void> {
       projectName: project.name,
       paper,
       marks: printMarks(),
+      overlapCm: Number(printOverlapSelect.value),
     });
     const slug = project.name.toLowerCase().replace(/[^a-z0-9]+/g, '-');
     const blob = new Blob([pdfBytes.buffer as ArrayBuffer], { type: 'application/pdf' });
@@ -1362,6 +1373,7 @@ async function main(): Promise<void> {
     const open = linkedTab && tabs.includes(linkedTab) ? linkedTab : null;
     if (open && linkedState(open.project) === linkedText) {
       const before = open.project;
+      project.hideBody = before.hideBody; // each device keeps its own view
       open.project = project;
       if (open.id === activeTabId) {
         const bodyChanged = bodyText(before) !== bodyText(project);
@@ -1761,11 +1773,12 @@ async function main(): Promise<void> {
     setToggle(seamColorsBtn, viewport.showSeamColors);
   });
 
-  const bodyBtn = document.getElementById('btn-show-body')!;
-  bodyBtn.addEventListener('click', () => {
+  document.getElementById('btn-show-body')!.addEventListener('click', () => {
     if (!viewport) return;
-    viewport.showDressForm = !viewport.showDressForm;
-    setToggle(bodyBtn, viewport.showDressForm);
+    const project = getProject();
+    project.hideBody = !project.hideBody;
+    syncBodyVisible();
+    scheduleAutosave();
   });
 
   const garmentBtn = document.getElementById('btn-show-garment')!;

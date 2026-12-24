@@ -2,7 +2,7 @@
 // Pure TypeScript PDF 1.4 vector generator — zero external dependencies, exact 1 cm = 72/2.54 pt.
 
 // Changed from upstream Atelier 3D: draws each piece's own seam allowance, darts, notches and grainline, and lines inside it;
-// curves with a single handle print as drawn.
+// curves with a single handle print as drawn; pages can overlap.
 import type { PatternPanel } from '../types';
 import { edgeCurve } from './curve';
 import { allowanceOf, innerLinePaths, markLines, maxAllowance, type MarkKind } from './marks';
@@ -46,6 +46,8 @@ export interface PdfExportOptions {
   paper: PaperFormat;
   /** Sewing marks to print. */
   marks: ReadonlySet<MarkKind>;
+  /** How much of the pattern neighbouring pages both show, for gluing. */
+  overlapCm: number;
 }
 
 function padFor(panels: PatternPanel[], marks: ReadonlySet<MarkKind>): number {
@@ -56,6 +58,10 @@ export interface PdfTilePlan {
   cols: number;
   rows: number;
   totalPages: number;
+  /** Strip on the right and at the bottom of every page that the next page repeats. 0 where one page is enough. */
+  overlapX: number;
+  overlapY: number;
+  /** The part of the pattern that each page adds, without the strips. */
   nonEmptyTiles: Array<{ col: number; row: number; xMin: number; yMin: number; xMax: number; yMax: number }>;
   patternWidthCm: number;
   patternHeightCm: number;
@@ -128,11 +134,12 @@ export function planPdfTiles(
   panels: PatternPanel[],
   paper: PaperFormat,
   marks: ReadonlySet<MarkKind>,
+  overlapCm: number,
 ): PdfTilePlan {
   const spec = PAPER_SPECS[paper];
   const validPanels = panels.filter((p) => p.points.length >= 3);
   if (validPanels.length === 0) {
-    return { cols: 1, rows: 1, totalPages: 0, nonEmptyTiles: [], patternWidthCm: 0, patternHeightCm: 0 };
+    return { cols: 1, rows: 1, totalPages: 0, overlapX: 0, overlapY: 0, nonEmptyTiles: [], patternWidthCm: 0, patternHeightCm: 0 };
   }
 
   const pad = padFor(validPanels, marks);
@@ -150,8 +157,12 @@ export function planPdfTiles(
 
   const patternWidthCm = Math.max(0.1, maxX - minX);
   const patternHeightCm = Math.max(0.1, maxY - minY);
-  const tileW = spec.widthCm - 2 * spec.marginCm;
-  const tileH = spec.heightCm - 2 * spec.marginCm;
+  const printW = spec.widthCm - 2 * spec.marginCm;
+  const printH = spec.heightCm - 2 * spec.marginCm;
+  const overlapX = patternWidthCm > printW ? overlapCm : 0;
+  const overlapY = patternHeightCm > printH ? overlapCm : 0;
+  const tileW = printW - overlapX;
+  const tileH = printH - overlapY;
 
   const cols = Math.max(1, Math.ceil(patternWidthCm / tileW));
   const rows = Math.max(1, Math.ceil(patternHeightCm / tileH));
@@ -182,6 +193,8 @@ export function planPdfTiles(
     cols,
     rows,
     totalPages: nonEmptyTiles.length,
+    overlapX,
+    overlapY,
     nonEmptyTiles,
     patternWidthCm,
     patternHeightCm,
@@ -192,6 +205,7 @@ function buildPageStream(
   panels: PatternPanel[],
   panelBoxes: BBox[],
   tile: PdfTilePlan['nonEmptyTiles'][number],
+  { overlapX, overlapY }: PdfTilePlan,
   pageIndex: number,
   totalPages: number,
   spec: PaperSpec,
@@ -204,20 +218,26 @@ function buildPageStream(
   const innerW = pageW - 2 * m;
   const innerH = pageH - 2 * m;
 
-  // Map world cm -> page PDF points (Y-up!)
-  const toX = (wx: number) => m + pt(wx - tile.xMin);
-  const toY = (wy: number) => m + pt(wy - tile.yMin);
+  // The tile sits at the top left of the printable area, with the overlap to its right and below it
+  const left = m;
+  const right = pageW - m - pt(overlapX);
+  const top = pageH - m;
+  const bottom = m + pt(overlapY);
 
-  // 1. Printable tile border (subtle dashed light grey) + corner registration crosshairs
+  // Map world cm -> page PDF points (Y-up!)
+  const toX = (wx: number) => left + pt(wx - tile.xMin);
+  const toY = (wy: number) => bottom + pt(wy - tile.yMin);
+
+  // 1. Tile border (subtle dashed light grey) + corner registration crosshairs
   cmds.push('q');
   cmds.push('0.72 0.72 0.72 RG 0.5 w [3 3] 0 d');
-  cmds.push(`${fmt(m)} ${fmt(m)} ${fmt(innerW)} ${fmt(innerH)} re S`);
+  cmds.push(`${fmt(left)} ${fmt(bottom)} ${fmt(right - left)} ${fmt(top - bottom)} re S`);
   cmds.push('[] 0 d 0.25 0.25 0.25 RG 0.6 w');
   const corners: Array<[number, number]> = [
-    [m, m],
-    [pageW - m, m],
-    [m, pageH - m],
-    [pageW - m, pageH - m],
+    [left, bottom],
+    [right, bottom],
+    [left, top],
+    [right, top],
   ];
   const tick = 8;
   for (const [cx, cy] of corners) {
@@ -234,11 +254,18 @@ function buildPageStream(
   cmds.push(`(${escapePdfText(headerText)}) Tj`);
   cmds.push('ET');
 
-  // 3. Page 1 calibration square (exact 5.0 cm x 5.0 cm) in top-right of printable area
+  // Gluing instruction in the bottom margin, on pages that lie over another one
+  const cutSides = [overlapX > 0 && tile.col > 0 && 'left', overlapY > 0 && tile.row > 0 && 'top'].filter(Boolean);
+  if (cutSides.length > 0) {
+    const glueText = `Cut off the ${cutSides.join(' and ')} margin along the dashed frame, then glue this page over its neighbour, corner crosses on corner crosses.`;
+    cmds.push(`BT /F1 8 Tf 0.35 0.35 0.35 rg ${fmt(m)} ${fmt(m - 14)} Td (${escapePdfText(glueText)}) Tj ET`);
+  }
+
+  // 3. Page 1 calibration square (exact 5.0 cm x 5.0 cm) in top-right of the tile
   if (pageIndex === 0) {
     const sqSize = pt(5.0);
-    const sqX = pageW - m - sqSize - pt(0.5);
-    const sqY = pageH - m - sqSize - pt(0.5);
+    const sqX = right - sqSize - pt(0.5);
+    const sqY = top - sqSize - pt(0.5);
     cmds.push('q');
     cmds.push('0.2 0.2 0.2 RG 0.75 w [] 0 d');
     cmds.push(`${fmt(sqX)} ${fmt(sqY)} ${fmt(sqSize)} ${fmt(sqSize)} re S`);
@@ -260,7 +287,7 @@ function buildPageStream(
   for (let pi = 0; pi < panels.length; pi++) {
     const panel = panels[pi]!;
     const box = panelBoxes[pi]!;
-    if (box.maxX < tile.xMin || box.minX > tile.xMax || box.maxY < tile.yMin || box.minY > tile.yMax) {
+    if (box.maxX < tile.xMin || box.minX > tile.xMax + overlapX || box.maxY < tile.yMin - overlapY || box.minY > tile.yMax) {
       continue;
     }
 
@@ -317,7 +344,7 @@ function buildPageStream(
 export function exportPanelsToPdf(panels: PatternPanel[], opts: PdfExportOptions): Uint8Array {
   const validPanels = panels.filter((p) => p.points.length >= 3);
   const spec = PAPER_SPECS[opts.paper];
-  const plan = planPdfTiles(validPanels, opts.paper, opts.marks);
+  const plan = planPdfTiles(validPanels, opts.paper, opts.marks, opts.overlapCm);
   const pad = padFor(validPanels, opts.marks);
   const panelBoxes = validPanels.map((p) => panelWorldBBox(p, pad));
 
@@ -340,7 +367,7 @@ export function exportPanelsToPdf(panels: PatternPanel[], opts: PdfExportOptions
       : [{ col: 0, row: 0, xMin: 0, yMin: 0, xMax: spec.widthCm - 2 * spec.marginCm, yMax: spec.heightCm - 2 * spec.marginCm }];
 
   for (let i = 0; i < tiles.length; i++) {
-    const stream = buildPageStream(validPanels, panelBoxes, tiles[i]!, i, tiles.length, spec, opts);
+    const stream = buildPageStream(validPanels, panelBoxes, tiles[i]!, plan, i, tiles.length, spec, opts);
     const contentObjNum = objects.length + 1;
     objects.push(`<< /Length ${stream.length} >>\nstream\n${stream}\nendstream`);
 
