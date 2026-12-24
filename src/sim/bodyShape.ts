@@ -16,6 +16,9 @@ const LEVELS: Record<AvatarGender, { crotch: number; hip: number; waist: number;
 /** Below this height the legs keep their thickness (m). */
 const KNEE = -0.55;
 
+/** How much the bust grows in width, compared with how much it grows forward. */
+const BUST_WIDTH = { back: 0.4, front: 0.7 };
+
 /** How far the part from crotch to waist can stretch so that the other lengths add up to the height. */
 const RISE_LIMITS = [0.6, 1.4] as const;
 
@@ -102,7 +105,7 @@ function readBase(avatar: LoadedAvatar): BodyBase {
     isArm[i] = share > 0.5 ? 1 : 0;
   }
 
-  if (gender === 'female') flattenNipples(positions, mesh.indices, LEVELS[gender].waist);
+  if (gender === 'female') flattenNipples(positions, LEVELS[gender].waist);
 
   const trunk: number[] = [];
   for (let t = 0; t < mesh.indices.length; t += 3) {
@@ -137,36 +140,50 @@ function readBase(avatar: LoadedAvatar): BodyBase {
 }
 
 /**
- * Cloth is held off the body only at the corners of its triangles, so points as small as these come through it. They are
- * drawn flat between the skin around them.
+ * Cloth is held off the body only at the corners of its triangles, so points as small as these come through it. The skin
+ * around each lies on a sphere, and they are set down on that.
  */
-function flattenNipples(p: Float32Array, indices: Uint32Array, waist: number): void {
-  const RADIUS = 0.024;
+function flattenNipples(p: Float32Array, waist: number): void {
   for (const side of [1, -1]) {
     let tip = -1;
     for (let i = 0; i < p.length; i += 3) {
       if (p[i]! * side > 0.05 && p[i + 1]! > waist + 0.05 && (tip < 0 || p[i + 2]! > p[tip + 2]!)) tip = i;
     }
     const at = p.slice(tip, tip + 3);
-    const neighbours = new Map<number, Set<number>>();
-    for (let t = 0; t < indices.length; t += 3) {
-      for (let e = 0; e < 3; e++) {
-        const i = indices[t + e]! * 3;
-        if (Math.hypot(p[i]! - at[0]!, p[i + 1]! - at[1]!, p[i + 2]! - at[2]!) > RADIUS) continue;
-        const near = neighbours.get(i) ?? new Set<number>();
-        neighbours.set(i, near.add(indices[t + ((e + 1) % 3)]! * 3).add(indices[t + ((e + 2) % 3)]! * 3));
-      }
+    const near: Array<{ i: number; far: number }> = [];
+    for (let i = 0; i < p.length; i += 3) {
+      const far = Math.hypot(p[i]! - at[0]!, p[i + 1]! - at[1]!, p[i + 2]! - at[2]!);
+      if (far < 0.045) near.push({ i, far });
     }
-    for (let pass = 0; pass < 100; pass++) {
-      for (const [i, near] of neighbours) {
-        for (let axis = 0; axis < 3; axis++) {
-          let sum = 0;
-          for (const j of near) sum += p[j + axis]!;
-          p[i + axis] = sum / near.size;
-        }
-      }
+    const { centre, radius } = fitSphere(near.filter(({ far }) => far > 0.015).map(({ i }) => [p[i]!, p[i + 1]!, p[i + 2]!]));
+    for (const { i, far } of near) {
+      const away = Math.hypot(p[i]! - centre[0], p[i + 1]! - centre[1], p[i + 2]! - centre[2]);
+      const pull = mix(radius / away, 1, smoothstep(0.015, 0.04, far));
+      for (let axis = 0; axis < 3; axis++) p[i + axis] = centre[axis]! + (p[i + axis]! - centre[axis]!) * pull;
     }
   }
+}
+
+/** The sphere that lies closest to the points, by least squares. */
+function fitSphere(points: Triple[]): { centre: Triple; radius: number } {
+  // |p|² = 2 c·p + k is linear in the centre c and in k = r² - |c|².
+  const rows = Array.from({ length: 4 }, () => [0, 0, 0, 0, 0]);
+  for (const [x, y, z] of points) {
+    const row = [2 * x, 2 * y, 2 * z, 1, x * x + y * y + z * z];
+    for (let a = 0; a < 4; a++) for (let b = 0; b < 5; b++) rows[a]![b]! += row[a]! * row[b]!;
+  }
+  for (let a = 0; a < 4; a++) {
+    let pivot = a;
+    for (let b = a + 1; b < 4; b++) if (Math.abs(rows[b]![a]!) > Math.abs(rows[pivot]![a]!)) pivot = b;
+    [rows[a], rows[pivot]] = [rows[pivot]!, rows[a]!];
+    for (let b = 0; b < 4; b++) {
+      if (b === a) continue;
+      const factor = rows[b]![a]! / rows[a]![a]!;
+      for (let k = a; k < 5; k++) rows[b]![k]! -= factor * rows[a]![k]!;
+    }
+  }
+  const [x, y, z, k] = rows.map((row, a) => row[4]! / row[a]!) as [number, number, number, number];
+  return { centre: [x, y, z], radius: Math.sqrt(k + x * x + y * y + z * z) };
 }
 
 /** Where heights of the unshaped body end up. */
@@ -199,16 +216,19 @@ function shape(base: BodyBase, gender: AvatarGender, s: Scales, out: Float32Arra
   const { hip, waist, bust } = LEVELS[gender];
   const mapY = heightMap(base, gender, s);
   const [jointX, jointY] = base.arms[0]![0];
-  const width = (y: number) => {
+  // `chest`: how much the bust size counts here.
+  const width = (y: number, chest: number) => {
+    const bustHere = mix(1, s.bust, chest);
     if (y < hip) return mix(1, s.hip, smoothstep(KNEE, hip, y));
     if (y < waist) return mix(s.hip, s.waist, smoothstep(hip, waist, y));
-    if (y < bust) return mix(s.waist, s.bust, smoothstep(waist, bust, y));
-    return mix(s.bust, 1, smoothstep(bust, base.nape, y));
+    if (y < bust) return mix(s.waist, bustHere, smoothstep(waist, bust, y));
+    return mix(bustHere, 1, smoothstep(bust, base.nape, y));
   };
   const trunkPoint = ([x, y, z]: Triple): Triple => {
-    const w = width(y);
+    // The bust grows mostly forward, less to the sides, and the back stays as deep as it is.
+    const front = smoothstep(-0.02, 0.06, z);
     const outward = s.shoulder * smoothstep(jointX * 0.35, jointX, Math.abs(x)) * smoothstep(bust, jointY, y);
-    return [x * w + Math.sign(x) * outward, mapY(y), z * w];
+    return [x * width(y, mix(BUST_WIDTH.back, BUST_WIDTH.front, front)) + Math.sign(x) * outward, mapY(y), z * width(y, front)];
   };
 
   const arms = shapeArms(base, trunkPoint, s.arm);
@@ -341,8 +361,12 @@ export function shapeBody(avatar: LoadedAvatar, wanted: AvatarMeasurements): Sha
   };
 
   let sizes = plain;
+  // The back does not take part, so the bust needs larger steps than its size asks for. Each pass shows how much larger.
+  let bustPower = 1.6;
   for (let pass = 0; pass < PASSES; pass++) {
-    scales.bust *= target.bustCm / sizes.bustCm;
+    const step = (target.bustCm / sizes.bustCm) ** bustPower;
+    const before = sizes.bustCm;
+    scales.bust *= step;
     scales.waist *= target.waistCm / sizes.waistCm;
     scales.hip *= target.hipCm / sizes.hipCm;
     scales.back *= target.backCm / sizes.backCm;
@@ -354,6 +378,8 @@ export function shapeBody(avatar: LoadedAvatar, wanted: AvatarMeasurements): Sha
     scales.rise = clamp((target.heightCm / 100 - others) / (waist - crotch), RISE_LIMITS);
     shaped = shape(base, gender, scales, positions);
     sizes = measure(base, gender, positions, shaped, mesh.floorY);
+    const grown = Math.log(sizes.bustCm / before);
+    if (Math.abs(grown) > 1e-4) bustPower = clamp(Math.log(step) / grown, [1, 5]);
   }
 
   const vertexBytes = mesh.vertexBytes.slice();

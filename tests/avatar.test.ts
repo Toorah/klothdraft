@@ -82,6 +82,20 @@ describe.each(GENDERS)('%s body', (gender) => {
     }
   });
 
+  it('leaves the depth of the back alone when the bust changes', () => {
+    const { min, max } = measurementLimits(gender, 'bustCm');
+    const depths = (bustCm?: number) => {
+      const f32 = new Float32Array(make(gender, bustCm ? { bustCm } : {}).vertexBytes.buffer);
+      return Array.from({ length: avatars[gender].mesh.numVerts }, (_, i) => f32[i * 11 + 2]!);
+    };
+    const plain = depths();
+    for (const bustCm of [min, max]) {
+      depths(bustCm).forEach((z, i) => {
+        if (plain[i]! < -0.03) expect(Math.abs(z - plain[i]!)).toBeLessThan(0.002);
+      });
+    }
+  });
+
   it('has a collision field that follows the visible body', () => {
     const wide = make(gender, { bustCm: measurementLimits(gender, 'bustCm').max, shoulderCm: measurementLimits(gender, 'shoulderCm').min });
     const f32 = new Float32Array(wide.vertexBytes.buffer);
