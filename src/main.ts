@@ -973,7 +973,12 @@ async function main(): Promise<void> {
 
   // Library: New project and Save to library
   const libraryDialog = new LibraryDialog(closeMenus, {
-    onPreset: (preset) => openNewTab(createPresetProject(preset, library)),
+    onPreset: (preset) => {
+      openNewTab(createPresetProject(preset, library));
+      if (!preset?.marks) return;
+      for (const kind of preset.marks) shownMarks.add(kind);
+      setShownMarks(shownMarks);
+    },
     onOwn: async (text) => {
       if (!(await openProjectText(text))) showError('That pattern could not be read.');
     },

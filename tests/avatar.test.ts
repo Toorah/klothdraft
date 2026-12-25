@@ -7,7 +7,7 @@ import { distanceToBody } from '../src/sim/bodySdf';
 import { shapeBody, type ShapedBody } from '../src/sim/bodyShape';
 import { startAround } from '../src/sim/startAround';
 import { DEFAULT_FABRICS } from '../src/fabric/presets';
-import { createBodiceALineDress } from '../src/pattern/presets';
+import { createBodiceALineDress, STANDARD_ARM } from '../src/pattern/presets';
 import { buildGarmentMesh } from '../src/pattern/triangulate';
 import type { AvatarMeasurements } from '../src/types';
 
@@ -181,5 +181,11 @@ describe('pieces that start inside a larger body', () => {
     };
     for (const by of lift(garment.panels)) expect(by).toBeCloseTo(long.shoulderRise, 4);
     for (const by of lift(garment.panels.filter((p) => /skirt/i.test(p.name)))) expect(by).toBe(0);
+  });
+});
+
+it('has its arms where the sleeves of the presets are', () => {
+  make('female').arms['left-arm'].forEach((joint, i) => {
+    joint.forEach((value, k) => expect(value).toBeCloseTo(STANDARD_ARM[i]![k]!, 3));
   });
 });
