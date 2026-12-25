@@ -1,13 +1,15 @@
 // Atelier 3D — 3D WebGPU Studio Viewport (Orbit + 3D Grab/Pin, Skinned MakeHuman Avatars, Fit Heatmap, PNG Snapshot)
 // Changed from upstream Atelier 3D: single-pointer drag tracking, two-finger pan/pinch, seam colours, body-only view,
 // pen moves cloth while fingers move the view, sideways panning, front/side/back buttons,
-// move and turn handles on the selected piece; the garment can be unbound; buttons and zippers; pictures of the garment for the library.
+// move and turn handles on the selected piece; the garment can be unbound; buttons and zippers; pictures of the garment for the library;
+// a press takes the cloth that is seen under the pointer.
 import { type AvatarGender } from './avatar';
 import { SKINNED_VERTEX_STRIDE } from './avatarLoader';
 import type { ShapedBody } from './bodyShape';
 import type { NedoSolver } from './NedoSolver';
 import { NO_ROTATION, type PieceMove, type Triple } from '../pattern/placement';
 import { intersectPlane, PieceGizmo, startHandleDrag, type GizmoView, type Ray, type ScreenPoint } from './gizmo';
+import { pickCloth, type PickedCloth, type Triangles } from './pickCloth';
 import { TouchPinch } from '../ui/touchPinch';
 import {
   getFigureColor,
@@ -21,13 +23,6 @@ import {
 const PICTURE_SIZE = [384, 480] as const;
 
 export type Viewport3DTool = 'orbit' | 'grab';
-
-export interface GrabState {
-  active: boolean;
-  vertexIndex: number;
-  target: [number, number, number];
-  strength: number;
-}
 
 function mat4Perspective(fovy: number, aspect: number, near: number, far: number): Float32Array {
   const f = 1.0 / Math.tan(fovy / 2);
@@ -87,6 +82,8 @@ export class Viewport3D {
   private avatarVB: GPUBuffer | null = null;
   private avatarIB: GPUBuffer | null = null;
   private avatarIndexCount = 0;
+  /** The body as it is drawn, because it always stands in the pose it was made in. */
+  private bodyTriangles: Triangles | null = null;
 
   // Pipelines
   private clothPipeline: GPURenderPipeline;
@@ -145,15 +142,9 @@ export class Viewport3D {
   /** A finger touched a handle while fingers only move the view. */
   onIgnoredTouch?: () => void;
 
-  readonly grab: GrabState = {
-    active: false,
-    vertexIndex: -1,
-    target: [0, 0, 0],
-    strength: 12.0,
-  };
-
   private pendingSnapshot: string | null = null;
-  private grabDepth = 1.5;
+  /** The garment whose cloth is being pulled, where it was taken, and how far that is along the pointer's ray. */
+  private pulled: { solver: NedoSolver; from: [number, number, number]; depth: number } | null = null;
   private gizmo: PieceGizmo;
 
   constructor(device: GPUDevice, canvas: HTMLCanvasElement, renderWgsl: string) {
@@ -459,6 +450,7 @@ export class Viewport3D {
     });
     this.device.queue.writeBuffer(this.avatarIB, 0, indices.buffer, indices.byteOffset, indices.byteLength);
     this.avatarIndexCount = indices.length;
+    this.bodyTriangles = { positions: new Float32Array(vertBytes.slice().buffer), stride: SKINNED_VERTEX_STRIDE / 4, indices };
   }
 
   private _cameraBasis(): {
@@ -496,6 +488,11 @@ export class Viewport3D {
     let dz = fwd[2] + right[2] * ndcX * aspect * tanHalf + up[2] * ndcY * tanHalf;
     const dl = Math.hypot(dx, dy, dz) || 1;
     return { origin: eye, dir: [dx / dl, dy / dl, dz / dl] };
+  }
+
+  /** The cloth seen under the pointer; `positions` is where the cloth is now. */
+  private _pickCloth(ray: Ray, solver: NedoSolver, positions: Float32Array): PickedCloth | null {
+    return pickCloth(ray, { positions, stride: 4, indices: solver.triangles }, this.showDressForm ? this.bodyTriangles : null);
   }
 
   private _gizmoView(): GizmoView {
@@ -573,6 +570,11 @@ export class Viewport3D {
     const hitHandle = (e: PointerEvent) => this.gizmo.hit(inCanvas(e), e.pointerType === 'mouse' ? 9 : 18);
     const restCursor = () => (this.tool === 'grab' ? 'crosshair' : 'grab');
 
+    const endPull = () => {
+      this.pulled?.solver.endPull();
+      this.pulled = null;
+    };
+
     // Drop the current drag without committing it (a second finger or the pen took over).
     const cancelDrag = () => {
       if (pieceDrag) {
@@ -583,7 +585,7 @@ export class Viewport3D {
         this.canvas.style.cursor = restCursor();
       }
       dragging = false;
-      this.grab.active = false;
+      endPull();
       activeId = null;
     };
 
@@ -624,31 +626,9 @@ export class Viewport3D {
           this.canvas.style.cursor = 'grabbing';
           return;
         }
-        let bestIdx = -1;
-        let bestScore = Infinity;
-        let bestPos: [number, number, number] = [0, 0, 0];
-
-        for (let i = 0; i < solver.numVerts; i++) {
-          const px = positions[i * 4 + 0]!;
-          const py = positions[i * 4 + 1]!;
-          const pz = positions[i * 4 + 2]!;
-          const ox = px - ray.origin[0], oy = py - ray.origin[1], oz = pz - ray.origin[2];
-          const t = ox * ray.dir[0] + oy * ray.dir[1] + oz * ray.dir[2];
-          if (t <= 0.05) continue;
-          const cx = ray.origin[0] + ray.dir[0] * t - px;
-          const cy = ray.origin[1] + ray.dir[1] * t - py;
-          const cz = ray.origin[2] + ray.dir[2] * t - pz;
-          const perpDist = Math.hypot(cx, cy, cz);
-          // Within a mesh cell of the pointer, the piece in front wins over the one behind it.
-          const score = Math.max(0, perpDist - 0.025) + t * 0.015;
-          if (perpDist < 0.065 && score < bestScore) {
-            bestScore = score;
-            bestIdx = i;
-            bestPos = [px, py, pz];
-          }
-        }
-
-        if (bestIdx >= 0) {
+        const found = this._pickCloth(ray, solver, positions);
+        if (found) {
+          const { vertex: bestIdx, at: bestPos } = found;
           const panelIndex = solver.panelIds[bestIdx]!;
           // Hanging plane aligns with the dominant horizontal viewing axis (XY from front/back, YZ from side)
           const planeNormal: [number, number, number] =
@@ -683,40 +663,16 @@ export class Viewport3D {
         const ray = this._screenRay(e.clientX, e.clientY);
         const positions = await solver.readPositions().catch(() => null); // fails if the garment is rebuilt meanwhile
         if (!positions || this.boundSolver !== solver) return;
-        let bestIdx = -1;
-        let bestScore = Infinity;
-        let bestT = 1.5;
-        let bestPos: [number, number, number] = [0, 0, 0];
-
-        for (let i = 0; i < solver.numVerts; i++) {
-          const px = positions[i * 4 + 0]!;
-          const py = positions[i * 4 + 1]!;
-          const pz = positions[i * 4 + 2]!;
-          const ox = px - ray.origin[0], oy = py - ray.origin[1], oz = pz - ray.origin[2];
-          const t = ox * ray.dir[0] + oy * ray.dir[1] + oz * ray.dir[2];
-          if (t <= 0.05) continue;
-          const cx = ray.origin[0] + ray.dir[0] * t - px;
-          const cy = ray.origin[1] + ray.dir[1] * t - py;
-          const cz = ray.origin[2] + ray.dir[2] * t - pz;
-          const perpDist = Math.hypot(cx, cy, cz);
-          if (perpDist < 0.055 && perpDist + t * 0.015 < bestScore) {
-            bestScore = perpDist + t * 0.015;
-            bestIdx = i;
-            bestT = t;
-            bestPos = [px, py, pz];
-          }
-        }
-
-        if (bestIdx >= 0) {
+        const found = this._pickCloth(ray, solver, positions);
+        if (found) {
+          const { vertex: bestIdx, at: bestPos, depth: bestT } = found;
           if (e.shiftKey) {
             solver.togglePin(bestIdx, bestPos);
             return;
           }
           if (activeId !== e.pointerId) return; // released during readPositions()
-          this.grabDepth = bestT;
-          this.grab.vertexIndex = bestIdx;
-          this.grab.target = [...bestPos];
-          this.grab.active = true;
+          solver.startPull(bestIdx, positions);
+          this.pulled = { solver, from: bestPos, depth: bestT };
           return;
         }
       }
@@ -745,13 +701,10 @@ export class Viewport3D {
         this.boundSolver.movePanel(pieceDrag.panelIndex, pieceDrag.base, pieceDrag.move);
         return;
       }
-      if (this.grab.active) {
-        const ray = this._screenRay(e.clientX, e.clientY);
-        this.grab.target = [
-          ray.origin[0] + ray.dir[0] * this.grabDepth,
-          ray.origin[1] + ray.dir[1] * this.grabDepth,
-          ray.origin[2] + ray.dir[2] * this.grabDepth,
-        ];
+      if (this.pulled) {
+        const { solver, from, depth } = this.pulled;
+        const { origin, dir } = this._screenRay(e.clientX, e.clientY);
+        solver.movePull(origin[0] + dir[0] * depth - from[0], origin[1] + dir[1] * depth - from[1], origin[2] + dir[2] * depth - from[2]);
         return;
       }
       if (!dragging) return;
@@ -779,7 +732,7 @@ export class Viewport3D {
         if (move) this.onPanelArrangeCommit?.(panelIndex, move);
       }
       dragging = false;
-      this.grab.active = false;
+      endPull();
     };
     this.canvas.addEventListener('pointerup', endDrag);
     this.canvas.addEventListener('pointercancel', endDrag);
@@ -791,6 +744,7 @@ export class Viewport3D {
 
   /** Pass null before destroying the solver, so taps do not read its cloth any more. */
   bindSolver(solver: NedoSolver | null): void {
+    this.pulled = null; // its garment is gone
     this.boundSolver = solver;
     if (!solver) return;
     const shadowView = this.shadowTex.createView();

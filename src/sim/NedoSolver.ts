@@ -1,16 +1,22 @@
 // Changed from upstream Atelier 3D: seam line vertex buffer; pieces can be turned as well as moved; position reads are shared;
-// seam lines can be recoloured; cloth layers collide; buttons and zippers; pressure inside closed shapes.
+// seam lines can be recoloured; cloth layers collide; buttons and zippers; pressure inside closed shapes;
+// pulling moves a patch of cloth.
 // Atelier 3D — Multi-Panel Garment + Stitch + 3D SDF Texture WebGPU NeDO Solver
 import { movePoint, type PieceMove } from '../pattern/placement';
 import { recolorSeamLines } from '../pattern/seamColors';
 import type { GarmentMeshData } from '../types';
 import type { LoadedAvatarSdf } from './avatarLoader';
 import { buildCollisionMesh, type CollisionMesh } from './clothCollision';
+import { clothNeighbours, pullWeights } from './clothPull';
 
 const MAX_PARTS = 128;
 const INITIAL_SCALE = 1e-4;
 const COLLISION_ROUNDS = 10;
 const CLOTH_FRICTION = 0.4;
+/** Stiffness of all pulled cloth together (N/m). */
+const PULL_STIFFNESS = 150;
+/** Part of the friction on the body that is left outside the pulled cloth. */
+const PULL_GRIP = 0.3;
 
 export interface NedoShaderBundle {
   physics: string;
@@ -42,6 +48,8 @@ export class NedoSolver {
   readonly colorBuf: GPUBuffer;
   readonly normalBuf: GPUBuffer; // aliases inertialBuf (holds smooth normals post-step)
   readonly indexBuf: GPUBuffer;
+  /** Three corners per triangle, as in indexBuf. */
+  readonly triangles: Uint32Array;
   readonly seamLineBuf: GPUBuffer | null;
   readonly closureLineBuf: GPUBuffer | null;
   readonly buttonBuf: GPUBuffer | null;
@@ -143,6 +151,9 @@ export class NedoSolver {
   readonly panelIds: Uint32Array;
   private arrangePositionsCPU: Float32Array;
   private pinTargetsCPU: Float32Array;
+  private readonly neighbours: Set<number>[];
+  /** How far the pulled cloth should move, and the stiffness for each corner; 0 while nothing is pulled. */
+  private pull: [number, number, number, number] = [0, 0, 0, 0];
   private readbackBuf: GPUBuffer;
   private readback: Promise<Float32Array> | null = null;
   private allBuffers: GPUBuffer[] = [];
@@ -169,6 +180,7 @@ export class NedoSolver {
     this.limbCapsulesBuf = this._emptyBuf(8 * 8 * 4, S); // 16 x vec4 (8 limb capsules)
 
     this.panelIds = new Uint32Array(mesh.panelIds);
+    this.neighbours = clothNeighbours(mesh);
     this.arrangePositionsCPU = new Float32Array(mesh.positions);
     this.posBuf = this._buf(mesh.positions, S);
     this.velBuf = this._buf(mesh.velocities, S);
@@ -181,6 +193,7 @@ export class NedoSolver {
     this.uvBuf = this._buf(mesh.uvs, GPUBufferUsage.STORAGE);
     this.colorBuf = this._buf(mesh.vertexColors, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST);
     this.indexBuf = this._buf(mesh.indexBuffer, GPUBufferUsage.INDEX);
+    this.triangles = mesh.indexBuffer;
     this.seamLines = mesh.seamLines;
     this.numSeamLines = mesh.seamLines.length / 3;
     this.seamLineBuf = this.numSeamLines > 0 ? this._buf(mesh.seamLines, GPUBufferUsage.VERTEX) : null;
@@ -379,6 +392,7 @@ export class NedoSolver {
       [1, this.posBuf],
       [3, this.inertialBuf],
       [4, this.candidateBuf],
+      [5, this.pinTargetsBuf],
       [6, this.massBuf],
       [7, this.gradBuf],
     ]);
@@ -597,6 +611,32 @@ export class NedoSolver {
     return !wasPinned;
   }
 
+  /** Take hold of the cloth around a corner. `positions` is where the cloth is now. */
+  startPull(vertexIndex: number, positions: Float32Array): void {
+    const targets = new Float32Array(this.pinTargetsCPU);
+    let total = 0;
+    for (const [v, weight] of pullWeights(this.neighbours, positions, vertexIndex)) {
+      if (targets[v * 4 + 3]! > 0.5) continue; // pinned
+      targets.set(positions.subarray(v * 4, v * 4 + 3), v * 4);
+      targets[v * 4 + 3] = weight / 2;
+      total += weight * weight;
+    }
+    if (total === 0) return;
+    this.device.queue.writeBuffer(this.pinTargetsBuf, 0, targets);
+    this.pull = [0, 0, 0, PULL_STIFFNESS / total];
+  }
+
+  /** Move the held cloth this far from where it was taken. */
+  movePull(x: number, y: number, z: number): void {
+    this.pull = [x, y, z, this.pull[3]];
+  }
+
+  endPull(): void {
+    if (this.pull[3] === 0) return;
+    this.pull = [0, 0, 0, 0];
+    this.device.queue.writeBuffer(this.pinTargetsBuf, 0, this.pinTargetsCPU as Float32Array<ArrayBuffer>);
+  }
+
   getArrangePositions(): Float32Array {
     return this.arrangePositionsCPU;
   }
@@ -635,8 +675,6 @@ export class NedoSolver {
     enableFloor = true,
     animatedLimbs = false,
     floorY = -0.96,
-    grabTarget = [0, 0, 0, 0] as [number, number, number, number],
-    grabVertexIndex = -1,
     poseVel = [0, 0, 0, 0] as [number, number, number, number],
     invPelvis = null as Float32Array | null,
   } = {}): void {
@@ -664,15 +702,8 @@ export class NedoSolver {
     f32[14] = 0.0001;
     f32[15] = pressure;
 
-    f32[16] = grabTarget[0];
-    f32[17] = grabTarget[1];
-    f32[18] = grabTarget[2];
-    f32[19] = grabTarget[3];
-
-    u32[20] = grabVertexIndex >= 0 ? grabVertexIndex : 0xffffffff;
-    f32[21] = 0.0;
-    f32[22] = 0.0;
-    f32[23] = 0.0;
+    f32.set(this.pull, 16);
+    f32[20] = PULL_GRIP;
 
     f32[24] = this.sdfMin[0];
     f32[25] = this.sdfMin[1];
