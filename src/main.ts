@@ -8,7 +8,7 @@
 // choice of design and light or dark; shortcuts run from the table in ui/shortcuts.ts;
 // buttons and zippers that open and close; build number and list of changes; sleeves placed around an arm;
 // a linked tablet sends its pattern to the computer; privacy and cookies; pressure inside closed shapes;
-// library of presets and own patterns.
+// library of presets and own patterns; layers.
 import type { AvatarMeasurements, FabricPreset, GarmentProject, PatternPanel, PlacementZone, SheetReference } from './types';
 import { PRESETS, type Preset } from './pattern/presets';
 import { closedButtons, closureState, renewButtons, setAllOpen } from './pattern/closures';
@@ -16,6 +16,7 @@ import { exportPanelsToSvg, importSvgToPanels } from './pattern/svgIO';
 import { exportPanelsToPdf, planPdfTiles, type PaperFormat } from './pattern/pdfExport';
 import { MARK_KINDS, type MarkKind } from './pattern/marks';
 import { CM_PER_POINT } from './pattern/reference';
+import { groupLayers, hasFlag, moveLayer, tidyLayers, ungroupLayers, wornPieces } from './pattern/layers';
 import { closedShapes, MAX_PRESSURE } from './pattern/pressure';
 import { armPlacement, type Arm } from './pattern/onArm';
 import { legPlacement } from './pattern/onLeg';
@@ -37,6 +38,7 @@ import { AvatarPanel } from './ui/AvatarPanel';
 import { initChangeList } from './ui/changeList';
 import { initTextDialog } from './ui/textDialog';
 import { ImportDialog, type ImportChoice } from './ui/ImportDialog';
+import { LayersPanel } from './ui/LayersPanel';
 import { LibraryDialog } from './ui/LibraryDialog';
 import { LinkDialog } from './ui/LinkDialog';
 import { openReference } from './ui/referenceSource';
@@ -70,6 +72,7 @@ const SAFE_LINK_LENGTH = 2000;
 function snapshotPatternState(project: GarmentProject): string {
   return JSON.stringify({
     panels: project.panels,
+    groups: project.groups,
     seams: project.seams,
     selectedPanelId: project.selectedPanelId,
     reference: project.reference,
@@ -80,15 +83,20 @@ function snapshotPatternState(project: GarmentProject): string {
 }
 
 /** The pieces and seams as text, to see whether anything besides `ignored` changed. */
-function patternText({ panels, seams }: GarmentProject, ignored: readonly string[]): string {
-  return JSON.stringify([panels, seams], (key, value) => (ignored.includes(key) ? undefined : value));
+function patternText({ panels, seams, groups }: Pick<GarmentProject, 'panels' | 'seams' | 'groups'>, ignored: readonly string[]): string {
+  return JSON.stringify([panels, seams, groups], (key, value) => (ignored.includes(key) ? undefined : value));
 }
 /** Fields that the garment on the body does not depend on. */
-const FLAT_ONLY = ['name', 'canvasOffset', 'mirrorId', 'notches', 'allowance'];
+const FLAT_ONLY = ['name', 'canvasOffset', 'mirrorId', 'notches', 'allowance', 'group', 'hidden', 'off', 'locked'];
+/** As patternText, but only of what is part of the garment. */
+function wornText(project: GarmentProject, ignored = FLAT_ONLY): string {
+  return patternText({ panels: wornPieces(project), seams: project.seams }, ignored);
+}
 
 function applyPatternSnapshot(project: GarmentProject, snap: string): void {
   const parsed = JSON.parse(snap) as {
     panels: PatternPanel[];
+    groups?: GarmentProject['groups'];
     seams: GarmentProject['seams'];
     selectedPanelId: string | null;
     reference?: SheetReference;
@@ -100,6 +108,7 @@ function applyPatternSnapshot(project: GarmentProject, snap: string): void {
   project.avatarGender = parsed.avatarGender;
   project.measurements = parsed.measurements;
   project.panels = parsed.panels;
+  project.groups = parsed.groups;
   project.seams = parsed.seams;
   project.selectedPanelId = parsed.selectedPanelId;
   project.reference = parsed.reference;
@@ -325,6 +334,8 @@ async function main(): Promise<void> {
   let simStepsSinceReset = 0;
   /** A button was closed while paused: the garment hangs as before until the simulation starts, which sews it again. */
   let sewAgainOnRun = false;
+  /** How far the order of the layers moved each piece when the garment was last built. */
+  let layerShifts: Map<string, Triple> = new Map();
   /** From this step on, seams and gravity have their full strength. */
   const SEWN_STEPS = 42;
 
@@ -471,8 +482,10 @@ async function main(): Promise<void> {
 
   function syncStatus(): void {
     if (!viewport) return; // it says why there is no 3D view
+    const { panels } = getProject();
     if (!garmentVisible()) statsEl.textContent = '';
-    else if (getProject().panels.length === 0) statsEl.textContent = 'No pieces yet. Draw one in the pattern.';
+    else if (panels.length === 0) statsEl.textContent = 'No pieces yet. Draw one in the pattern.';
+    else if (wornPieces(getProject()).length === 0) statsEl.textContent = 'Every piece is turned off in Layers.';
     else statsEl.textContent = viewport.arrangeMode ? 'Move and turn the pieces here, or press Simulate to sew them.' : '';
   }
 
@@ -492,16 +505,21 @@ async function main(): Promise<void> {
     pendingRebuild = null;
     sewAgainOnRun = false;
     const project = getProject();
+    const worn = wornPieces(project);
     viewport.bindSolver(null);
-    if (project.panels.length === 0) {
+    if (worn.length === 0) {
       solver?.destroy();
       solver = null;
       syncArranging();
       return;
     }
     try {
-      const mesh = buildGarmentMesh(project.panels, project.seams, project.fabrics, meshEdgeCm);
-      startAround(mesh, project.panels, body);
+      const mesh = buildGarmentMesh(worn, project.seams, project.fabrics, meshEdgeCm);
+      startAround(mesh, worn, body);
+      layerShifts = mesh.layerShifts;
+      // Everything else counts the pieces of the project, also those that are turned off.
+      const numbers = worn.map(({ id }) => project.panels.findIndex((p) => p.id === id));
+      mesh.panelIds.forEach((piece, v) => (mesh.panelIds[v] = numbers[piece]!));
       const av = avatars[avatarGender];
       solver?.destroy();
       solver = new NedoSolver(device, shaders, weightsF32, mesh, body.sdf);
@@ -515,6 +533,7 @@ async function main(): Promise<void> {
         invPelvis: restSkin.invPelvisMat,
       });
       viewport.bindSolver(solver);
+      hideLayers();
       simStepsSinceReset = 0;
       if (noticeEl.classList.contains('error')) hideNotice();
 
@@ -604,23 +623,37 @@ async function main(): Promise<void> {
     setToggle(document.getElementById('btn-show-body')!, shown);
   }
 
+  /** Leaves hidden pieces out of the 3D view. */
+  function hideLayers(): void {
+    const project = getProject();
+    const hidden = new Set(project.panels.flatMap((p, i) => (hasFlag(project, p, 'hidden') ? [i] : [])));
+    if (solver && [...hidden].join() !== [...solver.hidden].join()) solver.hidePanels(hidden);
+  }
+
   function syncUI(): void {
     const project = getProject();
+    tidyLayers(project);
+    const worn = wornPieces(project);
+    const off = new Set(project.panels.map((p) => p.id));
+    for (const { id } of worn) off.delete(id);
+    if (off.has(project.selectedPanelId ?? '')) project.selectedPanelId = null;
     const sel = project.panels.find((p) => p.id === project.selectedPanelId) ?? null;
-    editor2d.setData(project.panels, project.seams, project.fabrics, project.selectedPanelId, project.reference ?? null);
+    editor2d.setData(project.panels, project.seams, project.fabrics, project.selectedPanelId, project.reference ?? null, off);
     document.getElementById('btn-sheet')!.hidden = !project.reference;
     if (!project.reference && editor2d.activeTool === 'sheet') setTool('select');
     if (viewport) viewport.selectedPanel = project.panels.findIndex((p) => p.id === project.selectedPanelId);
+    hideLayers();
+    layersPanel.render(project);
     syncBodyVisible();
     avatarPanel.render(avatarGender, measurements, body?.sizes ?? null);
     fabricPanel.render(library, new Set(fabricTargets().map((p) => p.fabricId)), sel?.name ?? null, project.panels.length);
-    const closures = closureState(project);
+    const closures = closureState({ panels: worn, seams: project.seams.filter((s) => !off.has(s.panelA) && !off.has(s.panelB)) });
     for (const button of [fastenBtn, document.getElementById('btn-fasten3d')!]) {
       button.hidden = closures === 'none';
       setToggle(button, closures === 'closed');
     }
     pressureInput.value = String(project.pressure ?? 0);
-    document.getElementById('pressure-field')!.hidden = closedShapes(project.panels, project.seams).length === 0;
+    document.getElementById('pressure-field')!.hidden = closedShapes(worn, project.seams).length === 0;
     renderTabs();
   }
 
@@ -664,9 +697,9 @@ async function main(): Promise<void> {
     if (!snap) return;
     const project = getProject();
     const read = () => ({
-      shape: patternText(project, [...FLAT_ONLY, 'open', 'fabricId']),
-      cloth: patternText(project, [...FLAT_ONLY, 'open']),
-      open: patternText(project, FLAT_ONLY),
+      shape: wornText(project, [...FLAT_ONLY, 'open', 'fabricId']),
+      cloth: wornText(project, [...FLAT_ONLY, 'open']),
+      open: wornText(project),
       body: JSON.stringify([project.avatarGender, project.measurements]),
     });
     storeBody();
@@ -869,6 +902,59 @@ async function main(): Promise<void> {
   });
   if (viewport) viewport.onIgnoredTouch = showFingerTip;
   setFingerEdits(localStorage.getItem(FINGER_KEY) === '1');
+
+  // Layers
+  const layersPanel = new LayersPanel(document.getElementById('page-layers')!, {
+    onSelect(panelId) {
+      getProject().selectedPanelId = panelId;
+      syncUI();
+    },
+    onMove: (id, spot) => changeLayers((project) => moveLayer(project, id, spot)),
+    onGroup(groupId) {
+      const id = `group-${Date.now()}`;
+      const ids = groupId ? [groupId] : editor2d.chosenIds;
+      changeLayers((project) => groupLayers(project, ids, id));
+      layersPanel.pickGroup(id);
+    },
+    onUngroup: (id) => changeLayers((project) => ungroupLayers(project, id)),
+    onRename: (id, name) =>
+      changeLayers((project) => {
+        project.groups!.find((g) => g.id === id)!.name = name;
+      }),
+    onSwitch: (id, flag) =>
+      changeLayers((project) => {
+        const layer = [...project.panels, ...(project.groups ?? [])].find((l) => l.id === id)!;
+        const before = project.panels.filter((p) => !hasFlag(project, p, 'locked'));
+        if (flag === 'locked' && (pendingRebuild || remeshTimer !== null)) {
+          layerShifts = buildGarmentMesh(wornPieces(project), project.seams, project.fabrics, meshEdgeCm).layerShifts;
+        }
+        if (layer[flag]) delete layer[flag];
+        else layer[flag] = true;
+        if (flag !== 'locked') return;
+        // A piece that is locked now stays where it is shown.
+        for (const p of before) {
+          const shift = layerShifts.get(p.id);
+          if (!shift || !hasFlag(project, p, 'locked')) continue;
+          layerShifts.delete(p.id); // it is part of the placement now
+          const { position: { x, y, z } } = p.placement;
+          p.placement = { ...p.placement, position: { x: x + shift[0], y: y + shift[1], z: z + shift[2] } };
+        }
+      }),
+  });
+
+  /** The garment starts again only if the change makes a difference to it. */
+  function changeLayers(change: (project: GarmentProject) => void): void {
+    const project = getProject();
+    pushUndoState();
+    const order = () => wornPieces(project).map((p) => p.id).join();
+    const unlocked = () => wornPieces(project).filter((p) => !p.locked).length;
+    const [orderBefore, unlockedBefore] = [order(), unlocked()];
+    change(project);
+    syncUI();
+    scheduleAutosave();
+    const freed = unlocked() > unlockedBefore && viewport?.arrangeMode;
+    if (order() !== orderBefore || freed) rebuildSimulation(false);
+  }
 
   // Avatar Measurements Panel
   const avatarPanel = new AvatarPanel(avatarHost, {
@@ -1152,7 +1238,7 @@ async function main(): Promise<void> {
     closeMenus();
     const project = getProject();
     const slug = project.name.toLowerCase().replace(/[^a-z0-9]+/g, '-');
-    downloadText(`${slug || 'pattern'}.svg`, exportPanelsToSvg(project.panels));
+    downloadText(`${slug || 'pattern'}.svg`, exportPanelsToSvg(wornPieces(project)));
   });
 
   // 1:1 Print Export (PDF) modal
@@ -1168,7 +1254,7 @@ async function main(): Promise<void> {
   const updatePrintSummary = () => {
     const project = getProject();
     const paper = printPaperSelect.value as PaperFormat;
-    const plan = planPdfTiles(project.panels, paper, printMarks(), Number(printOverlapSelect.value));
+    const plan = planPdfTiles(wornPieces(project), paper, printMarks(), Number(printOverlapSelect.value));
     if (plan.totalPages === 0) {
       printSummaryEl.textContent = 'There are no pieces to print.';
       printDownloadBtn.disabled = true;
@@ -1198,7 +1284,7 @@ async function main(): Promise<void> {
   printDownloadBtn.addEventListener('click', () => {
     const project = getProject();
     const paper = printPaperSelect.value as PaperFormat;
-    const pdfBytes = exportPanelsToPdf(project.panels, {
+    const pdfBytes = exportPanelsToPdf(wornPieces(project), {
       projectName: project.name,
       paper,
       marks: printMarks(),
@@ -1395,7 +1481,7 @@ async function main(): Promise<void> {
         const bodyChanged = bodyText(before) !== bodyText(project);
         if (bodyChanged) loadBody();
         syncUI();
-        if (clothChanged || bodyChanged || patternText(before, FLAT_ONLY) !== patternText(project, FLAT_ONLY)) scheduleRemesh(120, true);
+        if (clothChanged || bodyChanged || wornText(before) !== wornText(project)) scheduleRemesh(120, true);
       } else {
         renderTabs();
       }
@@ -1555,8 +1641,8 @@ async function main(): Promise<void> {
   panelBtn.addEventListener('click', () => choosePanelOpen(!workspace.classList.contains('panel-open')));
   setPanelOpen(savedPanelOpen());
 
-  type PanelTab = 'details' | 'fabrics' | 'mannequin';
-  const PANEL_TABS: readonly PanelTab[] = ['details', 'fabrics', 'mannequin'];
+  type PanelTab = 'details' | 'layers' | 'fabrics' | 'mannequin';
+  const PANEL_TABS: readonly PanelTab[] = ['details', 'layers', 'fabrics', 'mannequin'];
   const panelTab = (tab: PanelTab) => document.getElementById(`tab-${tab}`)!;
   function setPanelTab(tab: PanelTab): void {
     workspace.dataset.tab = tab;

@@ -4,7 +4,7 @@
 // reference sheet behind the pieces, sized with a reference line; rotating, scaling and choosing several pieces;
 // pieces made from outlines in the reference; point types that link the two curve handles;
 // edges turned into curves through sampled points; seam allowance, darts, notches and grainlines; lines, holes and darts inside pieces;
-// buttons, buttonholes, zippers and pins; points only shown while they are edited; two edges of one piece can be sewn together, which rolls it up unless that is turned off; several connected edges sewn as one; cutting a piece in two.
+// buttons, buttonholes, zippers and pins; points only shown while they are edited; two edges of one piece can be sewn together, which rolls it up unless that is turned off; several connected edges sewn as one; cutting a piece in two; pieces switched off in the layers are left out.
 import type { ButtonMark, EdgeMarks, FabricPreset, InnerLine, PatternPanel, PatternPoint, PlacementZone, Seam, SheetReference, Vec2 } from '../types';
 import { allEdges, allPoints, edgeEnd, flipPoints, mapLines, minPoints, placeOf, setLines } from '../pattern/innerLines';
 import {
@@ -540,6 +540,8 @@ function clonePanel(panel: PatternPanel): PatternPanel {
   if (panel.mirrorTurn) out.mirrorTurn = panel.mirrorTurn;
   if (panel.grain !== undefined) out.grain = panel.grain;
   if (panel.unrolled) out.unrolled = true;
+  if (panel.group) out.group = panel.group;
+  for (const key of ['hidden', 'off', 'locked'] as const) if (panel[key]) out[key] = true;
   return out;
 }
 
@@ -579,6 +581,8 @@ export class PatternEditor2D {
   private readonly adjustedContainerPosition: boolean;
 
   private panels: PatternPanel[] = [];
+  /** Ids of pieces that are switched off in the layers: they are kept up to date but not shown, and cannot be tapped. */
+  private off: ReadonlySet<string> = new Set();
   private seams: Seam[] = [];
   private fabrics: FabricPreset[] = [];
   private fabricsById = new Map<string, FabricPreset>();
@@ -721,18 +725,20 @@ export class PatternEditor2D {
     fabrics: FabricPreset[],
     selectedPanelId: string | null,
     sheet: SheetReference | null,
+    off: ReadonlySet<string> = new Set(),
   ): void {
     if (this.destroyed) return;
 
+    this.off = off;
     this.panels = panels.map(clonePanel);
     this.seams = seams.map(cloneSeam);
     this.fabrics = fabrics.map(cloneFabric);
     this.fabricsById = new Map(this.fabrics.map((fabric) => [fabric.id, fabric]));
 
     if (selectedPanelId !== this.selectedPanelId) this.setMultiPiece(false);
-    this.alsoChosen = this.alsoChosen.filter((id) => this.findPanel(id));
+    this.alsoChosen = this.alsoChosen.filter((id) => this.findPanel(id) && !off.has(id));
     this.selectedPanelId =
-      selectedPanelId && this.panels.some((panel) => panel.id === selectedPanelId)
+      selectedPanelId && this.shownPanels.some((panel) => panel.id === selectedPanelId)
         ? selectedPanelId
         : null;
 
@@ -759,6 +765,15 @@ export class PatternEditor2D {
     }
 
     this.requestRender();
+  }
+
+  private get shownPanels(): PatternPanel[] {
+    return this.off.size === 0 ? this.panels : this.panels.filter((panel) => !this.off.has(panel.id));
+  }
+
+  /** The selected piece and those chosen with it. */
+  public get chosenIds(): string[] {
+    return this.chosenPanels().map((panel) => panel.id);
   }
 
   public get activeTool(): EditorTool {
@@ -1425,7 +1440,7 @@ export class PatternEditor2D {
   /** Mirror line that puts the twin right beside its piece, or right of all pieces if that spot is taken. */
   private pairAxisX(box: Bounds): number {
     const width = box.maxX - box.minX;
-    const others = this.panels
+    const others = this.shownPanels
       .map((p) => this.boundsOf(this.flattenPanel(p)))
       .filter((o) => o.maxY > box.minY && o.minY < box.maxY);
     let left = box.maxX + PAIR_GAP;
@@ -1861,14 +1876,14 @@ export class PatternEditor2D {
       this.sheetLayer.draw(ctx, { x, y, scale, width, height, dpr: this.dpr });
     }
 
-    for (const panel of this.panels) {
+    for (const panel of this.shownPanels) {
       this.drawPanelBase(ctx, panel);
     }
 
     this.drawSeams(ctx);
     this.drawButtons(ctx);
     if (this.shownMarks.size > 0) {
-      for (const panel of this.panels) {
+      for (const panel of this.shownPanels) {
         drawMarks(ctx, panel, this.shownMarks, (p) => this.screenOfPoint(panel, p), this.isChosen(panel));
       }
     }
@@ -2152,7 +2167,7 @@ export class PatternEditor2D {
 
   private drawPanelLabels(ctx: CanvasRenderingContext2D): void {
     ctx.save();
-    for (const panel of this.panels) {
+    for (const panel of this.shownPanels) {
       if (panel.points.length < 3) continue;
       const center = this.screenOf(this.panelCentroidWorld(panel));
       if (
@@ -2515,7 +2530,7 @@ export class PatternEditor2D {
       if (!seam) continue;
       const panelA = this.findPanel(seam.panelA);
       const panelB = this.findPanel(seam.panelB);
-      if (!panelA || !panelB) continue;
+      if (!panelA || !panelB || this.off.has(panelA.id) || this.off.has(panelB.id)) continue;
       if (panelA.points.length < 2 || panelB.points.length < 2) continue;
 
       const color = seamColor(index);
@@ -2919,7 +2934,7 @@ export class PatternEditor2D {
    */
   private snapWorld(world: Vec2, align: Vec2[], skipIds: (string | undefined)[], outlineOf?: PatternPanel): Snap | null {
     if (!this.snapping) return null;
-    const others = this.panels.filter((panel) => !skipIds.includes(panel.id));
+    const others = this.shownPanels.filter((panel) => !skipIds.includes(panel.id));
     if (outlineOf) others.push({ ...outlineOf, lines: undefined });
 
     let nearest: Vec2 | null = null;
@@ -3464,7 +3479,7 @@ export class PatternEditor2D {
       if (y > maxY) maxY = y;
     };
 
-    for (const panel of this.panels) {
+    for (const panel of this.shownPanels) {
       const offset = panel.canvasOffset;
       for (const point of panel.points) {
         const wx = point.x + offset.x;
@@ -3617,7 +3632,7 @@ export class PatternEditor2D {
     sx: number,
     sy: number,
     maxDistance: number,
-    panels = this.panels,
+    panels = this.shownPanels,
   ): EdgeHit | null {
     let best: EdgeHit | null = null;
     let bestDistance = maxDistance;
@@ -3633,7 +3648,7 @@ export class PatternEditor2D {
 
   private hitPanelAt(sx: number, sy: number): PatternPanel | undefined {
     const world = this.screenToWorld(sx, sy);
-    const topFirst = this.panels.filter((panel) => panel.points.length >= 2).reverse();
+    const topFirst = this.shownPanels.filter((panel) => panel.points.length >= 2).reverse();
     const around = topFirst.find((panel) => pointInPolygon(world, this.flattenPanel(panel)));
     // On an edge shared with a neighbour, stay on the piece being edited, unless the neighbour is small.
     const selected = this.getSelectedPanel();
@@ -4414,7 +4429,7 @@ export class PatternEditor2D {
   /*  Buttons, zippers and pins                                               */
   /* ------------------------------------------------------------------------ */
 
-  private hitButton(position: ScreenPoint, panels = this.panels, pins = true): { panel: PatternPanel; button: ButtonMark } | null {
+  private hitButton(position: ScreenPoint, panels = this.shownPanels, pins = true): { panel: PatternPanel; button: ButtonMark } | null {
     let best: { panel: PatternPanel; button: ButtonMark } | null = null;
     let bestDistance = Infinity;
     for (const panel of panels) {
@@ -4451,7 +4466,7 @@ export class PatternEditor2D {
   private handleButtonClick(position: ScreenPoint): void {
     const start = this.buttonStart;
     let target: NonNullable<typeof start> | null = null;
-    const hit = this.hitButton(position, this.panels, false);
+    const hit = this.hitButton(position, this.shownPanels, false);
     const match = this.matchingSpot();
     const matchScreen = match && this.screenOfPoint(match.panel, match.at);
     if (hit) target = { panelId: hit.panel.id, at: hit.button.at, button: hit.button };
@@ -4690,7 +4705,7 @@ export class PatternEditor2D {
   private drawButtons(ctx: CanvasRenderingContext2D): void {
     ctx.save();
     ctx.lineCap = 'round';
-    const pairs = fastenings(this.panels);
+    const pairs = fastenings(this.shownPanels);
     for (const { button, buttonPanel, hole, holePanel } of pairs) {
       ctx.strokeStyle = themeValue('draft-outline');
       ctx.globalAlpha = button.open ? 0.25 : 0.6;
@@ -4702,7 +4717,7 @@ export class PatternEditor2D {
     ctx.globalAlpha = 1;
     ctx.setLineDash([]);
     const closed = new Set(pairs.flatMap((f) => (f.button.open ? [] : [f.button, f.hole])));
-    for (const panel of this.panels) {
+    for (const panel of this.shownPanels) {
       for (const button of panel.buttons ?? []) {
         const at = this.screenOfPoint(panel, button.at);
         const picked = this.pickedButton() === button || this.buttonStart?.button === button;

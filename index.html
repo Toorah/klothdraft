@@ -63,6 +63,14 @@
     <symbol id="i-fit" viewBox="0 0 24 24"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5" /><path d="M9 15.500v-6L12 8l3 1.500v6z" /></symbol>
     <symbol id="i-back" viewBox="0 0 24 24"><path d="M20 12H5M11 6l-6 6 6 6" /></symbol>
     <symbol id="i-down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6" /></symbol>
+    <symbol id="i-up" viewBox="0 0 24 24"><path d="m6 15 6-6 6 6" /></symbol>
+    <symbol id="i-grip" viewBox="0 0 24 24"><path d="M9 6v.01M15 6v.01M9 12v.01M15 12v.01M9 18v.01M15 18v.01" stroke-width="2.4" /></symbol>
+    <symbol id="i-eye" viewBox="0 0 24 24"><path d="M2.500 12S6 5.500 12 5.500 21.500 12 21.500 12 18 18.500 12 18.500 2.500 12 2.500 12z" /><circle cx="12" cy="12" r="3" /></symbol>
+    <symbol id="i-eye-off" viewBox="0 0 24 24"><path d="M2.500 10.500c2 3 5.300 5 9.500 5s7.500-2 9.500-5M12 15.500V19M6 14l-2 3M18 14l2 3" /></symbol>
+    <symbol id="i-lock" viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="9.500" rx="1.500" /><path d="M8 11V7.500a4 4 0 0 1 8 0V11" /></symbol>
+    <symbol id="i-unlock" viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="9.500" rx="1.500" /><path d="M8 11V6.500a4 4 0 0 1 7.700-1.500" /></symbol>
+    <symbol id="i-power" viewBox="0 0 24 24"><path d="M12 3.500v8M7 6.500a7.500 7.500 0 1 0 10 0" /></symbol>
+    <symbol id="i-power-off" viewBox="0 0 24 24"><path d="M12 3.500v8M7 6.500a7.500 7.500 0 1 0 10 0M4 3l16 18" /></symbol>
     <symbol id="i-play" viewBox="0 0 24 24"><path d="m8 5 11 7-11 7z" /></symbol>
     <symbol id="i-pause" viewBox="0 0 24 24"><path d="M8 5v14M16 5v14" /></symbol>
     <symbol id="i-reset" viewBox="0 0 24 24"><path d="M5.5 8.5A8 8 0 1 1 4 13" /><path d="M5 3.500v5h5" /></symbol>
@@ -284,10 +292,22 @@
       <aside class="pane side-panel" aria-label="Panel">
         <div class="panel-tabs" role="tablist" aria-label="Panel">
           <button role="tab" id="tab-details" aria-controls="page-details">Details</button>
+          <button role="tab" id="tab-layers" aria-controls="page-layers">Layers</button>
           <button role="tab" id="tab-fabrics" aria-controls="page-fabrics">Fabrics</button>
           <button role="tab" id="tab-mannequin" aria-controls="page-mannequin">Mannequin</button>
         </div>
         <div class="panel-page" id="page-details" role="tabpanel" aria-labelledby="tab-details"></div>
+        <div class="panel-page" id="page-layers" role="tabpanel" aria-labelledby="tab-layers">
+          <div class="layer-actions">
+            <button class="btn" id="btn-layer-group" title="Put the selected layers into a new group">Group</button>
+            <button class="btn" id="btn-layer-ungroup" title="Take the layers out of this group">Ungroup</button>
+            <button class="btn icon" id="btn-layer-up" aria-label="Move layer up" title="Move layer up"><svg><use href="#i-up" /></svg></button>
+            <button class="btn icon" id="btn-layer-down" aria-label="Move layer down" title="Move layer down"><svg><use href="#i-down" /></svg></button>
+          </div>
+          <div class="field" hidden><label for="layer-group-name">Group name</label><input id="layer-group-name" type="text" maxlength="60" autocomplete="off" /></div>
+          <p class="details-note">A layer goes over the ones below it, on the body and in the pattern.</p>
+          <ul class="layer-list"></ul>
+        </div>
         <div class="panel-page" id="page-fabrics" role="tabpanel" aria-labelledby="tab-fabrics">
           <div id="fabric-panel-host"></div>
         </div>

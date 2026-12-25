@@ -67,6 +67,15 @@ export const SHORTCUTS: ReadonlyArray<{ title: string; items: readonly Shortcut[
     ],
   },
   {
+    title: 'Layers tab',
+    items: [
+      { label: 'Move layer up', keys: ']', button: '#btn-layer-up' },
+      { label: 'Move layer down', keys: '[', button: '#btn-layer-down' },
+      { label: 'Group', keys: 'Mod+G', button: '#btn-layer-group' },
+      { label: 'Ungroup', keys: 'Shift+Mod+G', button: '#btn-layer-ungroup' },
+    ],
+  },
+  {
     title: 'Edge',
     items: [
       { label: 'Set length', keys: 'E' },
