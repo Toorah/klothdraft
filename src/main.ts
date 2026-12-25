@@ -184,7 +184,8 @@ async function main(): Promise<void> {
   /** Menu items that stand for another button look like it. */
   const syncPressItems = () => {
     for (const item of pressItems) {
-      item.disabled = !isUsable(item);
+      // Only in the menu: outside it, a button would stay disabled until a menu opens again.
+      item.disabled = item.classList.contains('menu-item') && !isUsable(item);
       if (item.classList.contains('menu-toggle')) setToggle(item, pressTarget(item).classList.contains('active'));
     }
   };
@@ -613,8 +614,10 @@ async function main(): Promise<void> {
     avatarPanel.render(avatarGender, measurements, body?.sizes ?? null);
     fabricPanel.render(library, new Set(fabricTargets().map((p) => p.fabricId)), sel?.name ?? null, project.panels.length);
     const closures = closureState(project);
-    fastenBtn.hidden = closures === 'none';
-    setToggle(fastenBtn, closures === 'closed');
+    for (const button of [fastenBtn, document.getElementById('btn-fasten3d')!]) {
+      button.hidden = closures === 'none';
+      setToggle(button, closures === 'closed');
+    }
     pressureInput.value = String(project.pressure ?? 0);
     document.getElementById('pressure-field')!.hidden = closedShapes(project.panels, project.seams).length === 0;
     renderTabs();

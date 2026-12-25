@@ -179,7 +179,7 @@ kbd { color: var(--muted); font: inherit; white-space: nowrap; }
 .workspace[data-full="3d"] { grid-template-columns: 0 0 minmax(0, 1fr) auto; }
 .tool-rail { grid-area: tools; }
 .pane-2d { grid-area: two; }
-.pane-3d { grid-area: three; border-left: 1px solid var(--border); }
+.pane-3d { container-type: inline-size; grid-area: three; border-left: 1px solid var(--border); }
 .side-panel { grid-area: panel; }
 .action-bar { grid-area: bar; }
 [data-full="2d"] > .pane-3d,
@@ -444,6 +444,13 @@ kbd { color: var(--muted); font: inherit; white-space: nowrap; }
   [data-layout="tablet"] {
     .topbar .brand-name span, .labelled span, #btn-finger span { display: none; }
     .labelled, #btn-finger { width: var(--control); padding: 0; }
+  }
+}
+/* The same for the 3D toolbar, when the side panel leaves too little room for its labels. */
+@container (width < 520px) {
+  [data-layout="tablet"] {
+    .labelled span { display: none; }
+    .labelled { width: var(--control); padding: 0; }
   }
 }
 
