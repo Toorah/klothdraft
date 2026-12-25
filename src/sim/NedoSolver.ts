@@ -48,6 +48,8 @@ export class NedoSolver {
   readonly colorBuf: GPUBuffer;
   readonly normalBuf: GPUBuffer; // aliases inertialBuf (holds smooth normals post-step)
   readonly indexBuf: GPUBuffer;
+  /** Three corners per triangle, as in indexBuf. */
+  readonly triangles: Uint32Array;
   readonly seamLineBuf: GPUBuffer | null;
   readonly closureLineBuf: GPUBuffer | null;
   readonly buttonBuf: GPUBuffer | null;
@@ -191,6 +193,7 @@ export class NedoSolver {
     this.uvBuf = this._buf(mesh.uvs, GPUBufferUsage.STORAGE);
     this.colorBuf = this._buf(mesh.vertexColors, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST);
     this.indexBuf = this._buf(mesh.indexBuffer, GPUBufferUsage.INDEX);
+    this.triangles = mesh.indexBuffer;
     this.seamLines = mesh.seamLines;
     this.numSeamLines = mesh.seamLines.length / 3;
     this.seamLineBuf = this.numSeamLines > 0 ? this._buf(mesh.seamLines, GPUBufferUsage.VERTEX) : null;

@@ -1,13 +1,15 @@
 // Atelier 3D — 3D WebGPU Studio Viewport (Orbit + 3D Grab/Pin, Skinned MakeHuman Avatars, Fit Heatmap, PNG Snapshot)
 // Changed from upstream Atelier 3D: single-pointer drag tracking, two-finger pan/pinch, seam colours, body-only view,
 // pen moves cloth while fingers move the view, sideways panning, front/side/back buttons,
-// move and turn handles on the selected piece; the garment can be unbound; buttons and zippers; pictures of the garment for the library.
+// move and turn handles on the selected piece; the garment can be unbound; buttons and zippers; pictures of the garment for the library;
+// a press takes the cloth that is seen under the pointer.
 import { type AvatarGender } from './avatar';
 import { SKINNED_VERTEX_STRIDE } from './avatarLoader';
 import type { ShapedBody } from './bodyShape';
 import type { NedoSolver } from './NedoSolver';
 import { NO_ROTATION, type PieceMove, type Triple } from '../pattern/placement';
 import { intersectPlane, PieceGizmo, startHandleDrag, type GizmoView, type Ray, type ScreenPoint } from './gizmo';
+import { pickCloth, type PickedCloth, type Triangles } from './pickCloth';
 import { TouchPinch } from '../ui/touchPinch';
 import {
   getFigureColor,
@@ -80,6 +82,8 @@ export class Viewport3D {
   private avatarVB: GPUBuffer | null = null;
   private avatarIB: GPUBuffer | null = null;
   private avatarIndexCount = 0;
+  /** The body as it is drawn, because it always stands in the pose it was made in. */
+  private bodyTriangles: Triangles | null = null;
 
   // Pipelines
   private clothPipeline: GPURenderPipeline;
@@ -446,6 +450,7 @@ export class Viewport3D {
     });
     this.device.queue.writeBuffer(this.avatarIB, 0, indices.buffer, indices.byteOffset, indices.byteLength);
     this.avatarIndexCount = indices.length;
+    this.bodyTriangles = { positions: new Float32Array(vertBytes.slice().buffer), stride: SKINNED_VERTEX_STRIDE / 4, indices };
   }
 
   private _cameraBasis(): {
@@ -483,6 +488,11 @@ export class Viewport3D {
     let dz = fwd[2] + right[2] * ndcX * aspect * tanHalf + up[2] * ndcY * tanHalf;
     const dl = Math.hypot(dx, dy, dz) || 1;
     return { origin: eye, dir: [dx / dl, dy / dl, dz / dl] };
+  }
+
+  /** The cloth seen under the pointer; `positions` is where the cloth is now. */
+  private _pickCloth(ray: Ray, solver: NedoSolver, positions: Float32Array): PickedCloth | null {
+    return pickCloth(ray, { positions, stride: 4, indices: solver.triangles }, this.showDressForm ? this.bodyTriangles : null);
   }
 
   private _gizmoView(): GizmoView {
@@ -616,31 +626,9 @@ export class Viewport3D {
           this.canvas.style.cursor = 'grabbing';
           return;
         }
-        let bestIdx = -1;
-        let bestScore = Infinity;
-        let bestPos: [number, number, number] = [0, 0, 0];
-
-        for (let i = 0; i < solver.numVerts; i++) {
-          const px = positions[i * 4 + 0]!;
-          const py = positions[i * 4 + 1]!;
-          const pz = positions[i * 4 + 2]!;
-          const ox = px - ray.origin[0], oy = py - ray.origin[1], oz = pz - ray.origin[2];
-          const t = ox * ray.dir[0] + oy * ray.dir[1] + oz * ray.dir[2];
-          if (t <= 0.05) continue;
-          const cx = ray.origin[0] + ray.dir[0] * t - px;
-          const cy = ray.origin[1] + ray.dir[1] * t - py;
-          const cz = ray.origin[2] + ray.dir[2] * t - pz;
-          const perpDist = Math.hypot(cx, cy, cz);
-          // Within a mesh cell of the pointer, the piece in front wins over the one behind it.
-          const score = Math.max(0, perpDist - 0.025) + t * 0.015;
-          if (perpDist < 0.065 && score < bestScore) {
-            bestScore = score;
-            bestIdx = i;
-            bestPos = [px, py, pz];
-          }
-        }
-
-        if (bestIdx >= 0) {
+        const found = this._pickCloth(ray, solver, positions);
+        if (found) {
+          const { vertex: bestIdx, at: bestPos } = found;
           const panelIndex = solver.panelIds[bestIdx]!;
           // Hanging plane aligns with the dominant horizontal viewing axis (XY from front/back, YZ from side)
           const planeNormal: [number, number, number] =
@@ -675,31 +663,9 @@ export class Viewport3D {
         const ray = this._screenRay(e.clientX, e.clientY);
         const positions = await solver.readPositions().catch(() => null); // fails if the garment is rebuilt meanwhile
         if (!positions || this.boundSolver !== solver) return;
-        let bestIdx = -1;
-        let bestScore = Infinity;
-        let bestT = 1.5;
-        let bestPos: [number, number, number] = [0, 0, 0];
-
-        for (let i = 0; i < solver.numVerts; i++) {
-          const px = positions[i * 4 + 0]!;
-          const py = positions[i * 4 + 1]!;
-          const pz = positions[i * 4 + 2]!;
-          const ox = px - ray.origin[0], oy = py - ray.origin[1], oz = pz - ray.origin[2];
-          const t = ox * ray.dir[0] + oy * ray.dir[1] + oz * ray.dir[2];
-          if (t <= 0.05) continue;
-          const cx = ray.origin[0] + ray.dir[0] * t - px;
-          const cy = ray.origin[1] + ray.dir[1] * t - py;
-          const cz = ray.origin[2] + ray.dir[2] * t - pz;
-          const perpDist = Math.hypot(cx, cy, cz);
-          if (perpDist < 0.055 && perpDist + t * 0.015 < bestScore) {
-            bestScore = perpDist + t * 0.015;
-            bestIdx = i;
-            bestT = t;
-            bestPos = [px, py, pz];
-          }
-        }
-
-        if (bestIdx >= 0) {
+        const found = this._pickCloth(ray, solver, positions);
+        if (found) {
+          const { vertex: bestIdx, at: bestPos, depth: bestT } = found;
           if (e.shiftKey) {
             solver.togglePin(bestIdx, bestPos);
             return;
