@@ -1,4 +1,4 @@
-// Changed from upstream Atelier 3D: pillow, top with sleeves, shirt and skirt; the list of presets.
+// Changed from upstream Atelier 3D: pillow, top with sleeves, shirt, skirt and trousers; the list of presets.
 // Built-in 2D pattern presets for Atelier 3D.
 //
 // All pattern coordinates are centimetres in a y-up drafting space.  The
@@ -15,7 +15,9 @@ import type {
 } from '../types';
 import { BUTTON_SIZE, HOLE_EXTRA } from './closures';
 import type { MarkKind } from './marks';
+import { mirrorEdge, mirrorPoints } from './mirrorLink';
 import { armPlacement, type Arm } from './onArm';
+import { legPlacement, type Leg } from './onLeg';
 
 const DEFAULT_FABRIC_ID = 'cotton-poplin';
 const DRESS_FORM_CURVATURE = 0.16;
@@ -481,6 +483,62 @@ export function createDartedSkirt(): { panels: PatternPanel[]; seams: Seam[] } {
   };
 }
 
+/** The left leg of the standard female body, which the trousers are placed on. */
+export const STANDARD_LEG: Leg = [[0.1055, -0.2646, -0.0281], [0.1337, -0.5582, -0.005], [0.1634, -0.9591, -0.0227]];
+
+/** Trousers for a waist of 68 cm and hips of 96 cm, with a front and a back piece for each leg. The right leg mirrors the left one. */
+export function createTrousers(): { panels: PatternPanel[]; seams: Seam[] } {
+  const waist = (x: number, y: number, dartLength: number, inHandle: Vec2): PatternPoint => ({
+    ...pt(x, y, undefined, inHandle),
+    edge: { darts: [{ at: 0.5, width: 3, tip: v(0, -dartLength) }] },
+  });
+  // Edges of the left front: 0 hem, 1 and 2 outside of the leg, 3 waist, 4 crotch curve, 5 inside of the leg.
+  const front = [
+    pt(-11, -66),
+    pt(11, -66),
+    pt(16.5, 8, v(0, 6)),
+    waist(11.5, 33, 9, v(1.5, -8)),
+    pt(-9, 33, v(0, -18)),
+    pt(-15, 0, undefined, v(5, 1)),
+  ];
+  // Edges of the left back: 0 hem, 1 inside of the leg, 2 crotch curve, 3 waist, 4 and 5 outside of the leg.
+  const back = [
+    pt(-11, -66),
+    pt(11, -66),
+    pt(18, 0, v(-6, 1)),
+    waist(9, 35, 12, v(1, -18)),
+    pt(-11.5, 33, v(-1.5, -8)),
+    pt(-16.5, 8, undefined, v(0, 6)),
+  ];
+  const piece = (id: string, name: string, points: PatternPoint[], tableX: number): PatternPanel => ({
+    id,
+    name,
+    points,
+    fabricId: DEFAULT_FABRIC_ID,
+    canvasOffset: { x: tableX, y: 0 },
+    placement: makePlacement('front', 0, 0),
+  });
+  const panels = [
+    piece('front-left', 'Front Left', front, 0),
+    piece('back-left', 'Back Left', back, 45),
+    piece('front-right', 'Front Right', mirrorPoints(front), -45),
+    piece('back-right', 'Back Right', mirrorPoints(back), 90),
+  ];
+  const mirrored = (edge: number) => mirrorEdge(edge, front.length);
+  const seams = [[1, 5], [2, 4], [5, 1]].flatMap(([f, b]) => [
+    sew('front-left', f!, 'back-left', b!),
+    sew('front-right', mirrored(f!), 'back-right', mirrored(b!)),
+  ]);
+  seams.push(sew('front-left', 4, 'front-right', mirrored(4)), sew('back-left', 2, 'back-right', mirrored(2)));
+  // In this order, because a back piece goes behind the leg once the front piece is there.
+  for (const panel of panels) {
+    const side = panel.id.endsWith('left') ? 1 : -1;
+    const leg = STANDARD_LEG.map(([x, y, z]) => [side * x, y, z]) as unknown as Leg;
+    panel.placement = legPlacement(panel, side > 0 ? 'left-leg' : 'right-leg', leg, { panels, seams });
+  }
+  return { panels, seams };
+}
+
 export interface Preset {
   /** Also the name of its 3D picture, public/presets/<id>.webp, which scripts/preset_pictures.mjs makes. */
   id: string;
@@ -501,5 +559,6 @@ export const PRESETS: readonly Preset[] = [
   { id: 'sleeved-top', name: 'Long-Sleeved Top', create: createSleevedTop },
   { id: 'shirt', name: 'Shirt with Buttons', create: createButtonShirt },
   { id: 'skirt', name: 'Skirt with Zipper and Darts', create: createDartedSkirt, marks: ['darts'] },
+  { id: 'trousers', name: 'Trousers', create: createTrousers, marks: ['darts'] },
   { id: 'pillow', name: 'Pillow', create: createPillow, pressure: 10, hideBody: true },
 ];
