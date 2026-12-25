@@ -29,7 +29,7 @@ function rectangle(id: string, ...lines: InnerLine[]): PatternPanel {
 const seam = (panelA: string, edgeA: number, panelB: string, edgeB: number, more: Partial<Seam> = {}): Seam => ({
   id: newId('s'), panelA, edgeA, panelB, edgeB, reversed: true, ...more,
 });
-const gap = (a: Vec2, b: Vec2) => Math.hypot(a.x - b.x, a.y - b.y);
+const gap = (a: Vec2, b: Vec2) => Math.sqrt((a.x - b.x) ** 2 + (a.y - b.y) ** 2);
 const area = (panel: PatternPanel) => {
   const p = linePolygon(panel);
   return p.reduce((sum, a, i) => sum + (a.x * p[(i + 1) % p.length]!.y - p[(i + 1) % p.length]!.x * a.y) / 2, 0);
@@ -58,7 +58,12 @@ function pairs({ panels }: Garment, s: Seam, count: number): [Vec2, Vec2][] {
 function expectSameSeams(after: Garment & { before: Garment }, skip = 0): void {
   const all = (g: Garment, seams: Seam[], count: number) => seams.flatMap((s) => pairs(g, s, count));
   const now = after.seams.slice(0, after.seams.length - skip);
-  const away = (one: [Vec2, Vec2], among: [Vec2, Vec2][]) => Math.min(...among.map(([a, b]) => Math.max(gap(a, one[0]), gap(b, one[1]))));
+  // Millions of comparisons: a list for each, or Math.hypot, took over 5 s on CI.
+  const away = (one: [Vec2, Vec2], among: [Vec2, Vec2][]) => {
+    let least = Infinity;
+    for (const [a, b] of among) least = Math.min(least, Math.max(gap(a, one[0]), gap(b, one[1])));
+    return least;
+  };
   const [old, cutUp] = [all(after.before, after.before.seams, 5001), all(after, now, 5001)];
   for (const pair of all(after, now, 24)) expect(away(pair, old)).toBeLessThan(0.02);
   for (const pair of all(after.before, after.before.seams, 24)) expect(away(pair, cutUp)).toBeLessThan(0.02);
