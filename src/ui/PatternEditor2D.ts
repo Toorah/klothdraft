@@ -85,13 +85,14 @@ export interface EditorContext {
   group: number | null;
   draftPoints: number;
   canFinish: boolean;
-  /** `rolledUp` is null for a piece that cannot start rolled up. */
+  /** `rolledUp` is null for a piece that cannot start rolled up, `curved` for one that does or that has no curve. */
   piece: {
     id: string;
     name: string;
     linked: boolean;
     zone: PlacementZone;
     rolledUp: boolean | null;
+    curved: boolean | null;
     fabric: { name: string; color: string };
   } | null;
   /** Points are shown and can be changed. */
@@ -1620,6 +1621,7 @@ export class PatternEditor2D {
     const edge = this.pickedEdge();
     const marks = edge && panel?.points[edge.edgeIndex]?.edge;
     const sewnTo = panel && edge && this.sewnTo(panel, edge.edgeIndex);
+    const rolledUp = panel && canRollUp(panel, this.seams) ? !panel.unrolled : null;
     return {
       tool: this.tool,
       group: this.multiPiece ? this.chosenPanels().length : null,
@@ -1631,7 +1633,8 @@ export class PatternEditor2D {
             name: panel.name,
             linked: !!findTwin(this.panels, panel),
             zone: panel.placement.zone,
-            rolledUp: canRollUp(panel, this.seams) ? !panel.unrolled : null,
+            rolledUp,
+            curved: rolledUp || !(panel.placement.curvature > 0) ? null : !panel.placement.flat,
             fabric: {
               name: this.fabricsById.get(panel.fabricId)?.name ?? '',
               color: `rgb(${this.fabricRgb(panel).join(' ')})`,
@@ -4872,7 +4875,7 @@ export class PatternEditor2D {
     const ym = pt.y * 0.01;
     let x = xm;
     let z = 0;
-    if (p.curvature > 0) {
+    if (p.curvature > 0 && !p.flat) {
       const r = Math.max(p.curvature, Math.abs(xm) / 1.2, 1e-4);
       const theta = xm / r;
       x = r * Math.sin(theta);
@@ -4945,6 +4948,17 @@ export class PatternEditor2D {
     if (!panel) return;
     if (panel.unrolled) delete panel.unrolled;
     else panel.unrolled = true;
+    this.placePatches(this.sewnToAny([panel.id]));
+    this.emitChange(true);
+    this.requestRender();
+  }
+
+  /** Whether the selected piece starts with its curve around the body. */
+  public toggleCurved(): void {
+    const panel = this.getSelectedPanel();
+    if (!panel) return;
+    if (panel.placement.flat) delete panel.placement.flat;
+    else panel.placement.flat = true;
     this.placePatches(this.sewnToAny([panel.id]));
     this.emitChange(true);
     this.requestRender();

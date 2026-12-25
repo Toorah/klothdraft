@@ -1438,7 +1438,7 @@ async function main(): Promise<void> {
     const sel = project.panels.find((p) => p.id === project.selectedPanelId);
     if (!sel) return;
     pushUndoState();
-    const { position: { y }, shift } = sel.placement;
+    const { position: { y }, shift, flat } = sel.placement;
     if (zone === 'back') {
       sel.placement = { zone: 'back', position: { x: 0, y, z: -0.22 }, rotationY: Math.PI, curvature: 0.18 };
     } else if (zone === 'left') {
@@ -1451,6 +1451,7 @@ async function main(): Promise<void> {
       sel.placement = { zone: 'front', position: { x: 0, y, z: 0.22 }, rotationY: 0, curvature: 0.18 };
     }
     if (shift) sel.placement.shift = shift;
+    if (flat) sel.placement.flat = flat;
     syncUI();
     scheduleAutosave();
     rebuildSimulation(false);
@@ -1616,7 +1617,7 @@ async function main(): Promise<void> {
       clone.canvasOffset.x = Math.round((rightEdge + 12 - minX) * 10) / 10;
     }
 
-    const { shift } = clone.placement;
+    const { shift, flat } = clone.placement;
     // Flip Front <-> Back automatically so duplicating a front bodice gives a ready-to-sew back panel
     if (clone.placement.zone === 'front') {
       clone.placement = {
@@ -1634,6 +1635,7 @@ async function main(): Promise<void> {
       };
     }
     if (shift) clone.placement.shift = shift;
+    if (flat) clone.placement.flat = flat;
 
     project.panels.push(clone);
     project.selectedPanelId = clone.id;

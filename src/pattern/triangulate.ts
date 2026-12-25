@@ -1,5 +1,5 @@
 // Changed from upstream Atelier 3D: emits coloured seam lines and connectors; tilted placements;
-// darts are cut out and sewn shut; the mesh follows inner lines and leaves out holes; the print follows the grainline; stacked start layers; buttons and zippers; a piece sewn to itself starts rolled up, unless that is turned off; seams of several edges; halves of a cut piece start where it was;
+// darts are cut out and sewn shut; the mesh follows inner lines and leaves out holes; the print follows the grainline; stacked start layers; buttons and zippers; a piece sewn to itself starts rolled up, unless that is turned off; seams of several edges; halves of a cut piece start where it was; the curve can be turned off;
 // which way is out of a closed shape.
 // Pattern outline sampling, constrained Delaunay triangulation and garment
 // mesh assembly for the Atelier 3D solver.
@@ -691,7 +691,12 @@ function wrapAxis({ bends = [] }: PanelPlacement, radius: number, top: number): 
   };
 }
 
-/** How a piece, as put on the body, is wrapped at the start. */
+/** Whether a piece, as put on the body, starts without its curve. One that starts rolled up does not. */
+export function startsFlat(panel: PatternPanel, seams: Seam[]): boolean {
+  return !!panel.placement.flat && tubeSides(panel, seams).length === 0;
+}
+
+/** How a piece, as put on the body, is wrapped when its curve is on. */
 export function wrapOf(panel: PatternPanel, seams: Seam[], boundary = linePolygon(panel)): Wrap {
   if (panel.placement.wrap && !panel.unrolled) return panel.placement.wrap;
   return {
@@ -704,13 +709,14 @@ export function wrapOf(panel: PatternPanel, seams: Seam[], boundary = linePolygo
 function make3DMapper(panel: PatternPanel, seams: Seam[], boundary: Vec2[]): (p: Vec2) => Vec3 {
   const { placement } = panel;
   const { radius, top, sides } = wrapOf(panel, seams, boundary);
+  const flat = startsFlat(panel, seams);
   const axisAt = wrapAxis(placement, radius, top);
   const rotation = placementRotation(placement);
 
   return (p: Vec2): Vec3 => {
     const [xm, ym] = [p.x * 0.01, p.y * 0.01];
     let local: Triple = [xm, ym, 0];
-    if (radius > 0) {
+    if (radius > 0 && !flat) {
       const { middle, turn, radius: least } = axisAt(ym);
       const width = sides.length > 0 ? halfWidthAt(sides, ym) : 0;
       const r = width > 0 ? Math.max(tubeRadius(width), least) : radius;

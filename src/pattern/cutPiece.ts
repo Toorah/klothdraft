@@ -8,7 +8,7 @@ import { setLines } from './innerLines';
 import { dartShape, edgePath, nearestFraction, paramAt, pointOn } from './marks';
 import { findTwin, mirrorEdge, syncTwin } from './mirrorLink';
 import { edgeRun, mirrorRun, pathOf, placeOnRun, runCorners, setSeamSide } from './seamRuns';
-import { wrapOf } from './triangulate';
+import { startsFlat, wrapOf } from './triangulate';
 import { bodyPiece, turnPoints } from './turn';
 
 /** An end of the line this close to the outline is moved onto it (cm). */
@@ -318,6 +318,7 @@ export function cutPiece(
         placement: { ...whole.placement, position: { ...whole.placement.position } },
       };
       if (wraps[w]!.radius > 0) out.placement.wrap = { whole: whole.id, ...wraps[w]! };
+      if (!startsFlat(bodyPiece(whole), seams)) delete out.placement.flat;
       if (half !== kept) {
         out.id = newId('panel');
         out.name = partName(whole.name, named);
