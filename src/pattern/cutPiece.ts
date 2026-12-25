@@ -6,6 +6,7 @@ import { insertPoint } from './editEdges';
 import { inPolygon, linePolygon, side, touches } from './holes';
 import { setLines } from './innerLines';
 import { dartShape, edgePath, nearestFraction, paramAt, pointOn } from './marks';
+import { pleatFolds, pleatRoom } from './pleats';
 import { findTwin, mirrorEdge, syncTwin } from './mirrorLink';
 import { edgeRun, mirrorRun, pathOf, placeOnRun, runCorners, setSeamSide } from './seamRuns';
 import { startsFlat, wrapOf } from './triangulate';
@@ -113,15 +114,17 @@ function cutEnds(panel: PatternPanel, line: InnerLine): [OutlinePlace, OutlinePl
     if (other.cut ? touches(cut, path, true) : crosses(cut, other.closed ? [...path, path[0]!] : shortened(path))) return 'blocked';
   }
   for (const [edge, { edge: marks }] of outline.entries()) {
-    for (const [index, dart] of (marks?.darts ?? []).entries()) {
-      const path = edgePath(outline, edge);
+    if (!marks?.darts?.length && !marks?.pleats?.length) continue;
+    const path = edgePath(outline, edge);
+    const cutsBetween = (from: number, to: number) => [start, end].some(({ edge: e, at }) => {
+      const fraction = nearestFraction(path, at);
+      return e === edge && fraction > from + 1e-6 && fraction < to - 1e-6;
+    });
+    for (const [index, dart] of (marks.darts ?? []).entries()) {
       const { from, to, start: a, tip, end: b } = dartShape(path, dart, index);
-      const inOpening = [start, end].some(({ edge: e, at }) => {
-        const fraction = nearestFraction(path, at);
-        return e === edge && fraction > from + 1e-6 && fraction < to - 1e-6;
-      });
-      if (inOpening || crosses(cut, [a, tip, b])) return 'blocked';
+      if (cutsBetween(from, to) || crosses(cut, [a, tip, b])) return 'blocked';
     }
+    if (pleatFolds(path, marks).some((fold) => cutsBetween(...pleatRoom(fold)))) return 'blocked';
   }
 
   // The outline from the start of the cut to its end, and back along the cut.

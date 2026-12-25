@@ -1,4 +1,4 @@
-// Changed from upstream Atelier 3D: seam line pass; buttons, zippers, knots and pins.
+// Changed from upstream Atelier 3D: seam line pass; buttons, zippers, knots and pins; sharp folds are shaded with the normal of the face.
 // Atelier 3D — Studio PBR: Smooth-Shaded Cloth + Fit/Tension Heatmap
 // + GPU Linear-Blend-Skinned MakeHuman Avatar (soft shadowed studio lighting)
 
@@ -264,6 +264,8 @@ fn cloth_fs(in: ClothVSOut, @builtin(front_facing) is_front: bool) -> @location(
     let nl = length(in.world_norm);
     let safe_n = select(vec3<f32>(0.0, 0.0, 1.0), in.world_norm / max(nl, 1e-6), nl > 1e-6);
 
+    let across = cross(dpdx(in.world_pos), dpdy(in.world_pos));
+    let face = across / max(length(across), 1e-20);
     // Sample shadows before any non-uniform control flow (front_facing branch).
     let shadow = sample_shadow(in.world_pos, safe_n);
     let sh = mix(1.0, shadow, clamp(studio.key_dir.w, 0.0, 1.0));
@@ -274,6 +276,9 @@ fn cloth_fs(in: ClothVSOut, @builtin(front_facing) is_front: bool) -> @location(
     }
 
     let v = normalize(cam.eye_pos.xyz - in.world_pos);
+    // At a sharp fold the smooth normal is halfway between the two sides, so use that of the face there.
+    let face_n = select(-face, face, dot(face, v) >= 0.0);
+    n = normalize(mix(face_n, n, smoothstep(0.4, 0.8, dot(n, face_n))));
     let key = normalize(studio.key_dir.xyz);
     let fill = normalize(studio.fill_dir.xyz);
     let rim = normalize(studio.rim_dir.xyz);

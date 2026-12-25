@@ -1,6 +1,7 @@
 // Pieces are placed for a standard body. This moves them to start around a body of another size.
 import type { GarmentMeshData, PatternPanel } from '../types';
 import type { Triple } from '../pattern/placement';
+import { foldedShare } from '../pattern/pleats';
 import type { LoadedAvatarSdf } from './avatarLoader';
 import { distanceToBody } from './bodySdf';
 import type { ShapedBody } from './bodyShape';
@@ -14,7 +15,7 @@ const ABOVE_BUST = 0.22;
 /** Returns how far each piece was moved out of the body (m), by id. */
 export function startAround(mesh: GarmentMeshData, panels: readonly PatternPanel[], body: ShapedBody): Map<string, Triple> {
   followShoulders(mesh, panels, body.shoulderRise);
-  const moved = clearBody(mesh, body.sdf);
+  const moved = clearBody(mesh, panels, body.sdf);
   return new Map([...moved].map(([panel, by]) => [panels[panel]!.id, by]));
 }
 
@@ -48,7 +49,7 @@ function followShoulders(mesh: GarmentMeshData, panels: readonly PatternPanel[],
  * A piece facing the front, back or a side goes straight out until it is clear. All pieces that face the same way move
  * together, so that layers keep their order. Sleeves and other tubes face nowhere and stay, as do pieces lying down.
  */
-function clearBody({ positions, pinTargets, panelIds, facesU32, numFaces, numVerts }: GarmentMeshData, sdf: LoadedAvatarSdf): Map<number, Triple> {
+function clearBody({ positions, pinTargets, panelIds, facesU32, numFaces, numVerts }: GarmentMeshData, pieces: readonly PatternPanel[], sdf: LoadedAvatarSdf): Map<number, Triple> {
   const panels = new Map<number, { verts: number[]; normal: [number, number, number]; area: number; x: number; z: number }>();
   for (let i = 0; i < numVerts; i++) {
     let panel = panels.get(panelIds[i]!);
@@ -68,8 +69,10 @@ function clearBody({ positions, pinTargets, panelIds, facesU32, numFaces, numVer
   }
 
   const sides = new Map<string, { dx: number; dz: number; shift: number; verts: number[] }>();
-  for (const { verts, normal, area, x, z } of panels.values()) {
-    const [nx, ny, nz] = normal.map((value) => Math.abs(value) / area) as [number, number, number];
+  for (const [piece, { verts, normal, area, x, z }] of panels) {
+    // Folded, a piece with pleats has parts that face the other way.
+    const facing = area * foldedShare(pieces[piece]!);
+    const [nx, ny, nz] = normal.map((value) => Math.abs(value) / facing) as [number, number, number];
     if (Math.max(nx, nz) < 0.5 || ny > Math.max(nx, nz)) continue;
     // Out is away from the middle of the body, whichever side of the fabric faces it.
     const [dx, dz] = nx > nz ? [Math.sign(x), 0] : [0, Math.sign(z)];

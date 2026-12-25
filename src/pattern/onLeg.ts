@@ -1,7 +1,7 @@
 // Puts a piece on a leg of the mannequin, for trousers: around the leg, or in front of or behind it.
 import type { GarmentProject, PanelPlacement, PatternPanel, Seam, Vec2 } from '../types';
 import { edgePath } from './marks';
-import { aroundLimb, outlinePoints } from './onArm';
+import { aroundLimb, outlinePoints, reachTo } from './onArm';
 import type { Triple } from './placement';
 import { canRollUp, startRadius } from './triangulate';
 import { bodyOutline } from './turn';
@@ -103,9 +103,8 @@ export function keepLegsApart(panel: PatternPanel, seams: Seam[], [thigh]: Leg):
   if (placement.moved) return;
   const outward = placement.zone === 'left-leg' ? 1 : -1;
   const front = Math.sign(facing(placement));
-  const points = outlinePoints(panel);
-  const inner = Math.max(...points.map((p) => -outward * front * p.x)) * 0.01;
-  const radius = startRadius(panel, seams, Math.max(...points.map((p) => Math.abs(p.x))) * 0.01);
+  const inner = reachTo(panel, -outward * front) * 0.01;
+  const radius = startRadius(panel, seams, Math.max(reachTo(panel, 1), reachTo(panel, -1)) * 0.01);
   const reach = radius > 0 && !placement.flat ? radius * Math.sin(Math.min(inner / radius, Math.PI / 2)) : inner;
   placement.position.x = outward * Math.max(Math.abs(thigh[0]), reach + APART);
 }

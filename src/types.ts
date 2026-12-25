@@ -1,5 +1,5 @@
 // Changed from upstream Atelier 3D: handleType in PatternPoint; seamLines in GarmentMeshData; mirrorId and mirrorTurn in PatternPanel; rotationX, rotationZ, moved, turn and shift in PanelPlacement; SheetReference with joined pages;
-// sewing marks (Dart, EdgeMarks) and grain; InnerLine; closures (ButtonMark, zip and open in Seam, buttons and closureLines in GarmentMeshData); pressure; countA and countB in Seam; unrolled in PatternPanel; flat in PanelPlacement; wrap in PanelPlacement; layer groups, hidden, off and locked pieces.
+// sewing marks (Dart, Pleat, EdgeMarks) and grain; InnerLine; closures (ButtonMark, zip and open in Seam, buttons and closureLines in GarmentMeshData); pressure; countA and countB in Seam; unrolled in PatternPanel; flat in PanelPlacement; wrap in PanelPlacement; layer groups, hidden, off and locked pieces.
 // Shared domain contracts for Atelier 3D (OSS CLO 3D alternative powered by NeDO WebGPU)
 
 export interface Vec2 {
@@ -23,6 +23,25 @@ export interface Dart {
   tip: Vec2;
 }
 
+/** Pleats side by side, folded into an edge; see pattern/pleats.ts. */
+export interface Pleat {
+  /** Middle of the fabric they take, as a fraction of the edge length. */
+  at: number;
+  /** Two knife pleats that face apart (box) or each other (inverted). Otherwise a knife pleat. */
+  kind?: 'box' | 'inverted';
+  /** From an outer fold to the fold behind it (cm). A knife pleat takes twice as much fabric, the others four times. */
+  depth: number;
+  /** Depth at the other side of the piece (cm), if it is not the same there. */
+  bottom?: number;
+  count: number;
+  /** Between two pleats as worn (cm); at least `depth`, or twice that for box pleats. */
+  gap: number;
+  /** Knife pleats: folded towards the end of the edge instead of its start. */
+  flip?: true;
+  /** Creased along its whole length, down to the other side of the piece. Otherwise only held at the edge. */
+  pressed?: true;
+}
+
 /** Sewing marks on one edge; see pattern/marks.ts. */
 export interface EdgeMarks {
   /** Seam allowance in cm; undefined is DEFAULT_ALLOWANCE. */
@@ -30,6 +49,7 @@ export interface EdgeMarks {
   /** Fractions of the edge length. */
   notches?: number[];
   darts?: Dart[];
+  pleats?: Pleat[];
 }
 
 /** A vertex on a 2D pattern outline, with optional cubic Bezier control handles relative to (x, y). */
@@ -201,6 +221,7 @@ export interface GarmentMeshData {
   vertexMass: Float32Array;      // numVerts
   hingesU32: Uint32Array;        // max(numHinges,1) * 4 (h0, h1, h2, h3)
   hingeWeightF32: Float32Array;  // max(numHinges,1)
+  hingeRestF32: Float32Array;    // max(numHinges,1), the angle the cloth is pressed to (radians), 0 where it is flat
   rowPtr: Uint32Array;           // numVerts + 1
   neighbors: Uint32Array;        // CSR MeshGraph with self-loops
   vertElemPtr: Uint32Array;      // numVerts + 1

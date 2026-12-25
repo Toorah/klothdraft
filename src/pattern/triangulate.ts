@@ -1,5 +1,5 @@
 // Changed from upstream Atelier 3D: emits coloured seam lines and connectors; tilted placements;
-// darts are cut out and sewn shut; the mesh follows inner lines and leaves out holes; the print follows the grainline; stacked start layers; buttons, zippers, knots and pins; a piece sewn to itself starts rolled up, unless that is turned off; seams of several edges; halves of a cut piece start where it was; the curve can be turned off;
+// darts are cut out and sewn shut; pleats start folded and are held at their edge; the mesh follows inner lines and leaves out holes; the print follows the grainline; stacked start layers; buttons, zippers, knots and pins; a piece sewn to itself starts rolled up, unless that is turned off; seams of several edges; halves of a cut piece start where it was; the curve can be turned off;
 // which way is out of a closed shape; how far layers moved the pieces.
 // Pattern outline sampling, constrained Delaunay triangulation and garment
 // mesh assembly for the Atelier 3D solver.
@@ -15,8 +15,9 @@ import { dartSides, openHoles, linePolygon } from './holes';
 import { allPoints, edgeEnd, placeOf } from './innerLines';
 import { aroundAxis, multiply, NO_ROTATION, placementRotation, rotate, turnBetween, type Mat3, type Triple } from './placement';
 import { curvePoint, edgeCurve, type EdgeCurve } from './curve';
+import { foldPleats, lineAcross, pleatLean, pleatSpacing, type PleatFold, type PleatLine } from './pleats';
 import { closedShapes } from './pressure';
-import { edgePath, fractionAt, grainOf, pointOn, sewnDarts, toSewn, type DartShape, type EdgePath } from './marks';
+import { edgePath, fractionAt, grainOf, pointOn, takenOn, toSewn, type EdgePath } from './marks';
 import { separateStartLayers, type ButtonPair, type PlacedPiece } from './startLayers';
 import { bodyPiece, turnPoints } from './turn';
 import { edgeRun, pathOf, runCorners, runStretches, type Stretch } from './seamRuns';
@@ -36,7 +37,7 @@ interface EdgeRange {
   edgeIdx: number;
   start: number;
   count: number;
-  /** On an edge with darts, the outline points left once the darts are closed; on an inner line, the points along it. */
+  /** On an edge with darts or pleats, the outline points left once they are closed; on an inner line, the points along it. */
   sewn?: Array<{ local: number; at: number }>;
   /** Shares of the length that its points are at, if it was divided to match the other side of a seam. */
   shares?: number[];
@@ -45,12 +46,14 @@ interface EdgeRange {
 export interface SampledOutline {
   pts: Vec2[];
   edgeRanges: EdgeRange[];
-  /** Points on the two sides of a dart that are sewn together. */
+  /** Points on the two sides of a dart, or in the layers of a pleat, that are sewn together. */
   dartPairs: Array<[number, number]>;
   /** The holes, as point numbers in order. */
   holes: number[][];
   /** Points along the inner lines, numbered on from the outline points. */
   inner: Vec2[];
+  /** Lines of points across the piece from its pleats: the folds, which mesh edges have to follow, and columns between them. */
+  pleatLines: Array<{ locals: number[]; kind: PleatColumn['kind'] }>;
   /** Point number of each button, buttonhole and pin that is on the cloth, by id. */
   buttons: Map<string, number>;
 }
@@ -111,31 +114,85 @@ function approximateEdgeLength(curve: EdgeCurve): number {
   return length;
 }
 
-/** Sample an edge with darts, going down one side of each dart and up the other. */
-function sampleDartedEdge(
+/** A place on an edge with pleats from which a line of mesh points runs across the piece. */
+interface PleatColumn {
+  /** Fraction of the edge length. */
+  at: number;
+  kind: 'column' | 'fold' | 'pressed';
+  /** Spacing of the columns there (cm). */
+  spacing: number;
+}
+
+/** Sample an edge with darts, going down one side of each dart and up the other, and pleats, with points that meet when folded. */
+function sampleTakenEdge(
   path: EdgePath,
-  darts: DartShape[],
+  taken: ReturnType<typeof takenOn>,
   step: number,
   pts: Vec2[],
   dartPairs: Array<[number, number]>,
+  columns: PleatColumn[] = [],
 ): NonNullable<EdgeRange['sewn']> {
   const sewn: NonNullable<EdgeRange['sewn']> = [];
-  const addStretch = (from: number, to: number): void => {
-    const count = Math.max(1, Math.ceil(((to - from) * path.length) / step));
+  const divide = (from: number, to: number, spacing: number, fine: boolean): void => {
+    const count = Math.max(1, Math.ceil(((to - from) * path.length) / spacing - 1e-6));
     for (let k = 0; k < count; k += 1) {
       const at = from + ((to - from) * k) / count;
-      sewn.push({ local: pts.length, at: toSewn(darts, at) });
+      if (fine) columns.push({ at, kind: 'column', spacing });
+      sewn.push({ local: pts.length, at: toSewn(taken, at) });
       pts.push(pointOn(path, at).point);
     }
   };
+  /** The part between two pleats or other things, as fine as a pleat for a little way beside it. */
+  const addStretch = (from: number, to: number, before?: PleatFold, after?: PleatFold): void => {
+    const near = (pleat?: PleatFold) => (pleat ? (BESIDE_PLEAT * pleat.depth) / path.length : 0);
+    const fine = (pleat: PleatFold) => pleatSpacing(pleat, step);
+    const [first, last] = [from + near(before), to - near(after)];
+    if (first > last - 1e-6 && (before || after)) {
+      divide(from, to, Math.min(...[before, after].flatMap((pleat) => (pleat ? [fine(pleat)] : []))), true);
+      return;
+    }
+    if (before) divide(from, first, fine(before), true);
+    divide(first, last, step, false);
+    if (after) divide(last, to, fine(after), true);
+  };
   let reached = 0;
-  for (const { from, to, start, end, tip } of darts) {
-    if (from > reached + 1e-6) addStretch(reached, from);
+  let last: PleatFold | undefined;
+  for (const part of taken) {
+    const { from, to } = part;
+    if ('depth' in part) {
+      const half = (to - from) / 2;
+      const spacing = pleatSpacing(part, step);
+      const count = Math.max(1, Math.ceil(part.depth / spacing - 1e-6));
+      const cover = part.flip ? to + half : from - half;
+      if (!part.flip && cover > reached + 1e-6) addStretch(reached, cover, last, part);
+      if (part.flip && from > reached + 1e-6) addStretch(reached, from, last, part);
+      const first = pts.length;
+      const low = Math.min(from, cover);
+      // The outer fold is one layer from the end where the pleat is covered, the fold behind it two.
+      const [outer, behind] = part.flip ? [2 * count, count] : [count, 2 * count];
+      for (let k = 0; k < 3 * count; k += 1) {
+        const at = low + (half * k) / count;
+        if (at < from + 1e-9 || at > to - 1e-9) sewn.push({ local: pts.length, at: toSewn(taken, at) });
+        columns.push({ at, kind: k !== outer && k !== behind ? 'column' : part.pressed ? 'pressed' : 'fold', spacing });
+        pts.push(pointOn(path, at).point);
+      }
+      const towards = part.flip ? 1 : -1;
+      for (let k = 0; k <= count; k += 1) {
+        dartPairs.push([first + outer + towards * k, first + behind - towards * (count - k)]);
+        if (k > 0 && k < count) dartPairs.push([first + outer + towards * k, first + outer - towards * k]);
+      }
+      reached = Math.max(to, cover);
+      last = part;
+      continue;
+    }
+    const { start, end, tip } = part;
+    if (from > reached + 1e-6) addStretch(reached, from, last);
+    last = undefined;
     // Both sides get the same number of points, so that each point has its partner.
     const longest = Math.max(Math.hypot(tip.x - start.x, tip.y - start.y), Math.hypot(tip.x - end.x, tip.y - end.y));
     const count = Math.max(1, Math.ceil(longest / step));
     const first = pts.length;
-    sewn.push({ local: first, at: toSewn(darts, from) });
+    sewn.push({ local: first, at: toSewn(taken, from) });
     for (let k = 0; k < 2 * count; k += 1) {
       const side = k < count ? start : end;
       const down = k < count ? k / count : 2 - k / count;
@@ -144,7 +201,7 @@ function sampleDartedEdge(
     }
     reached = to;
   }
-  if (reached < 1 - 1e-6) addStretch(reached, 1);
+  if (reached < 1 - 1e-6) addStretch(reached, 1, last);
   sewn.push({ local: pts.length, at: 1 }); // the next edge starts here
   return sewn;
 }
@@ -162,10 +219,11 @@ export function samplePanelOutline(panel: PatternPanel, stepCm: number, stretche
   const pts: Vec2[] = [];
   const edgeRanges: EdgeRange[] = [];
   const dartPairs: Array<[number, number]> = [];
-  if (n < 3) return { pts, edgeRanges, dartPairs, inner: [], holes: [], buttons: new Map() };
+  if (n < 3) return { pts, edgeRanges, dartPairs, inner: [], pleatLines: [], holes: [], buttons: new Map() };
 
   const step = Math.max(Number.isFinite(stepCm) ? stepCm : 3, 0.05);
 
+  const across = linesAcross(panel, step);
   for (let edgeIdx = 0; edgeIdx < n; edgeIdx += 1) {
     const p = points[edgeIdx];
     const q = points[(edgeIdx + 1) % n];
@@ -175,36 +233,68 @@ export function samplePanelOutline(panel: PatternPanel, stepCm: number, stretche
     }
 
     const start = pts.length;
-    if (p.edge?.darts?.length) {
+    if (p.edge?.darts?.length || p.edge?.pleats?.length) {
       const path = edgePath(points, edgeIdx);
-      const sewn = sampleDartedEdge(path, sewnDarts(path, p.edge), step, pts, dartPairs);
+      const sewn = sampleTakenEdge(path, takenOn(path, p.edge), step, pts, dartPairs);
       edgeRanges.push({ edgeIdx, start, count: pts.length - start, sewn });
-      continue;
-    }
-
-    const parts = stretches?.get(edgeIdx);
-    if (parts) {
-      const path = edgePath(points, edgeIdx);
-      const shares = parts.flatMap(({ from, to, count }) => Array.from({ length: count }, (_, k) => from + ((to - from) * k) / count));
-      for (const at of shares) pts.push(pointOn(path, at).point);
-      edgeRanges.push({ edgeIdx, start, count: shares.length, shares: [...shares, 1] });
       continue;
     }
 
     const curve = edgeCurve(p, q);
     const count = Math.max(1, Math.ceil(approximateEdgeLength(curve) / step));
+    const parts = stretches?.get(edgeIdx);
+    const ends = across.filter((line) => line.edge === edgeIdx);
+    if (parts || ends.length > 0) {
+      const path = edgePath(points, edgeIdx);
+      let shares =
+        parts?.flatMap(({ from, to, count: n }) => Array.from({ length: n }, (_, k) => from + ((to - from) * k) / n)) ??
+        Array.from({ length: count }, (_, k) => fractionAt(path, k / count));
+      if (ends.length > 0) {
+        // A line from a pleat ends at a point of its own, in place of those close to it.
+        const room = (cm: number) => (LINE_ROOM * cm) / path.length;
+        const own = ends.filter(({ at, spacing }) => at > room(spacing) && at < 1 - room(spacing)).map(({ at }) => at);
+        shares = [...shares.filter((at) => at === 0 || own.every((end) => Math.abs(end - at) > room(step))), ...own].sort((a, b) => a - b);
+      }
+      for (const at of shares) pts.push(pointOn(path, at).point);
+      edgeRanges.push({ edgeIdx, start, count: shares.length, shares: [...shares, 1] });
+      continue;
+    }
+
     for (let j = 0; j < count; j += 1) pts.push(curvePoint(curve, j / count));
     edgeRanges.push({ edgeIdx, start, count });
   }
 
   // The end of the last edge is the first point.
   for (const { sewn } of edgeRanges) for (const s of sewn ?? []) s.local %= pts.length;
+  for (const pair of dartPairs) pair[1] %= pts.length;
 
-  return { pts, edgeRanges, dartPairs, ...sampleInnerLines(panel, step, pts, edgeRanges, dartPairs) };
+  return { pts, edgeRanges, dartPairs, ...sampleInnerLines(panel, step, pts, edgeRanges, dartPairs, across) };
 }
 
 /** Closer than this share of the mesh spacing, a point of an inner line shares a corner with what is there. */
 const SHARE_CORNER = 0.2;
+/** Closer than this share of the mesh spacing to a line from a pleat, an outline point makes way for the end of the line. */
+const LINE_ROOM = 0.35;
+/** How far beside a pleat the mesh is as fine as in it, in depths of the pleat. */
+const BESIDE_PLEAT = 1;
+
+/** The lines of mesh points that run across a piece from its pleats. */
+function linesAcross(panel: PatternPanel, step: number): Array<PleatLine & PleatColumn> {
+  const { points } = panel;
+  return points.flatMap(({ edge }, i) => {
+    if (!edge?.pleats?.length) return [];
+    const path = edgePath(points, i);
+    const columns: PleatColumn[] = [];
+    sampleTakenEdge(path, takenOn(path, edge), step, [], [], columns);
+    const lean = pleatLean(panel, i);
+    return columns.flatMap((column) => {
+      const line = lineAcross(panel, i, column.at, lean(column.at));
+      // Columns from two edges opposite each other would be in each other's way.
+      if (!line || (column.kind === 'column' && line.edge < i && points[line.edge]!.edge?.pleats?.length)) return [];
+      return [{ ...column, ...line }];
+    });
+  });
+}
 
 /** Sample the inner lines and buttons, and add their edges to `edgeRanges` and `dartPairs`. */
 function sampleInnerLines(
@@ -213,10 +303,11 @@ function sampleInnerLines(
   pts: Vec2[],
   edgeRanges: EdgeRange[],
   dartPairs: Array<[number, number]>,
-): Pick<SampledOutline, 'inner' | 'holes' | 'buttons'> {
+  across: Array<PleatLine & PleatColumn>,
+): Pick<SampledOutline, 'inner' | 'holes' | 'pleatLines' | 'buttons'> {
   const inner: Vec2[] = [];
   const open = openHoles(panel, pts);
-  const near = SHARE_CORNER * step;
+  const near = SHARE_CORNER * Math.min(step, ...across.map((line) => line.spacing));
   // Outline points that must stay: corners and everything on an edge with darts.
   const fixed = new Set([...edgeRanges.flatMap((r) => [r.start, ...(r.sewn ?? []).map((s) => s.local)]), ...dartPairs.flat()]);
 
@@ -297,17 +388,77 @@ function sampleInnerLines(
     }
     edgeRanges[edgeIdx] = { edgeIdx, start: sewn[0]?.local ?? 0, count: Math.max(0, sewn.length - 1), sewn };
   }
+  const pleatLines = across.map(({ points: [a, b], inward, kind }) => {
+    const length = (b.x - a.x) * inward.x + (b.y - a.y) * inward.y;
+    const [dx, dy] = [(b.x - a.x) / length, (b.y - a.y) / length];
+    // At the same heights on every line, so that the mesh runs straight across from one to the next.
+    const from = a.x * inward.x + a.y * inward.y;
+    const locals: number[] = [];
+    for (let at = step * Math.ceil(from / step + 0.5); at < from + length - 0.5 * step; at += step) {
+      const local = cornerAt({ x: a.x + dx * (at - from), y: a.y + dy * (at - from) });
+      if (local === null) break; // a hole
+      locals.push(local);
+    }
+    return { kind, locals: [onOutline(a), ...locals, onOutline(b)].filter((local, i, all) => local !== all[i - 1]) };
+  });
   const buttons = new Map<string, number>();
   for (const { id, at } of panel.buttons ?? []) {
     const local = cornerAt(at);
     if (local !== null) buttons.set(id, local);
   }
-  return { inner, holes, buttons };
+  return { inner, holes, pleatLines, buttons };
 }
 
-/** Outline points along an edge, from corner to corner and without the sides of its darts. */
+/** Outline points along an edge, from corner to corner and without its darts and pleats. */
 function edgePoints({ start, count, sewn }: EdgeRange, boundaryCount: number): number[] {
   return sewn?.map((s) => s.local) ?? Array.from({ length: count + 1 }, (_, k) => (start + k) % boundaryCount);
+}
+
+/** The range with the place of each point, if they are not evenly spaced. */
+function withPlaces(range: EdgeRange, boundaryCount: number): EdgeRange {
+  const { sewn, shares } = range;
+  return sewn || !shares ? range : { ...range, sewn: edgePoints(range, boundaryCount).map((local, k) => ({ local, at: shares[k]! })) };
+}
+
+/**
+ * Divide what is sewn to pleats where the mesh of the pleated side has its points, which are not evenly spaced.
+ * Otherwise some points are sewn to two others, and a waistband puckers.
+ */
+function divideAlongPleats(panels: PatternPanel[], seams: Seam[], step: number, stretches: Map<string, Map<number, Stretch[]>>): void {
+  for (const seam of seams) {
+    const [a, b] = [seam.panelA, seam.panelB].map((id) => panels.find((p) => p.id === id));
+    if (!a || !b) continue;
+    const sides = [{ panel: a, run: edgeRun(a, seam.edgeA, seam.countA) }, { panel: b, run: edgeRun(b, seam.edgeB, seam.countB) }];
+    const marksOf = ({ panel, run }: (typeof sides)[number]) => run.map((edge) => panel.points[edge]?.edge);
+    const own = sides.findIndex((side) => marksOf(side).some((marks) => marks?.pleats?.length));
+    if (own < 0) continue;
+    const [side, other] = [sides[own]!, sides[1 - own]!];
+    if (other.run.some((edge) => edge >= other.panel.points.length)) continue;
+    if (marksOf(other).some((marks) => marks?.pleats?.length || marks?.darts?.length)) continue;
+
+    const corners = runCorners(side.panel, side.run);
+    const shares = side.run.flatMap((edge, i) => {
+      const path = pathOf(side.panel, edge);
+      const marks = side.panel.points[edge]?.edge;
+      let places: number[];
+      if (marks?.pleats?.length || marks?.darts?.length) places = sampleTakenEdge(path, takenOn(path, marks), step, [], []).map(({ at }) => at);
+      else {
+        const parts = stretches.get(side.panel.id)?.get(edge) ?? [{ from: 0, to: 1, count: Math.max(1, Math.ceil(path.length / step)) }];
+        stretches.get(side.panel.id)?.set(edge, parts);
+        places = parts.flatMap(({ from, to, count }) => Array.from({ length: count + 1 }, (_, k) => from + ((to - from) * k) / count));
+      }
+      return places.map((at) => corners[i]! + (corners[i + 1]! - corners[i]!) * at);
+    });
+    const there = shares.map((at) => (seam.reversed ? 1 - at : at)).sort((p, q) => p - q);
+    const otherCorners = runCorners(other.panel, other.run);
+    other.run.forEach((edge, i) => {
+      const [from, to] = [otherCorners[i]!, otherCorners[i + 1]!];
+      const near = (0.25 * step) / pathOf(other.panel, edge).length;
+      const inside = there.map((at) => (at - from) / (to - from || 1)).filter((at, k, all) => at > near && at < 1 - near && at - (all[k - 1] ?? -1) > 1e-6);
+      const ends = [0, ...inside, 1];
+      stretches.get(other.panel.id)!.set(edge, ends.slice(1).map((end, k) => ({ from: ends[k]!, to: end, count: 1 })));
+    });
+  }
 }
 
 /** Several edges of a piece as one, with the place of each point as a share of their whole sewn length. */
@@ -699,10 +850,12 @@ export function startsFlat(panel: PatternPanel, seams: Seam[]): boolean {
 /** How a piece, as put on the body, is wrapped when its curve is on. */
 export function wrapOf(panel: PatternPanel, seams: Seam[], boundary = linePolygon(panel)): Wrap {
   if (panel.placement.wrap && !panel.unrolled) return panel.placement.wrap;
+  const fold = foldPleats(panel);
+  const folded = boundary.map(fold);
   return {
-    radius: startRadius(panel, seams, Math.max(...boundary.map((p) => Math.abs(p.x))) * 0.01),
-    top: Math.max(...boundary.map((p) => p.y)) * 0.01,
-    sides: tubeSides(panel, seams),
+    radius: startRadius(panel, seams, Math.max(...folded.map((p) => Math.abs(p.x))) * 0.01),
+    top: Math.max(...folded.map((p) => p.y)) * 0.01,
+    sides: tubeSides(panel, seams).map((side) => side.map(fold).map(({ x, y }) => ({ x, y }))),
   };
 }
 
@@ -712,16 +865,18 @@ function make3DMapper(panel: PatternPanel, seams: Seam[], boundary: Vec2[]): (p:
   const flat = startsFlat(panel, seams);
   const axisAt = wrapAxis(placement, radius, top);
   const rotation = placementRotation(placement);
+  const fold = foldPleats(panel);
 
   return (p: Vec2): Vec3 => {
-    const [xm, ym] = [p.x * 0.01, p.y * 0.01];
-    let local: Triple = [xm, ym, 0];
+    const { x, y, lift } = fold(p);
+    const [xm, ym] = [x * 0.01, y * 0.01];
+    let local: Triple = [xm, ym, lift];
     if (radius > 0 && !flat) {
       const { middle, turn, radius: least } = axisAt(ym);
       const width = sides.length > 0 ? halfWidthAt(sides, ym) : 0;
       const r = width > 0 ? Math.max(tubeRadius(width), least) : radius;
       const theta = width > 0 ? (xm / width) * TUBE_HALF_ANGLE : xm / radius;
-      const out = rotate(turn, [r * Math.sin(theta), 0, r * Math.cos(theta)]);
+      const out = rotate(turn, [(r + lift) * Math.sin(theta), 0, (r + lift) * Math.cos(theta)]);
       local = [middle[0] + out[0], middle[1] + out[1], middle[2] + out[2]];
     }
     const r = rotate(rotation, local);
@@ -748,6 +903,28 @@ function fabricFor(panel: PatternPanel, fabrics: FabricPreset[], byId: Map<strin
 /* Mesh assembly                                                       */
 /* ------------------------------------------------------------------ */
 
+/**
+ * How far a pressed fold is closed (radians), and how much stiffer it is than the fabric beside it.
+ * Closed further, the crease works against the gap between cloth layers, and stiffer the solver no longer settles.
+ */
+const CREASE_ANGLE = 0.8 * Math.PI;
+const CREASE_STIFFNESS = 5;
+
+const hingeKey = (u: number, v: number): string => (u < v ? `${u}:${v}` : `${v}:${u}`);
+
+/** Angle between two faces that share the edge u-v, as in bending_gradient (physics.wgsl): 0 is flat. */
+function hingeAngle(positions: number[], opp0: number, opp1: number, u: number, v: number): number {
+  const at = (i: number): Triple => [positions[i * 4]!, positions[i * 4 + 1]!, positions[i * 4 + 2]!];
+  const sub = (a: Triple, b: Triple): Triple => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+  const cross = (a: Triple, b: Triple): Triple => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+  const dot = (a: Triple, b: Triple) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+  const [x0, x1, x2, x3] = [at(opp0), at(opp1), at(u), at(v)];
+  const first = cross(sub(x2, x0), sub(x3, x0));
+  const second = cross(sub(x3, x1), sub(x2, x1));
+  const edge = sub(x3, x2);
+  return Math.atan2(dot(edge, cross(first, second)) / (Math.hypot(...edge) || 1), dot(first, second));
+}
+
 function emptyMesh(): GarmentMeshData {
   return {
     numVerts: 0,
@@ -766,6 +943,7 @@ function emptyMesh(): GarmentMeshData {
     vertexMass: new Float32Array(0),
     hingesU32: new Uint32Array(4),
     hingeWeightF32: new Float32Array(1),
+    hingeRestF32: new Float32Array(1),
     rowPtr: new Uint32Array(1),
     neighbors: new Uint32Array(0),
     vertElemPtr: new Uint32Array(1),
@@ -832,8 +1010,11 @@ export function buildGarmentMesh(
   const faceMuValues: number[] = [];
   const faceBulkValues: number[] = [];
   const faceSlopeValues: number[] = [];
+  /** Mesh edges along pressed folds. */
+  const creases = new Set<string>();
 
   const stretches = runStretches(panels, seams, step);
+  divideAlongPleats(panels, seams, step, stretches);
   for (let panelIndex = 0; panelIndex < panels.length; panelIndex += 1) {
     const source = panels[panelIndex];
     if (!source || source.points.length < 3) continue;
@@ -889,6 +1070,7 @@ export function buildGarmentMesh(
     const innerEdges = sampled.edgeRanges.slice(panel.points.length).flatMap(({ sewn = [] }) =>
       sewn.slice(1).map((s, k): [Vec2, Vec2] => [localPoints[sewn[k]!.local]!, localPoints[s.local]!]),
     );
+    for (const { locals } of sampled.pleatLines) locals.slice(1).forEach((local, k) => innerEdges.push([localPoints[locals[k]!]!, localPoints[local]!]));
     // Room around buttons too, so that they keep a corner of their own.
     for (const local of sampled.buttons.values()) innerEdges.push([localPoints[local]!, localPoints[local]!]);
     const holes = sampled.holes.map((hole) => hole.map((local) => localPoints[local]!));
@@ -898,6 +1080,13 @@ export function buildGarmentMesh(
     const rawTriangles = delaunay(localPoints);
     for (const hole of sampled.holes) {
       hole.forEach((local, k) => forceEdge(localPoints, rawTriangles, local, hole[(k + 1) % hole.length]!));
+    }
+    for (const { locals, kind } of sampled.pleatLines) {
+      if (kind === 'column') continue;
+      locals.slice(1).forEach((local, k) => {
+        forceEdge(localPoints, rawTriangles, locals[k]!, local);
+        if (kind === 'pressed') creases.add(hingeKey(globalStart + locals[k]!, globalStart + local));
+      });
     }
     const firstFace = faceValues.length;
 
@@ -1030,8 +1219,11 @@ export function buildGarmentMesh(
     const infoB = panelInfoByPanelId.get(seam.panelB);
     if (!infoA || !infoB) continue;
     const several = Math.max(seam.countA ?? 1, seam.countB ?? 1) > 1;
-    const rangeOf = (info: PanelInfo, first: number, count?: number): EdgeRange | undefined =>
-      several ? joinRanges(info.panel, edgeRun(info.panel, first, count), info) : info.edgeRanges[first];
+    const rangeOf = (info: PanelInfo, first: number, count?: number): EdgeRange | undefined => {
+      if (several) return joinRanges(info.panel, edgeRun(info.panel, first, count), info);
+      const range = info.edgeRanges[first];
+      return range && withPlaces(range, info.boundaryCount);
+    };
     const rangeA = rangeOf(infoA, seam.edgeA, seam.countA);
     const rangeB = rangeOf(infoB, seam.edgeB, seam.countB);
     if (!rangeA || !rangeB || rangeA.count <= 0 || rangeB.count <= 0) continue;
@@ -1124,7 +1316,7 @@ export function buildGarmentMesh(
     if (a === undefined || b === undefined || c === undefined) continue;
 
     const record = (u: number, v: number, opp: number): void => {
-      const key = u < v ? `${u}:${v}` : `${v}:${u}`;
+      const key = hingeKey(u, v);
       const existing = hingeMap.get(key);
       if (!existing) {
         hingeMap.set(key, {
@@ -1145,7 +1337,8 @@ export function buildGarmentMesh(
 
   const hingeValues: number[] = [];
   const hingeWeights: number[] = [];
-  for (const record of hingeMap.values()) {
+  const hingeRests: number[] = [];
+  for (const [key, record] of hingeMap) {
     if (record.opp1 === undefined) continue;
     hingeValues.push(record.opp0, record.opp1, record.u, record.v);
     const fabric = panelFabric[facePanelValues[record.face0] ?? 0] ?? FALLBACK_FABRIC;
@@ -1166,7 +1359,10 @@ export function buildGarmentMesh(
     ) {
       restLength = Math.hypot(vx - ux, vy - uy, vz - uz);
     }
-    hingeWeights.push(fabric.edgeKe * restLength);
+    const crease = creases.has(key);
+    // The piece starts folded, which tells which way the crease goes.
+    hingeRests.push(crease ? Math.sign(hingeAngle(positionValues, record.opp0, record.opp1, record.u, record.v)) * CREASE_ANGLE : 0);
+    hingeWeights.push(fabric.edgeKe * restLength * (crease ? CREASE_STIFFNESS : 1));
   }
   const numHinges = hingeWeights.length;
 
@@ -1359,6 +1555,8 @@ export function buildGarmentMesh(
   for (let i = 0; i < numHinges * 4; i += 1) hingesU32[i] = hingeValues[i] ?? 0;
   const hingeWeightF32 = new Float32Array(Math.max(numHinges, 1));
   for (let h = 0; h < numHinges; h += 1) hingeWeightF32[h] = hingeWeights[h] ?? 0;
+  const hingeRestF32 = new Float32Array(Math.max(numHinges, 1));
+  hingeRestF32.set(hingeRests);
 
   const stitchesU32 = new Uint32Array(Math.max(numStitches, 1) * 2);
   for (let i = 0; i < numStitches * 2; i += 1) stitchesU32[i] = stitchValues[i] ?? 0;
@@ -1380,6 +1578,7 @@ export function buildGarmentMesh(
     vertexMass,
     hingesU32,
     hingeWeightF32,
+    hingeRestF32,
     rowPtr,
     neighbors,
     vertElemPtr,

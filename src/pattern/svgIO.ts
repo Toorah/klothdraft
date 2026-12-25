@@ -7,7 +7,7 @@
 // Units: internal pattern space is centimetres with +Y up.  SVG is +Y down, so
 // the importer flips Y while scaling to centimetres.
 
-// Changed from upstream Atelier 3D: exports each piece's own seam allowance, darts, notches and grainline;
+// Changed from upstream Atelier 3D: exports each piece's own seam allowance, darts, pleats, notches and grainline;
 // curves with a single handle export as drawn.
 import type { PatternPanel, PatternPoint, Vec2 } from '../types';
 import { edgeCurve } from './curve';

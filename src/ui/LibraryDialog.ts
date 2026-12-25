@@ -35,7 +35,7 @@ function patternPicture(panels: PatternPanel[]): SVGSVGElement {
   for (const panel of panels) {
     const { x, y } = panel.canvasOffset;
     add(panelOutlinePath(panel));
-    for (const { points } of [...innerLinePaths(panel), ...markLines(panel, new Set(['darts']))]) {
+    for (const { points } of [...innerLinePaths(panel), ...markLines(panel, new Set(['darts', 'pleats']))]) {
       add(`M ${points.map((p) => `${p.x + x} ${-(p.y + y)}`).join(' L ')}`, 'inner');
     }
   }

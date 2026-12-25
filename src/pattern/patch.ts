@@ -1,7 +1,8 @@
 // Starts a piece that is sewn onto inner lines, such as a pocket, on top of those lines. From anywhere else its seams
 // would drag the cloth below along.
 import type { PatternPanel, Seam, Vec2 } from '../types';
-import { edgePath } from './marks';
+import { linePolygon } from './holes';
+import { foldPleats } from './pleats';
 import { alongRun, edgeRun } from './seamRuns';
 import { startRadius, startsFlat, wrapOf } from './triangulate';
 import { bodyPiece } from './turn';
@@ -24,13 +25,14 @@ export function placeOnLines(panels: PatternPanel[], seams: Seam[], id: string):
   const from: Vec2[] = [];
   const to: Vec2[] = [];
   const onBody = bodyPiece(base);
+  const fold = foldPleats(onBody);
   for (const { edge, count = 1, baseEdge, baseCount = 1, reversed } of sewn) {
     const [run, baseRun] = [edgeRun(patch, edge, count), edgeRun(onBody, baseEdge, baseCount)];
     if (run.length === 0 || baseRun.length === 0) continue;
     // One edge on each side is placed by its ends, several also by points in between.
     const places = Math.max(count, baseCount) === 1 ? 2 : 13;
     const source = alongRun(patch, run, places);
-    const target = alongRun(onBody, baseRun, places);
+    const target = alongRun(onBody, baseRun, places).map(fold);
     from.push(...source);
     to.push(...(reversed ? target.reverse() : target));
   }
@@ -53,7 +55,7 @@ export function placeOnLines(panels: PatternPanel[], seams: Seam[], id: string):
   const { placement } = base;
   // The same tube as the piece below, also where this piece reaches past it.
   const wrap = wrapOf(onBody, seams);
-  const reach = Math.max(...onBody.points.flatMap((_, i) => edgePath(onBody.points, i).points.map((p) => Math.abs(p.x))));
+  const reach = Math.max(...linePolygon(onBody).map((p) => Math.abs(fold(p).x)));
   patch.placement = {
     ...placement,
     ...(wrap.radius > 0 && { wrap: { ...wrap, whole: undefined } }),

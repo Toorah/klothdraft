@@ -1,7 +1,7 @@
 // 1:1 Physical Scale Pattern PDF Exporter (Tiled US Letter / A4 & Single-Sheet A0 Plotter)
 // Pure TypeScript PDF 1.4 vector generator — zero external dependencies, exact 1 cm = 72/2.54 pt.
 
-// Changed from upstream Atelier 3D: draws each piece's own seam allowance, darts, notches and grainline, and lines inside it;
+// Changed from upstream Atelier 3D: draws each piece's own seam allowance, darts, pleats, notches and grainline, and lines inside it;
 // curves with a single handle print as drawn; pages can overlap.
 import type { PatternPanel } from '../types';
 import { edgeCurve } from './curve';

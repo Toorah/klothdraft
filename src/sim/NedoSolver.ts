@@ -222,7 +222,9 @@ export class NedoSolver {
     this.faceMatBuf = this._buf(faceMat, S);
 
     this.hingesBuf = this._buf(mesh.hingesU32, S);
-    this.hingeWeightBuf = this._buf(mesh.hingeWeightF32, S);
+    const hingeRest = new Float32Array(mesh.hingeWeightF32.length * 2);
+    mesh.hingeWeightF32.forEach((weight, h) => hingeRest.set([weight, mesh.hingeRestF32[h]!], h * 2));
+    this.hingeWeightBuf = this._buf(hingeRest, S);
     this.stitchesBuf = this._buf(mesh.stitchesU32, S);
     this.vertElemPtrBuf = this._buf(mesh.vertElemPtr, S);
     this.vertElemSlotsBuf = this._buf(mesh.vertElemSlots, S);

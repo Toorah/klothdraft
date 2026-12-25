@@ -2,7 +2,7 @@
 // two edges can be sewn to one.
 import type { PatternPanel, Seam, Vec2 } from '../types';
 import { allPoints, edgeEnd } from './innerLines';
-import { edgePath, fromSewn, paramAt, pointOn, sewnDarts, sewnLength, type EdgePath } from './marks';
+import { edgePath, fromSewn, paramAt, pointOn, sewnLength, takenOn, type EdgePath } from './marks';
 import { mirrorEdge } from './mirrorLink';
 
 /** The edges of a row of `count` that starts with `first`. It goes on past the last point of a closed line, once around at most. */
@@ -50,7 +50,7 @@ export function mirrorRun(first: number, count = 1, points: number): number {
 export const pathOf = (panel: PatternPanel, edge: number): EdgePath =>
   edgePath(allPoints(panel), edge, edgeEnd(panel, edge)!);
 
-/** Where the edges of a row begin and end, as shares of its length with darts closed: 0 first and 1 last. */
+/** Where the edges of a row begin and end, as shares of its length with darts and pleats closed: 0 first and 1 last. */
 export function runCorners(panel: PatternPanel, run: number[]): number[] {
   const corners = [0];
   for (const edge of run) {
@@ -66,8 +66,8 @@ export function placeOnRun(panel: PatternPanel, run: number[], share: number): {
   const i = Math.max(0, corners.findIndex((c) => c >= share) - 1);
   const edge = run[i]!;
   const path = pathOf(panel, edge);
-  const darts = edge < panel.points.length ? sewnDarts(path, panel.points[edge]!.edge) : [];
-  const at = fromSewn(darts, (share - corners[i]!) / (corners[i + 1]! - corners[i]! || 1));
+  const taken = edge < panel.points.length ? takenOn(path, panel.points[edge]!.edge) : [];
+  const at = fromSewn(taken, (share - corners[i]!) / (corners[i + 1]! - corners[i]! || 1));
   return { edge, at, t: paramAt(path, at) };
 }
 
