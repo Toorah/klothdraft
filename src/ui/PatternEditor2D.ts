@@ -26,6 +26,7 @@ import { cutPiece, cutProblem, type CutProblem } from '../pattern/cutPiece';
 import { placeOnLines } from '../pattern/patch';
 import { findTwin, mirrorEdge, mirrorPoints, placeTwin, syncTwin } from '../pattern/mirrorLink';
 import { moveHandle, pointType, releaseSymmetric, setPointType, type PointType } from '../pattern/pointType';
+import { keepLegsApart, type Leg } from '../pattern/onLeg';
 import { bodyPiece, levelTurn, recenterPanel, turnPoints } from '../pattern/turn';
 import { closestCurve, curvesThrough, largestMiss, MISS_WARNING, replaceEdge, sampleIndex } from '../pattern/curveThrough';
 import type { Cubic } from '../pattern/curveFit';
@@ -65,6 +66,8 @@ export interface PatternEditorCallbacks {
   onSelectPanel(panelId: string | null): void;
   /** `needsRemesh` is 'closures' if a closure was opened or closed and nothing else changed. */
   onChange(panels: PatternPanel[], seams: Seam[], needsRemesh: boolean | 'closures'): void;
+  /** The leg of the mannequin that a place on the body belongs to, if any. */
+  legOf(zone: PlacementZone): Leg | null;
   /** Called after every redraw with what is picked now. */
   onContext(context: EditorContext): void;
   /** A finger tapped the canvas while fingers only move the view. */
@@ -4959,6 +4962,8 @@ export class PatternEditor2D {
     if (!panel) return;
     if (panel.placement.flat) delete panel.placement.flat;
     else panel.placement.flat = true;
+    const leg = this.callbacks.legOf(panel.placement.zone);
+    if (leg) keepLegsApart(panel, this.seams, leg);
     this.placePatches(this.sewnToAny([panel.id]));
     this.emitChange(true);
     this.requestRender();

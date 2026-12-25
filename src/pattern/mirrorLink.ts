@@ -38,6 +38,8 @@ const OPPOSITE: Partial<Record<PlacementZone, PlacementZone>> = {
   right: 'left',
   'left-arm': 'right-arm',
   'right-arm': 'left-arm',
+  'left-leg': 'right-leg',
+  'right-leg': 'left-leg',
 };
 
 /** Reflect a 3D placement across the body's centre plane. */
@@ -58,13 +60,13 @@ export function mirrorPlacement(placement: PanelPlacement): PanelPlacement {
 
 /**
  * Give a new `twin` the mirrored 3D placement of `panel`. A front or back piece sitting on the centre
- * line is first moved aside, because its twin would otherwise start in exactly the same place.
+ * line, not on a leg, is first moved aside, because its twin would otherwise start in exactly the same place.
  */
 export function placeTwin(panel: PatternPanel, twin: PatternPanel): void {
   const { placement } = panel;
   const xs = bodyOutline(panel).map((p) => p.x * 0.01);
   const facing = Math.cos(placement.rotationY);
-  if (Math.abs(facing) > 0.5 && Math.abs(placement.position.x) < (Math.max(...xs) - Math.min(...xs)) / 2) {
+  if (!OPPOSITE[placement.zone] && Math.abs(facing) > 0.5 && Math.abs(placement.position.x) < (Math.max(...xs) - Math.min(...xs)) / 2) {
     // The piece's right-hand edge ends up 1 cm from the centre line, as in the 2D layout.
     const x = -Math.sign(facing) * (Math.max(...xs) + 0.01);
     panel.placement = { ...placement, position: { ...placement.position, x } };

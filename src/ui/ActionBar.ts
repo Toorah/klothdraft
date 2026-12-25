@@ -37,6 +37,8 @@ const ZONES: ReadonlyArray<[PlacementZone, string]> = [
   ['right', 'Right'],
   ['left-arm', 'Left arm'],
   ['right-arm', 'Right arm'],
+  ['left-leg', 'Left leg'],
+  ['right-leg', 'Right leg'],
 ];
 
 const POINT_TYPES: ReadonlyArray<[PointType, string, string]> = [

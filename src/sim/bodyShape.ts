@@ -1,6 +1,7 @@
 // Gives a mannequin the sizes that were typed. The sizes are measured on the 3D body itself, as with a tape, and the
 // shape is corrected until they match. The collision field is made from the same body, so cloth lies on what is shown.
 import type { Arm } from '../pattern/onArm';
+import type { Leg } from '../pattern/onLeg';
 import type { Triple } from '../pattern/placement';
 import type { AvatarMeasurements } from '../types';
 import { getDefaultMeasurements, measurementLimits, type AvatarGender, type FullMeasurements, type MeasurementKey } from './avatar';
@@ -40,6 +41,8 @@ export interface ShapedBody {
   sizes: FullMeasurements;
   /** The arms in the standing pose. */
   arms: Record<'left-arm' | 'right-arm', Arm>;
+  /** The legs in the standing pose, from the height of the crotch. */
+  legs: Record<'left-leg' | 'right-leg', Leg>;
   /** How much higher the shoulders are than those of the standard body (m). */
   shoulderRise: number;
   /** Made when it is first asked for, because that takes much longer than the shape. */
@@ -73,6 +76,7 @@ interface BodyBase {
   /** The vertex at the tip of the left shoulder. */
   shoulderTip: number;
   arms: Arm[];
+  leg: Leg;
   nape: number;
   top: number;
   floor: number;
@@ -124,6 +128,7 @@ function readBase(avatar: LoadedAvatar): BodyBase {
 
   const head = (name: string) => rig.bones.find((bone) => bone.name === name)!.head as Triple;
   const arms = ['l', 'r'].map((side): Arm => [head(`upperarm_${side}`), head(`lowerarm_${side}`), head(`hand_${side}`)]);
+  const leg: Leg = [head('thigh_l'), head('calf_l'), head('foot_l')];
   const nape = head('neck_01')[1];
   const { waist } = LEVELS[gender];
 
@@ -143,7 +148,7 @@ function readBase(avatar: LoadedAvatar): BodyBase {
   }
   spine.sort((a, b) => positions[a * 3 + 1]! - positions[b * 3 + 1]!);
 
-  const base = { positions, armShare, trunk: new Uint32Array(trunk), spine, shoulderTip, arms, nape, top: mesh.headY, floor: mesh.floorY };
+  const base = { positions, armShare, trunk: new Uint32Array(trunk), spine, shoulderTip, arms, leg, nape, top: mesh.headY, floor: mesh.floorY };
   bases.set(avatar, base);
   return base;
 }
@@ -225,7 +230,7 @@ function shapeArms({ arms }: BodyBase, trunkPoint: (p: Triple) => Triple, stretc
   });
 }
 
-function shape(base: BodyBase, gender: AvatarGender, s: Scales, out: Float32Array): { arms: Arm[]; mapY: (y: number) => number } {
+function shape(base: BodyBase, gender: AvatarGender, s: Scales, out: Float32Array): { arms: Arm[]; leg: Leg; mapY: (y: number) => number } {
   const { hip, waist, bust } = LEVELS[gender];
   const mapY = heightMap(base, gender, s);
   const [jointX, jointY] = base.arms[0]![0];
@@ -287,7 +292,11 @@ function shape(base: BodyBase, gender: AvatarGender, s: Scales, out: Float32Arra
     out[i * 3 + 1] = y + rest * q[1];
     out[i * 3 + 2] = z + rest * q[2];
   }
-  return { arms, mapY };
+  const { crotch } = LEVELS[gender];
+  const [thigh, knee, ankle] = base.leg;
+  const down = (thigh[1] - crotch) / (thigh[1] - knee[1]);
+  const atCrotch: Triple = [mix(thigh[0], knee[0], down), crotch, mix(thigh[2], knee[2], down)];
+  return { arms, leg: [trunkPoint(atCrotch), trunkPoint(knee), trunkPoint(ankle)], mapY };
 }
 
 /** Length of a tape pulled tight around the triangles at height `y`, so hollows are bridged (m). */
@@ -410,6 +419,7 @@ export function shapeBody(avatar: LoadedAvatar, wanted: AvatarMeasurements): Sha
   // On the standard body, everything above the waist is in proportion to the height.
   const jointY = base.arms[0]![0][1];
   const standardJointY = waist + ((jointY - waist) * getDefaultMeasurements(gender).heightCm) / plain.heightCm;
+  const { leg } = shaped;
   let sdf: LoadedAvatarSdf | null = null;
   return {
     gender,
@@ -417,6 +427,7 @@ export function shapeBody(avatar: LoadedAvatar, wanted: AvatarMeasurements): Sha
     floorY: shaped.mapY(mesh.floorY),
     sizes,
     arms: { 'left-arm': left!, 'right-arm': right! },
+    legs: { 'left-leg': leg, 'right-leg': leg.map(([x, y, z]): Triple => [-x, y, z]) as unknown as Leg },
     shoulderRise: left![0][1] - standardJointY,
     get sdf() {
       return (sdf ??= bakeSdf(positions, mesh.indices));

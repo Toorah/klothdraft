@@ -17,7 +17,7 @@ export function startAround(mesh: GarmentMeshData, panels: readonly PatternPanel
 
 /**
  * Lifts or lowers garments that hang from the shoulders with them. Below the shoulders, their straps could not be sewn
- * together over them. Sleeves stay, because Place on body puts them on the arms of the body that is there.
+ * together over them. Sleeves and trouser legs stay, because Place on body puts them on the arms and legs of the body that is there.
  */
 function followShoulders(mesh: GarmentMeshData, panels: readonly PatternPanel[], rise: number): void {
   if (Math.abs(rise) < 0.001) return;
@@ -29,13 +29,13 @@ function followShoulders(mesh: GarmentMeshData, panels: readonly PatternPanel[],
     if (a !== b) garmentOf.forEach((garment, k) => garment === b && (garmentOf[k] = a));
   }
   const hanging = new Set<number>();
-  const onArm = (panel: number) => /-arm$/.test(panels[panel]!.placement.zone);
+  const onLimb = (panel: number) => /-(arm|leg)$/.test(panels[panel]!.placement.zone);
   for (let i = 0; i < numVerts; i++) {
-    if (positions[i * 4 + 1]! > ABOVE_BUST && !onArm(panelIds[i]!)) hanging.add(garmentOf[panelIds[i]!]!);
+    if (positions[i * 4 + 1]! > ABOVE_BUST && !onLimb(panelIds[i]!)) hanging.add(garmentOf[panelIds[i]!]!);
   }
   for (let i = 0; i < numVerts; i++) {
     const panel = panelIds[i]!;
-    if (!hanging.has(garmentOf[panel]!) || onArm(panel)) continue;
+    if (!hanging.has(garmentOf[panel]!) || onLimb(panel)) continue;
     positions[i * 4 + 1]! += rise;
     pinTargets[i * 4 + 1]! += rise;
   }

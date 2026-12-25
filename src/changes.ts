@@ -4,6 +4,7 @@ export const CHANGES: ReadonlyArray<{ date: string; items: readonly string[] }> 
   {
     date: '2026-12-25',
     items: [
+      'Place on body has Left leg and Right leg, for trousers. A front and a back piece go in front of and behind the leg, and a leg cut in one piece goes around it.',
       'Start curved, under Place on body in the details of a piece. Turn it off to let the piece start flat instead of curved around the body.',
       'Fastened is now also a button beside Pull cloth: it closes or opens every button and zipper. It shows once the pattern has some.',
       'Cut a piece in two: draw a line across it from edge to edge with the Inner line tool, then choose Cut in two or Cut and sew. Existing seams stay sewn.',
