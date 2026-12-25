@@ -160,14 +160,14 @@ export function largestMiss(curves: Cubic[], samples: Vec2[]): number {
 
 /**
  * Turn the edge from point `edge` to the next one into `curves`, which start and end at those two points. The marks
- * keep their place along the edge. Returns the new outline and the new number of each old edge; with one curve
- * nothing is renumbered, with more the replaced edge has no single successor (null).
+ * keep their place along the edge. Returns the new outline and the new numbers of each old edge, which are several for the
+ * replaced one if there is more than one curve.
  */
 export function replaceEdge(
   points: PatternPoint[],
   edge: number,
   curves: Cubic[],
-): { points: PatternPoint[]; edgeMap: (edge: number) => number | null } {
+): { points: PatternPoint[]; edgeMap: (edge: number) => number[] } {
   const outline = points.map((p) => ({ ...p }));
   const added = curves.slice(1).map(([a]): PatternPoint => ({ x: a.x, y: a.y }));
   const row = [outline[edge]!, ...added, outline[(edge + 1) % points.length]!];
@@ -191,6 +191,6 @@ export function replaceEdge(
   const extra = added.length;
   return {
     points: outline,
-    edgeMap: (e) => (e < edge ? e : e > edge ? e + extra : extra === 0 ? e : null),
+    edgeMap: (e) => (e < edge ? [e] : e > edge ? [e + extra] : curves.map((_, i) => e + i)),
   };
 }

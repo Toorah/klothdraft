@@ -76,7 +76,7 @@ describe('turning an edge into a curve', () => {
     const points = square(marks);
     const { points: outline, edgeMap } = replaceEdge(points, 1, [closestCurve([points[1]!, { x: 24, y: 15 }, points[2]!])]);
     expect(outline.map(({ x, y }) => [x, y])).toEqual(points.map(({ x, y }) => [x, y]));
-    expect([0, 1, 2, 3].map(edgeMap)).toEqual([0, 1, 2, 3]);
+    expect([0, 1, 2, 3].map(edgeMap)).toEqual([[0], [1], [2], [3]]);
     expect(outline[1]!.edge).toEqual(marks);
     expect(outline[1]!.outHandle).toBeDefined();
     expect(outline[2]!.inHandle).toBeDefined();
@@ -98,7 +98,7 @@ describe('turning an edge into a curve', () => {
     expect(curves.length).toBeGreaterThan(1);
     const { points: outline, edgeMap } = replaceEdge(points, 1, curves);
     expect(outline).toHaveLength(3 + curves.length);
-    expect([0, 1, 2, 3].map(edgeMap)).toEqual([0, null, 1 + curves.length, 2 + curves.length]);
+    expect([0, 1, 2, 3].map(edgeMap)).toEqual([[0], curves.map((_, i) => 1 + i), [1 + curves.length], [2 + curves.length]]);
     const parts = outline.slice(1, 1 + curves.length);
     expect(parts.every((p) => p.edge?.allowance === 2.5)).toBe(true);
     expect(parts.flatMap((p) => p.edge!.notches!)).toHaveLength(2);

@@ -256,6 +256,10 @@ function parseSeam(value: unknown): Seam | null {
   if (edgeA === null || edgeB === null) return null;
 
   const seam: Seam = { id, panelA, edgeA, panelB, edgeB, reversed: value.reversed };
+  for (const key of ['countA', 'countB'] as const) {
+    const count = asNonNegativeInteger(value[key]);
+    if (count !== null && count > 1) seam[key] = count;
+  }
   const { zip } = value;
   if (isRecord(zip) && (zip.from === 'start' || zip.from === 'end')) {
     seam.zip = { from: zip.from, opening: Math.max(0, Math.min(1, asFiniteNumber(zip.opening) ?? 1)) };

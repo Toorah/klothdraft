@@ -4,6 +4,8 @@ export const CHANGES: ReadonlyArray<{ date: string; items: readonly string[] }> 
   {
     date: '2026-12-25',
     items: [
+      'Sew several connected edges as one seam, also to a different number of edges: turn on Several edges in the Sew tool. It works within one piece too.',
+      'An edge that is split keeps its whole seam. Before, only the first part stayed sewn.',
       'Pull cloth takes hold of a whole patch of fabric and slides it over the mannequin. It used to stretch a single point while the rest stuck.',
       'A press in the 3D view takes the piece you see under the pointer. Before, it could take one behind it, or one hidden by the mannequin.',
     ],

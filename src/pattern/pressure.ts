@@ -1,5 +1,6 @@
 // Pieces that are sewn into a closed shape, such as a pillow, which pressure from inside can inflate.
 import type { PatternPanel, Seam } from '../types';
+import { seamEdges } from './seamRuns';
 
 /** Pieces of one closed shape by id: 1 if the front of the piece is on the same side as that of the first piece, else -1. */
 export type ClosedShape = Map<string, 1 | -1>;
@@ -33,8 +34,7 @@ export function closedShapes(panels: PatternPanel[], seams: Seam[]): ClosedShape
           closed = false;
           continue;
         }
-        if (seam.panelA === id) sewn.add(seam.edgeA);
-        if (seam.panelB === id) sewn.add(seam.edgeB);
+        for (const edge of seamEdges(seam, panel)) sewn.add(edge);
         // Two outlines that run the same way round meet in opposite directions when the pieces face the same side.
         const same = seam.reversed === (isClockwise(panel) === isClockwise(other));
         const otherSide = same ? side : side === 1 ? -1 : 1;

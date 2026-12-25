@@ -1,5 +1,5 @@
 // Changed from upstream Atelier 3D: emits coloured seam lines and connectors; tilted placements;
-// darts are cut out and sewn shut; the mesh follows inner lines and leaves out holes; the print follows the grainline; stacked start layers; buttons and zippers; a piece sewn to itself starts rolled up;
+// darts are cut out and sewn shut; the mesh follows inner lines and leaves out holes; the print follows the grainline; stacked start layers; buttons and zippers; a piece sewn to itself starts rolled up; seams of several edges;
 // which way is out of a closed shape.
 // Pattern outline sampling, constrained Delaunay triangulation and garment
 // mesh assembly for the Atelier 3D solver.
@@ -16,9 +16,10 @@ import { allPoints, edgeEnd, placeOf } from './innerLines';
 import { aroundAxis, multiply, NO_ROTATION, placementRotation, rotate, turnBetween, type Mat3, type Triple } from './placement';
 import { curvePoint, edgeCurve, type EdgeCurve } from './curve';
 import { closedShapes } from './pressure';
-import { edgePath, grainOf, pointOn, sewnDarts, toSewn, type DartShape, type EdgePath } from './marks';
+import { edgePath, fractionAt, grainOf, pointOn, sewnDarts, toSewn, type DartShape, type EdgePath } from './marks';
 import { separateStartLayers, type ButtonPair, type PlacedPiece } from './startLayers';
 import { bodyPiece, turnPoints } from './turn';
+import { edgeRun, pathOf, runCorners, runStretches, type Stretch } from './seamRuns';
 import type {
   FabricPreset,
   GarmentMeshData,
@@ -36,6 +37,8 @@ interface EdgeRange {
   count: number;
   /** On an edge with darts, the outline points left once the darts are closed; on an inner line, the points along it. */
   sewn?: Array<{ local: number; at: number }>;
+  /** Shares of the length that its points are at, if it was divided to match the other side of a seam. */
+  shares?: number[];
 }
 
 export interface SampledOutline {
@@ -58,6 +61,7 @@ interface Triangle {
 }
 
 interface PanelInfo {
+  panel: PatternPanel;
   globalStart: number;
   boundaryCount: number;
   edgeRanges: EdgeRange[];
@@ -149,9 +153,9 @@ function sampleDartedEdge(
  *
  * Each edge contributes its start point and intermediate points, but not its
  * end point (the next edge starts there), so `pts` has no duplicate corners and
- * the sum of `edgeRanges.count` equals `pts.length`.
+ * the sum of `edgeRanges.count` equals `pts.length`. `stretches` says how to divide some of the edges instead.
  */
-export function samplePanelOutline(panel: PatternPanel, stepCm: number): SampledOutline {
+export function samplePanelOutline(panel: PatternPanel, stepCm: number, stretches?: Map<number, Stretch[]>): SampledOutline {
   const points = panel.points;
   const n = points.length;
   const pts: Vec2[] = [];
@@ -174,6 +178,15 @@ export function samplePanelOutline(panel: PatternPanel, stepCm: number): Sampled
       const path = edgePath(points, edgeIdx);
       const sewn = sampleDartedEdge(path, sewnDarts(path, p.edge), step, pts, dartPairs);
       edgeRanges.push({ edgeIdx, start, count: pts.length - start, sewn });
+      continue;
+    }
+
+    const parts = stretches?.get(edgeIdx);
+    if (parts) {
+      const path = edgePath(points, edgeIdx);
+      const shares = parts.flatMap(({ from, to, count }) => Array.from({ length: count }, (_, k) => from + ((to - from) * k) / count));
+      for (const at of shares) pts.push(pointOn(path, at).point);
+      edgeRanges.push({ edgeIdx, start, count: shares.length, shares: [...shares, 1] });
       continue;
     }
 
@@ -294,6 +307,26 @@ function sampleInnerLines(
 /** Outline points along an edge, from corner to corner and without the sides of its darts. */
 function edgePoints({ start, count, sewn }: EdgeRange, boundaryCount: number): number[] {
   return sewn?.map((s) => s.local) ?? Array.from({ length: count + 1 }, (_, k) => (start + k) % boundaryCount);
+}
+
+/** Several edges of a piece as one, with the place of each point as a share of their whole sewn length. */
+function joinRanges(panel: PatternPanel, run: number[], { edgeRanges, boundaryCount }: PanelInfo): EdgeRange {
+  const corners = runCorners(panel, run);
+  const sewn = run.flatMap((edge, i) => {
+    const range = edgeRanges[edge]!;
+    const { count, shares } = range;
+    const path = pathOf(panel, edge);
+    // Points of a plain edge or an inner line are spread by curve parameter; those beside darts already by length.
+    const shareOf = (k: number): number => {
+      if (shares) return shares[k]!;
+      const at = range.sewn ? range.sewn[k]!.at : k / count;
+      return range.sewn && edge < panel.points.length ? at : fractionAt(path, at);
+    };
+    return edgePoints(range, boundaryCount)
+      .map((local, k) => ({ local, at: corners[i]! + (corners[i + 1]! - corners[i]!) * shareOf(k) }))
+      .slice(i === 0 ? 0 : 1);
+  });
+  return { edgeIdx: run[0]!, start: sewn[0]?.local ?? 0, count: Math.max(0, sewn.length - 1), sewn };
 }
 
 /** The outline point nearest to fraction `t` of the sewn edge. */
@@ -575,9 +608,11 @@ function wrappingRadius(curvature: number, maxAbsXm: number): number {
  * around it.
  */
 function tubeSides(panel: PatternPanel, seams: Seam[]): Vec2[][] {
-  return seams.flatMap(({ panelA, edgeA, panelB, edgeB }) => {
+  return seams.flatMap(({ panelA, edgeA, countA, panelB, edgeB, countB }) => {
     if (panelA !== panel.id || panelB !== panel.id || Math.max(edgeA, edgeB) >= panel.points.length) return [];
-    const sides = [edgeA, edgeB].map((edge) => edgePath(panel.points, edge).points);
+    const sides = [edgeRun(panel, edgeA, countA), edgeRun(panel, edgeB, countB)].map((run) =>
+      run.flatMap((edge) => edgePath(panel.points, edge).points),
+    );
     const [a, b] = sides.map((path) => {
       const [p, q] = [path[0]!, path.at(-1)!];
       return { x: (p.x + q.x) / 2, y: (p.y + q.y) / 2 };
@@ -770,12 +805,13 @@ export function buildGarmentMesh(
   const faceBulkValues: number[] = [];
   const faceSlopeValues: number[] = [];
 
+  const stretches = runStretches(panels, seams, step);
   for (let panelIndex = 0; panelIndex < panels.length; panelIndex += 1) {
     const source = panels[panelIndex];
     if (!source || source.points.length < 3) continue;
     const panel = bodyPiece(source);
 
-    const sampled = samplePanelOutline(panel, step);
+    const sampled = samplePanelOutline(panel, step, stretches.get(panel.id));
     const boundary = sampled.pts;
     if (boundary.length < 3) continue;
 
@@ -898,6 +934,7 @@ export function buildGarmentMesh(
       triangles: faceValues.slice(firstFace),
     });
     panelInfoByPanelId.set(panel.id, {
+      panel,
       globalStart,
       boundaryCount,
       edgeRanges: sampled.edgeRanges,
@@ -964,8 +1001,11 @@ export function buildGarmentMesh(
     const infoA = panelInfoByPanelId.get(seam.panelA);
     const infoB = panelInfoByPanelId.get(seam.panelB);
     if (!infoA || !infoB) continue;
-    const rangeA = infoA.edgeRanges[seam.edgeA];
-    const rangeB = infoB.edgeRanges[seam.edgeB];
+    const several = Math.max(seam.countA ?? 1, seam.countB ?? 1) > 1;
+    const rangeOf = (info: PanelInfo, first: number, count?: number): EdgeRange | undefined =>
+      several ? joinRanges(info.panel, edgeRun(info.panel, first, count), info) : info.edgeRanges[first];
+    const rangeA = rangeOf(infoA, seam.edgeA, seam.countA);
+    const rangeB = rangeOf(infoB, seam.edgeB, seam.countB);
     if (!rangeA || !rangeB || rangeA.count <= 0 || rangeB.count <= 0) continue;
 
     const color = seamColorRgba8(seamIndex);
@@ -991,12 +1031,13 @@ export function buildGarmentMesh(
       if (isJoinedAt(seam, t)) seamLineValues.push(...sewnPair(t), connectorColor);
     }
 
-    const intervals = Math.max(rangeA.count, rangeB.count);
+    // Several edges have points at matching places, which are sewn below.
+    const intervals = several ? 0 : Math.max(rangeA.count, rangeB.count);
     for (let k = 0; k <= intervals; k += 1) {
-      const t = k / intervals;
+      const t = k / Math.max(intervals, 1);
       if (isJoinedAt(seam, t)) addStitch(...sewnPair(t));
     }
-    // Points beside a dart are not evenly spaced, so make sure each of them is sewn.
+    // These points, such as those beside a dart, are not evenly spaced, so make sure each of them is sewn.
     const between = [
       ...(rangeA.sewn ?? []).map(({ at }) => at),
       ...(rangeB.sewn ?? []).map(({ at }) => (seam.reversed ? 1 - at : at)),

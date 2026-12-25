@@ -157,21 +157,22 @@ export class ActionBar {
 
   private renderSeam({ seam, zip }: EditorContext): void {
     const { editor } = this;
-    if (seam.picked === 0) this.text('Choose an edge, then the edge it is sewn to.');
-    else if (seam.other > 0) this.text(`${seam.picked} and ${seam.other} edges`);
-    else if (seam.picked > 1) this.text(`${seam.picked} edges, now choose the other piece`);
+    const side = (count: number, length: string) => `${count} ${count === 1 ? 'edge' : 'edges'} (${length} cm)`;
+    if (seam.picked === 0) {
+      this.text(seam.multi ? 'Choose connected edges, then those they are sewn to.' : 'Choose an edge, then the edge it is sewn to.');
+    } else if (seam.other > 0) this.text(`${side(seam.picked, seam.lengths[0])} to ${side(seam.other, seam.lengths[1])}`);
+    else if (seam.multi || seam.picked > 1) this.text(`${side(seam.picked, seam.lengths[0])}, add connected ones or choose the other side`);
     else this.text(seam.sewn ? 'Sewn edge' : 'Now choose the edge it is sewn to.');
 
     if (seam.other > 0) {
       this.button('Sew edges', () => editor.sewPickedEdges(), {
         primary: true,
-        disabled: seam.picked !== seam.other,
-        title: seam.picked === seam.other ? undefined : 'Choose the same number of edges on both pieces',
+        title: 'Sew all chosen edges as one seam',
       });
     }
     if (seam.sewn) {
       this.button('Reverse direction', () => editor.reversePickedSeams(), {
-        title: 'Swap which ends of the two edges meet',
+        title: 'Swap which ends of the seam meet',
       });
       this.button('Zipper', () => editor.toggleZip(), { pressed: !!zip, title: 'Make this seam a zipper that can be opened' });
       if (zip) this.zipButtons(zip);
@@ -179,7 +180,7 @@ export class ActionBar {
     }
     this.button('Several edges', () => editor.setMultiEdge(!seam.multi), {
       pressed: seam.multi,
-      title: 'Choose more than one edge per piece',
+      title: 'Sew edges that follow each other as one, such as both halves of a split curve to a single edge',
     });
     if (seam.picked > 0) this.button('Cancel', () => editor.cancel(), { title: 'Choose nothing' });
   }
@@ -196,7 +197,6 @@ export class ActionBar {
       if (curve.missed) this.text(`Warning: up to ${curve.miss} mm away from your points.`, true);
       else this.text(`Within ${curve.miss} mm of your points`);
     }
-    if (curve.losesSeam) this.text('Splitting removes the seam on this edge.', true);
     this.button('Finish curve', () => editor.finishCurve(), {
       primary: true,
       disabled: curve.samples === 0,
