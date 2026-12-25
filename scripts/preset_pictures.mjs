@@ -26,7 +26,7 @@ const { CHROME_PATH } = process.env;
 const browser = await chromium.launch({ args: flags, ...(CHROME_PATH ? { executablePath: CHROME_PATH } : { channel: 'chrome' }) });
 mkdirSync('public/presets', { recursive: true });
 try {
-  for (const { id, name } of PRESETS) {
+  for (const [index, { id, name }] of PRESETS.entries()) {
     if (options.only && options.only !== id) continue;
     const page = await browser.newPage({ viewport: { width: 700, height: 400 } });
     page.setDefaultTimeout(0);
@@ -66,7 +66,7 @@ try {
       select.dispatchEvent(new Event('change'));
     }, options.quality);
     await press('#mi-new-project');
-    await page.locator('#library-presets .library-open', { hasText: name }).click();
+    await page.locator('#library-presets .library-open').nth(index).click();
     await press('#btn-sim-toggle');
     const start = await page.evaluate(() => window.frames3d);
     await page.waitForFunction((end) => window.frames3d >= end, start + Number(options.frames));

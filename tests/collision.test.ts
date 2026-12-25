@@ -3,7 +3,7 @@ import { DEFAULT_FABRICS } from '../src/fabric/presets';
 import { createBodiceALineDress, PRESETS } from '../src/pattern/presets';
 import { buildGarmentMesh } from '../src/pattern/triangulate';
 import { buildCollisionMesh } from '../src/sim/clothCollision';
-import { wrapJacket } from './fixtures/wrapJacket';
+import { wrapJacket } from '../src/pattern/wrapJacket';
 
 const jacketMesh = (change?: (jacket: ReturnType<typeof wrapJacket>) => void) => {
   const jacket = wrapJacket(false);

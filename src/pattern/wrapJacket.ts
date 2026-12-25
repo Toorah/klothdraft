@@ -1,6 +1,6 @@
-// A sleeveless jacket whose fronts overlap, held by a belt: the test case for layers of cloth.
-import { addTie } from '../../src/pattern/ties';
-import type { PatternPanel, Seam, Vec2 } from '../../src/types';
+// Sleeveless jackets whose fronts overlap: plain, with a belt, with buttons, and tied. Also the test case for layers of cloth.
+import { addTie } from './ties';
+import type { PatternPanel, Seam, Vec2 } from '../types';
 
 type Outline = [number, number][];
 

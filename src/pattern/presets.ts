@@ -1,4 +1,4 @@
-// Changed from upstream Atelier 3D: pillow, top with sleeves, shirt, skirt and trousers; the list of presets.
+// Changed from upstream Atelier 3D: pillow, tops with sleeves, shirt, skirts and trousers; the list of presets.
 // Built-in 2D pattern presets for Atelier 3D.
 //
 // All pattern coordinates are centimetres in a y-up drafting space.  The
@@ -10,6 +10,7 @@ import type {
   PanelPlacement,
   PatternPanel,
   PatternPoint,
+  Pleat,
   Seam,
   Vec2,
 } from '../types';
@@ -18,6 +19,7 @@ import type { MarkKind } from './marks';
 import { mirrorEdge, mirrorPoints } from './mirrorLink';
 import { armPlacement, type Arm } from './onArm';
 import { legPlacement, type Leg } from './onLeg';
+import { buttonedJacket, tiedJacket, wrapJacket } from './wrapJacket';
 
 const DEFAULT_FABRIC_ID = 'cotton-poplin';
 const DRESS_FORM_CURVATURE = 0.16;
@@ -312,16 +314,16 @@ export const STANDARD_ARM: Arm = [[0.1637, 0.3059, -0.0321], [0.3298, 0.1246, -0
  * A sleeve, sewn to itself under the arm. Edges: 0 hem, 1 underarm seam, 2 cap up to the shoulder, 3 cap down from it,
  * 4 underarm seam.
  */
-function sleeve(side: 'left' | 'right', length: number, hemHalfWidth: number, tableX: number): PatternPanel {
+function sleeve(side: 'left' | 'right', length: number, hemHalfWidth: number, tableX: number, halfWidth = 16, capHeight = 10): PatternPanel {
   const panel: PatternPanel = {
     id: `${side}-sleeve`,
     name: side === 'left' ? 'Left Sleeve' : 'Right Sleeve',
     points: [
-      pt(-hemHalfWidth, 10 - length),
-      pt(hemHalfWidth, 10 - length),
-      pt(16, 0, v(-6, 1)),
-      pt(0, 10, v(-7, 0), v(7, 0)),
-      pt(-16, 0, undefined, v(6, 1)),
+      pt(-hemHalfWidth, capHeight - length),
+      pt(hemHalfWidth, capHeight - length),
+      pt(halfWidth, 0, v(-6, 1)),
+      pt(0, capHeight, v(-7, 0), v(7, 0)),
+      pt(-halfWidth, 0, undefined, v(6, 1)),
     ],
     fabricId: DEFAULT_FABRIC_ID,
     canvasOffset: { x: tableX, y: 20 },
@@ -486,6 +488,15 @@ export function createDartedSkirt(): { panels: PatternPanel[]; seams: Seam[] } {
 /** The left leg of the standard female body, which the trousers are placed on. */
 export const STANDARD_LEG: Leg = [[0.1055, -0.2646, -0.0281], [0.1337, -0.5582, -0.005], [0.1634, -0.9591, -0.0227]];
 
+/** Places the pieces around the legs, in their order, because a back piece goes behind the leg once the front piece is there. */
+function putOnStandardLegs(panels: PatternPanel[], seams: Seam[]): void {
+  for (const panel of panels) {
+    const side = panel.id.endsWith('left') ? 1 : -1;
+    const leg = STANDARD_LEG.map(([x, y, z]) => [side * x, y, z]) as unknown as Leg;
+    panel.placement = legPlacement(panel, side > 0 ? 'left-leg' : 'right-leg', leg, { panels, seams });
+  }
+}
+
 /** Trousers for a waist of 68 cm and hips of 96 cm, with a front and a back piece for each leg. The right leg mirrors the left one. */
 export function createTrousers(): { panels: PatternPanel[]; seams: Seam[] } {
   const waist = (x: number, y: number, dartLength: number, inHandle: Vec2): PatternPoint => ({
@@ -530,12 +541,122 @@ export function createTrousers(): { panels: PatternPanel[]; seams: Seam[] } {
     sew('front-right', mirrored(f!), 'back-right', mirrored(b!)),
   ]);
   seams.push(sew('front-left', 4, 'front-right', mirrored(4)), sew('back-left', 2, 'back-right', mirrored(2)));
-  // In this order, because a back piece goes behind the leg once the front piece is there.
-  for (const panel of panels) {
-    const side = panel.id.endsWith('left') ? 1 : -1;
-    const leg = STANDARD_LEG.map(([x, y, z]) => [side * x, y, z]) as unknown as Leg;
-    panel.placement = legPlacement(panel, side > 0 ? 'left-leg' : 'right-leg', leg, { panels, seams });
-  }
+  putOnStandardLegs(panels, seams);
+  return { panels, seams };
+}
+
+/** The classic top with short sleeves. */
+export function createShortSleevedTop(): { panels: PatternPanel[]; seams: Seam[] } {
+  const { panels, seams } = createSimpleTop();
+  return {
+    panels: [...panels, sleeve('left', 31, 15, 105, 18, 13), sleeve('right', 31, 15, -50, 18, 13)],
+    seams: [
+      ...seams,
+      sew('left-sleeve', 1, 'left-sleeve', 4),
+      sew('left-sleeve', 2, 'back-top', 7),
+      sew('left-sleeve', 3, 'front-top', 2),
+      sew('right-sleeve', 1, 'right-sleeve', 4),
+      sew('right-sleeve', 2, 'front-top', 7),
+      sew('right-sleeve', 3, 'back-top', 2),
+    ],
+  };
+}
+
+/** A skirt cut in one piece, which is sewn to itself at the back and starts rolled up around the body. Six darts take 104 cm in to 74 cm. */
+export function createOnePieceSkirt(): { panels: PatternPanel[]; seams: Seam[] } {
+  const waist: PatternPoint = {
+    ...pt(52, 25),
+    edge: { darts: [1, 3, 5, 7, 9, 11].map((twelfth) => ({ at: twelfth / 12, width: 5, tip: v(0, -13) })) },
+  };
+  const skirt: PatternPanel = {
+    id: 'skirt',
+    name: 'Skirt',
+    points: [pt(-60, -25), pt(60, -25), waist, pt(-52, 25)],
+    fabricId: DEFAULT_FABRIC_ID,
+    canvasOffset: { x: 0, y: 0 },
+    placement: { zone: 'front', position: { x: 0, y: -0.19, z: 0.22 }, rotationY: 0, curvature: 0.18 },
+  };
+  return { panels: [skirt], seams: [sew('skirt', 1, 'skirt', 3)] };
+}
+
+/** A skirt on a waistband of 72 cm, with the same pleats in front and back. `width` is that of each piece at the waist, before pleating. */
+function pleatedSkirt(width: number, pleats: Pleat[]): { panels: PatternPanel[]; seams: Seam[] } {
+  const half = width / 2;
+  const side = (back: boolean): PatternPanel[] => {
+    const [id, name, tableX] = back ? ['back', 'Back', width + 16] : ['front', 'Front', 0];
+    const placement = (y: number): PanelPlacement => ({
+      ...makePlacement(back ? 'back' : 'front', back ? -0.17 : 0.17, back ? Math.PI : 0),
+      position: { x: 0, y, z: back ? -0.17 : 0.17 },
+    });
+    const waist: PatternPoint = { ...pt(half, 0), edge: { pleats: pleats.map((pleat) => ({ ...pleat })) } };
+    return [
+      {
+        id: `skirt-${id}`,
+        name: `Skirt ${name}`,
+        points: [pt(-half - 3, -50), pt(half + 3, -50), waist, pt(-half, 0)],
+        fabricId: DEFAULT_FABRIC_ID,
+        canvasOffset: { x: tableX, y: 0 },
+        placement: placement(0.06),
+      },
+      {
+        id: `band-${id}`,
+        name: `Waistband ${name}`,
+        points: [pt(-18, 0), pt(18, 0), pt(18, 5), pt(-18, 5)],
+        fabricId: DEFAULT_FABRIC_ID,
+        canvasOffset: { x: tableX, y: 8 },
+        placement: placement(0.065),
+      },
+    ];
+  };
+  const [front, bandFront] = side(false);
+  const [back, bandBack] = side(true);
+  return {
+    panels: [front!, back!, bandFront!, bandBack!],
+    seams: [
+      sew('skirt-front', 2, 'band-front', 0),
+      sew('skirt-back', 2, 'band-back', 0),
+      sew('skirt-front', 1, 'skirt-back', 3),
+      sew('skirt-front', 3, 'skirt-back', 1),
+      sew('band-front', 1, 'band-back', 3),
+      sew('band-front', 3, 'band-back', 1),
+    ],
+  };
+}
+
+/** Two pleats at each side of the piece, which face the middle. */
+const pleatGroups = (pressed?: true): Pleat[] =>
+  [0.28, 0.72].map((at) => ({ at, depth: 3, count: 2, gap: 3, ...(at > 0.5 && { flip: true }), ...(pressed && { pressed }) }));
+const boxPleats = (kind: 'box' | 'inverted'): Pleat[] => [{ at: 0.5, depth: 2, count: 5, gap: 6, kind, pressed: true }];
+
+/** Trousers with one piece for each leg, which is sewn to itself at the inside of the leg. */
+export function createOnePieceTrousers(): { panels: PatternPanel[]; seams: Seam[] } {
+  // The front lies to the left of the middle and the back to the right. Edges: 0 hem, 1 inside of the leg at the back,
+  // 2 and 3 crotch curve at the back, 4 waist, 5 and 6 crotch curve in front, 7 inside of the leg in front.
+  const left = [
+    pt(-20, -70),
+    pt(20, -70),
+    pt(33, 0, v(-6, 0.5)),
+    pt(24, 9, undefined, v(0, -7)),
+    pt(20, 28),
+    pt(-20, 26),
+    pt(-24, 8, v(0, -6)),
+    pt(-29, 0.5, undefined, v(3, 0.5)),
+  ];
+  const piece = (side: 'left' | 'right'): PatternPanel => ({
+    id: `leg-${side}`,
+    name: side === 'left' ? 'Left Leg' : 'Right Leg',
+    points: side === 'left' ? left : mirrorPoints(left),
+    fabricId: DEFAULT_FABRIC_ID,
+    canvasOffset: { x: side === 'left' ? 0 : -72, y: 0 },
+    placement: makePlacement('front', 0, 0),
+  });
+  const panels = [piece('left'), piece('right')];
+  const seams = [
+    sew('leg-left', 1, 'leg-left', 7),
+    sew('leg-right', mirrorEdge(1, left.length), 'leg-right', mirrorEdge(7, left.length)),
+    ...[2, 3, 5, 6].map((edge) => sew('leg-left', edge, 'leg-right', mirrorEdge(edge, left.length))),
+  ];
+  putOnStandardLegs(panels, seams);
   return { panels, seams };
 }
 
@@ -557,8 +678,36 @@ export const PRESETS: readonly Preset[] = [
   { id: 'dress', name: 'Bodice + A-Line Dress', create: createBodiceALineDress },
   { id: 'top', name: 'Classic Top', create: createSimpleTop },
   { id: 'sleeved-top', name: 'Long-Sleeved Top', create: createSleevedTop },
+  { id: 'short-sleeved-top', name: 'Short-Sleeved Top', create: createShortSleevedTop },
   { id: 'shirt', name: 'Shirt with Buttons', create: createButtonShirt },
   { id: 'skirt', name: 'Skirt with Zipper and Darts', create: createDartedSkirt, marks: ['darts'] },
+  { id: 'one-piece-skirt', name: 'One-Piece Skirt', create: createOnePieceSkirt, marks: ['darts'] },
+  { id: 'pleated-skirt', name: 'Pleated Skirt', create: () => pleatedSkirt(60, pleatGroups()), marks: ['pleats'] },
+  { id: 'pressed-skirt', name: 'Skirt with Pressed Pleats', create: () => pleatedSkirt(60, pleatGroups(true)), marks: ['pleats'] },
+  {
+    id: 'full-pleated-skirt',
+    name: 'Skirt Pleated All Around',
+    create: () => pleatedSkirt(80, [{ at: 0.5, depth: 2, count: 11, gap: 2 + 12 / 11 }]),
+    marks: ['pleats'],
+  },
+  {
+    id: 'tapered-pleats-skirt',
+    name: 'Skirt with Tapered Pleats',
+    create: () => pleatedSkirt(60, [{ at: 0.5, depth: 3, bottom: 1.5, count: 4, gap: 6, pressed: true }]),
+    marks: ['pleats'],
+  },
+  { id: 'box-pleats-skirt', name: 'Skirt with Box Pleats', create: () => pleatedSkirt(76, boxPleats('box')), marks: ['pleats'] },
+  {
+    id: 'inverted-box-pleats-skirt',
+    name: 'Skirt with Inverted Box Pleats',
+    create: () => pleatedSkirt(76, boxPleats('inverted')),
+    marks: ['pleats'],
+  },
   { id: 'trousers', name: 'Trousers', create: createTrousers, marks: ['darts'] },
+  { id: 'one-piece-trousers', name: 'Trousers with One Piece per Leg', create: createOnePieceTrousers },
+  { id: 'wrap-jacket', name: 'Wrap Jacket', create: () => wrapJacket(false) },
+  { id: 'belted-jacket', name: 'Wrap Jacket with Belt', create: () => wrapJacket(true) },
+  { id: 'tied-jacket', name: 'Wrap Jacket with Ties', create: tiedJacket },
+  { id: 'buttoned-jacket', name: 'Wrap Jacket with Buttons', create: buttonedJacket },
   { id: 'pillow', name: 'Pillow', create: createPillow, pressure: 10, hideBody: true },
 ];

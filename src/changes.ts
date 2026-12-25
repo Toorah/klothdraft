@@ -4,6 +4,7 @@ export const CHANGES: ReadonlyArray<{ date: string; items: readonly string[] }> 
   {
     date: '2026-12-25',
     items: [
+      'New project has thirteen more presets: six skirts with pleats, a skirt cut in one piece, trousers with one piece per leg, a top with short sleeves, and a wrap jacket: plain, with a belt, with ties or with buttons.',
       'Knife pleats: switch on Pleats under Marks, choose an edge, then Add pleat. Set how deep they are, how many, how far apart and which way they fold, or make them box or inverted box pleats. They start folded in 3D and are held at that edge. Pressed creases them all the way down, as on a hakama, and they can have another depth at the other end.',
       'Ties: choose an edge and press Add tie to sew one on. With the Knot tool, tap two ties where they meet, and the knot holds them together. Fastened ties and unties it.',
       'Layers, a new tab in the side panel: drag a piece above another and it goes over it on the body. Pieces can be put in groups, hidden, locked in place, or turned off.',
