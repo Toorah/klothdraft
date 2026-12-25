@@ -166,9 +166,9 @@ export class ActionBar {
     const { editor } = this;
     const side = (count: number, length: string) => `${count} ${count === 1 ? 'edge' : 'edges'} (${length} cm)`;
     if (seam.picked === 0) {
-      this.text(seam.multi ? 'Choose connected edges, then those they are sewn to.' : 'Choose an edge, then the edge it is sewn to.');
-    } else if (seam.other > 0) this.text(`${side(seam.picked, seam.lengths[0])} to ${side(seam.other, seam.lengths[1])}`);
-    else if (seam.multi || seam.picked > 1) this.text(`${side(seam.picked, seam.lengths[0])}, add connected ones or choose the other side`);
+      this.text(seam.multi ? 'Choose connected edges, then those they are sewn to.' : 'Choose an edge, then the edge it is sewn to.', true);
+    } else if (seam.other > 0) this.text(`${side(seam.picked, seam.lengths[0])} to ${side(seam.other, seam.lengths[1])}`, true);
+    else if (seam.multi || seam.picked > 1) this.text(`${side(seam.picked, seam.lengths[0])}, add connected ones or choose the other side`, true);
     else this.text(seam.sewn ? 'Sewn edge' : 'Now choose the edge it is sewn to.');
 
     if (seam.other > 0) {
