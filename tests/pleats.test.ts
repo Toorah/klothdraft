@@ -44,15 +44,19 @@ function cuts(m: GarmentMeshData): number {
   const sub = (a: number[], b: number[]) => a.map((x, k) => x - b[k]!);
   const cross = (a: number[], b: number[]) => [0, 1, 2].map((k) => a[(k + 1) % 3]! * b[(k + 2) % 3]! - a[(k + 2) % 3]! * b[(k + 1) % 3]!);
   const dot = (a: number[], b: number[]) => a.reduce((sum, x, k) => sum + x * b[k]!, 0);
+  const points = Array.from({ length: m.numVerts }, (_, v) => at(m, v));
   let count = 0;
   for (let f = 0; f < m.numFaces; f += 1) {
     const corners = [0, 1, 2].map((k) => m.facesU32[f * 4 + k]!);
-    const [a, b, c] = corners.map((v) => at(m, v)) as [number[], number[], number[]];
+    const [a, b, c] = corners.map((v) => points[v]!) as [number[], number[], number[]];
+    const [acrossX, acrossY] = [0, 1].map((k) => [Math.min(a[k]!, b[k]!, c[k]!), Math.max(a[k]!, b[k]!, c[k]!)]) as [number[], number[]];
     const n = cross(sub(b, a), sub(c, a));
     for (let e = 0; e < numEdges; e += 1) {
       const [i, j] = [edges[e * 4]!, edges[e * 4 + 1]!];
+      const [u, w] = [points[i]!, points[j]!];
+      if (Math.max(u[0]!, w[0]!) < acrossX[0]! || Math.min(u[0]!, w[0]!) > acrossX[1]!) continue;
+      if (Math.max(u[1]!, w[1]!) < acrossY[0]! || Math.min(u[1]!, w[1]!) > acrossY[1]!) continue;
       if (corners.some((v) => weld[v] === weld[i] || weld[v] === weld[j])) continue;
-      const [u, w] = [at(m, i), at(m, j)];
       const [du, dw] = [dot(n, sub(u, a)), dot(n, sub(w, a))];
       if (du * dw >= 0) continue;
       const p = u.map((x, k) => x + (du / (du - dw)) * (w[k]! - x));
