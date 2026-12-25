@@ -150,7 +150,7 @@ function parseButton(value: unknown): ButtonMark[] {
   const at = isRecord(value) ? parseVec2(value.at) : null;
   const size = isRecord(value) ? asFiniteNumber(value.size) : null;
   if (!isRecord(value) || !at || !size || size <= 0 || typeof value.id !== 'string') return [];
-  if (value.kind !== 'button' && value.kind !== 'hole' && value.kind !== 'pin') return [];
+  if (value.kind !== 'button' && value.kind !== 'hole' && value.kind !== 'knot' && value.kind !== 'pin') return [];
   const button: ButtonMark = { id: value.id, kind: value.kind, at, size };
   if (value.along === true) button.along = true;
   if (typeof value.hole === 'string') button.hole = value.hole;

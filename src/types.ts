@@ -55,18 +55,18 @@ export interface InnerLine {
   cut?: 'hole' | 'dart';
 }
 
-/** A button, buttonhole or pin on a piece; see pattern/closures.ts. A pin holds its spot where the piece starts in 3D. */
+/** A button, buttonhole, knot or pin on a piece; see pattern/closures.ts. A pin holds its spot where the piece starts in 3D. */
 export interface ButtonMark {
   id: string;
-  kind: 'button' | 'hole' | 'pin';
+  kind: 'button' | 'hole' | 'knot' | 'pin';
   at: PatternPoint;
-  /** Diameter of a button or pin, length of a buttonhole (cm). */
+  /** Diameter of a button or pin, length of a buttonhole, width of a knot (cm). */
   size: number;
   /** The buttonhole runs along the grain instead of across it. */
   along?: true;
-  /** Id of the buttonhole this button goes through. */
+  /** Id of the buttonhole this button goes through, or on one of two knots, of the other. */
   hole?: string;
-  /** The button is not in its buttonhole now. */
+  /** The button is not in its buttonhole now, or the knot is untied. */
   open?: true;
 }
 
@@ -209,7 +209,7 @@ export interface GarmentMeshData {
   seamLines: Uint32Array;        // (sewn edge segments + edge-to-edge connectors) * 3 (vA, vB, seamColorRgba8)
   /** Zipper edges, and dashed lines from where closed buttons are sewn on to their buttonholes; packed as seamLines. */
   closureLines: Uint32Array;
-  /** Buttons, buttonholes, zipper sliders and pins to draw: vertex, kind and more (see button_vs in render.wgsl), size in m as float bits. */
+  /** Buttons, buttonholes, knots, zipper sliders and pins to draw: vertex, kind and more (see button_vs in render.wgsl), size in m as float bits. */
   buttons: Uint32Array;
   // Per-face material params (so different panels can have different fabrics!)
   faceMu: Float32Array;          // numFaces
