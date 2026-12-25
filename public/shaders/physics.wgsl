@@ -1,8 +1,8 @@
 // Atelier 3D — Analytical cloth incremental potential + stitch energy
 // + Skeletal Animated MakeHuman 3D SDF (torso) + 8 World-Space Limb Capsules
 // Changed from upstream Atelier 3D: hard body projection moved to collision.wgsl, which is appended to this file; pressure inside closed shapes;
-// the collision field already has the size of the body.
-// + Bounded 3D Grab + Hard SDF Projection + Velocity Clamp + Smooth Normals & Fit Strain
+// the collision field already has the size of the body; pulling moves a patch of cloth and loosens its grip on the body.
+// + Bounded 3D Pull + Hard SDF Projection + Velocity Clamp + Smooth Normals & Fit Strain
 
 struct SimParams {
     // vec4 0: counts
@@ -25,10 +25,10 @@ struct SimParams {
     floor_y: f32,
     gd_lr: f32,
     pressure: f32,     // inside closed shapes (Pa)
-    // vec4 4: 3D grab target (xyz = world target, w = spring stiffness; 0 = inactive)
-    grab_target: vec4<f32>,
-    // vec4 5: 3D grab vertex index (x = bitcast<f32>(vertexIdx))
-    grab_anchor: vec4<f32>,
+    // vec4 4: pulled cloth (xyz = how far the pointer moved, w = spring stiffness; 0 = inactive)
+    pull: vec4<f32>,
+    // vec4 5: x = part of the body friction left while pulling
+    pull_grip: vec4<f32>,
     // vec4 6: 3D SDF AABB min (xyz, 0)
     sdf_min: vec4<f32>,
     // vec4 7: 3D SDF AABB max (xyz, 0)
@@ -44,7 +44,7 @@ struct SimParams {
 @group(0) @binding(2) var<storage, read_write> vel: array<vec4<f32>>;
 @group(0) @binding(3) var<storage, read_write> inertial: array<vec4<f32>>; // post-step: (nx, ny, nz, strain)
 @group(0) @binding(4) var<storage, read_write> candidate: array<vec4<f32>>;
-@group(0) @binding(5) var<storage, read> pin_targets: array<vec4<f32>>; // .w > 0.5 means pinned
+@group(0) @binding(5) var<storage, read> pin_targets: array<vec4<f32>>; // .w > 0.5 means pinned; up to 0.5: half the pull weight, with the place the pull started from
 @group(0) @binding(6) var<storage, read> vertex_mass: array<f32>;
 @group(0) @binding(7) var<storage, read_write> grad: array<f32>;
 
@@ -156,19 +156,23 @@ fn vertex_gradient(@builtin(global_invocation_id) gid: vec3<u32>) {
     var g = m * (x_i - x_in) * inv_dt2;
     g.y += params.gravity * m;
 
-    if (params.grab_target.w > 0.0) {
-        let grab_idx = bitcast<u32>(params.grab_anchor.x);
-        if (i == grab_idx) {
-            let diff = x_i - params.grab_target.xyz;
-            let dist = length(diff);
-            let max_step = 0.06;
-            let clamped = select(diff, diff * (max_step / dist), dist > max_step);
-            g += params.grab_target.w * clamped;
-        }
+    var pull = vec3<f32>(0.0);
+    var friction = params.friction;
+    if (params.pull.w > 0.0) {
+        let pt = pin_targets[i];
+        let weight = select(2.0 * pt.w, 0.0, pt.w > 0.5);
+        let diff = pt.xyz + params.pull.xyz - x_i;
+        pull = params.pull.w * weight * weight * diff * min(1.0, 0.06 / max(length(diff), 1e-6));
+        friction *= params.pull_grip.x * (1.0 - weight);
     }
 
     if ((params.flags & 1u) != 0u) {
         let gap = avatar_sdf(x_i);
+        if (params.pull.w > 0.0 && gap < 1.5 * params.body_radius) {
+            // Pulling into the body would only press the cloth against it: slide along it instead.
+            let n = avatar_normal(x_i);
+            pull -= min(dot(pull, n), 0.0) * n;
+        }
         let load = contact_load(gap, params.body_radius, params.body_k);
         if (load > 0.0) {
             let n = avatar_normal(x_i);
@@ -179,9 +183,10 @@ fn vertex_gradient(@builtin(global_invocation_id) gid: vec3<u32>) {
                 params.pose_vel.z - params.pose_vel.w * x_i.x,
             ) * params.dt;
             let rel = (x_i - x_prev) - body_disp;
-            g += friction_grad(rel, n, params.friction * load, params.friction_eps);
+            g += friction_grad(rel, n, friction * load, params.friction_eps);
         }
     }
+    g -= pull;
 
     if ((params.flags & 2u) != 0u) {
         let gap = x_i.y - params.floor_y;

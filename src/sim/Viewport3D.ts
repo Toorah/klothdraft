@@ -22,13 +22,6 @@ const PICTURE_SIZE = [384, 480] as const;
 
 export type Viewport3DTool = 'orbit' | 'grab';
 
-export interface GrabState {
-  active: boolean;
-  vertexIndex: number;
-  target: [number, number, number];
-  strength: number;
-}
-
 function mat4Perspective(fovy: number, aspect: number, near: number, far: number): Float32Array {
   const f = 1.0 / Math.tan(fovy / 2);
   const nf = 1.0 / (near - far);
@@ -145,15 +138,9 @@ export class Viewport3D {
   /** A finger touched a handle while fingers only move the view. */
   onIgnoredTouch?: () => void;
 
-  readonly grab: GrabState = {
-    active: false,
-    vertexIndex: -1,
-    target: [0, 0, 0],
-    strength: 12.0,
-  };
-
   private pendingSnapshot: string | null = null;
-  private grabDepth = 1.5;
+  /** The garment whose cloth is being pulled, where it was taken, and how far that is along the pointer's ray. */
+  private pulled: { solver: NedoSolver; from: [number, number, number]; depth: number } | null = null;
   private gizmo: PieceGizmo;
 
   constructor(device: GPUDevice, canvas: HTMLCanvasElement, renderWgsl: string) {
@@ -573,6 +560,11 @@ export class Viewport3D {
     const hitHandle = (e: PointerEvent) => this.gizmo.hit(inCanvas(e), e.pointerType === 'mouse' ? 9 : 18);
     const restCursor = () => (this.tool === 'grab' ? 'crosshair' : 'grab');
 
+    const endPull = () => {
+      this.pulled?.solver.endPull();
+      this.pulled = null;
+    };
+
     // Drop the current drag without committing it (a second finger or the pen took over).
     const cancelDrag = () => {
       if (pieceDrag) {
@@ -583,7 +575,7 @@ export class Viewport3D {
         this.canvas.style.cursor = restCursor();
       }
       dragging = false;
-      this.grab.active = false;
+      endPull();
       activeId = null;
     };
 
@@ -713,10 +705,8 @@ export class Viewport3D {
             return;
           }
           if (activeId !== e.pointerId) return; // released during readPositions()
-          this.grabDepth = bestT;
-          this.grab.vertexIndex = bestIdx;
-          this.grab.target = [...bestPos];
-          this.grab.active = true;
+          solver.startPull(bestIdx, positions);
+          this.pulled = { solver, from: bestPos, depth: bestT };
           return;
         }
       }
@@ -745,13 +735,10 @@ export class Viewport3D {
         this.boundSolver.movePanel(pieceDrag.panelIndex, pieceDrag.base, pieceDrag.move);
         return;
       }
-      if (this.grab.active) {
-        const ray = this._screenRay(e.clientX, e.clientY);
-        this.grab.target = [
-          ray.origin[0] + ray.dir[0] * this.grabDepth,
-          ray.origin[1] + ray.dir[1] * this.grabDepth,
-          ray.origin[2] + ray.dir[2] * this.grabDepth,
-        ];
+      if (this.pulled) {
+        const { solver, from, depth } = this.pulled;
+        const { origin, dir } = this._screenRay(e.clientX, e.clientY);
+        solver.movePull(origin[0] + dir[0] * depth - from[0], origin[1] + dir[1] * depth - from[1], origin[2] + dir[2] * depth - from[2]);
         return;
       }
       if (!dragging) return;
@@ -779,7 +766,7 @@ export class Viewport3D {
         if (move) this.onPanelArrangeCommit?.(panelIndex, move);
       }
       dragging = false;
-      this.grab.active = false;
+      endPull();
     };
     this.canvas.addEventListener('pointerup', endDrag);
     this.canvas.addEventListener('pointercancel', endDrag);
@@ -791,6 +778,7 @@ export class Viewport3D {
 
   /** Pass null before destroying the solver, so taps do not read its cloth any more. */
   bindSolver(solver: NedoSolver | null): void {
+    this.pulled = null; // its garment is gone
     this.boundSolver = solver;
     if (!solver) return;
     const shadowView = this.shadowTex.createView();

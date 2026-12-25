@@ -348,7 +348,7 @@ async function main(): Promise<void> {
         showError(`The 3D view ran into a problem: ${e.error?.message ?? String(e.error)}`);
       });
 
-      const q = '?v=0.3.3';
+      const q = '?v=0.3.4';
       const [weightsBuf, physics, collision, common, reduce, encode, update, scale, apply, renderCode, femaleAv, maleAv] = await Promise.all([
         fetch(`${base}weights.bin${q}`).then((r) => r.arrayBuffer()),
         fetchText(`${base}shaders/physics.wgsl${q}`),
@@ -1827,7 +1827,6 @@ async function main(): Promise<void> {
       if (shown && !simPaused) {
         const sewT = Math.min(1.0, (simStepsSinceReset + 1) / 35);
         const gravScale = 0.2 + 0.8 * Math.min(1.0, Math.max(0.0, (simStepsSinceReset - 12) / 30));
-        const g = viewport.grab;
         shown.updateLimbCapsules(skin.limbCapsules);
         shown.updateSimParams({
           dt: 1 / 140,
@@ -1842,8 +1841,6 @@ async function main(): Promise<void> {
           enableFloor: true,
           animatedLimbs: false,
           floorY: body.floorY,
-          grabTarget: g.active ? [g.target[0], g.target[1], g.target[2], g.strength] : [0, 0, 0, 0],
-          grabVertexIndex: g.active ? g.vertexIndex : -1,
           poseVel: [0, 0, 0, 0],
           invPelvis: skin.invPelvisMat,
         });

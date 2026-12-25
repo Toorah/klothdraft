@@ -2,6 +2,12 @@
 // Every pull request that people using the app will notice adds a line at the top, in plain words.
 export const CHANGES: ReadonlyArray<{ date: string; items: readonly string[] }> = [
   {
+    date: '2026-12-25',
+    items: [
+      'Pull cloth takes hold of a whole patch of fabric and slides it over the mannequin. It used to stretch a single point while the rest stuck.',
+    ],
+  },
+  {
     date: '2026-12-24',
     items: [
       'The mannequin now really has the sizes you type. It was smaller before, so garments can sit tighter than they did.',
