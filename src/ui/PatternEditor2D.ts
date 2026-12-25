@@ -4,7 +4,7 @@
 // reference sheet behind the pieces, sized with a reference line; rotating, scaling and choosing several pieces;
 // pieces made from outlines in the reference; point types that link the two curve handles;
 // edges turned into curves through sampled points; seam allowance, darts, notches and grainlines; lines, holes and darts inside pieces;
-// buttons, buttonholes and zippers; points only shown while they are edited; two edges of one piece can be sewn together; several connected edges sewn as one.
+// buttons, buttonholes and zippers; points only shown while they are edited; two edges of one piece can be sewn together, which rolls it up unless that is turned off; several connected edges sewn as one.
 import type { ButtonMark, EdgeMarks, FabricPreset, InnerLine, PatternPanel, PatternPoint, PlacementZone, Seam, SheetReference, Vec2 } from '../types';
 import { allEdges, allPoints, edgeEnd, flipPoints, mapLines, minPoints, placeOf, setLines } from '../pattern/innerLines';
 import {
@@ -30,7 +30,7 @@ import { closestCurve, curvesThrough, largestMiss, MISS_WARNING, replaceEdge, sa
 import type { Cubic } from '../pattern/curveFit';
 import { outlinePoints, type Outline } from '../pattern/outlines';
 import { polygonCentroid } from '../pattern/curve';
-import { samplePanelOutline } from '../pattern/triangulate';
+import { canRollUp, samplePanelOutline } from '../pattern/triangulate';
 import {
   allowanceOf,
   balanceMarks,
@@ -84,7 +84,15 @@ export interface EditorContext {
   group: number | null;
   draftPoints: number;
   canFinish: boolean;
-  piece: { id: string; name: string; linked: boolean; zone: PlacementZone; fabric: { name: string; color: string } } | null;
+  /** `rolledUp` is null for a piece that cannot start rolled up. */
+  piece: {
+    id: string;
+    name: string;
+    linked: boolean;
+    zone: PlacementZone;
+    rolledUp: boolean | null;
+    fabric: { name: string; color: string };
+  } | null;
   /** Points are shown and can be changed. */
   editPoints: boolean;
   /** `inner` if it is on a line inside the piece, `end` if it is an open end of one. */
@@ -520,6 +528,7 @@ function clonePanel(panel: PatternPanel): PatternPanel {
   if (panel.mirrorId) out.mirrorId = panel.mirrorId;
   if (panel.mirrorTurn) out.mirrorTurn = panel.mirrorTurn;
   if (panel.grain !== undefined) out.grain = panel.grain;
+  if (panel.unrolled) out.unrolled = true;
   return out;
 }
 
@@ -1614,6 +1623,7 @@ export class PatternEditor2D {
             name: panel.name,
             linked: !!findTwin(this.panels, panel),
             zone: panel.placement.zone,
+            rolledUp: canRollUp(panel, this.seams) ? !panel.unrolled : null,
             fabric: {
               name: this.fabricsById.get(panel.fabricId)?.name ?? '',
               color: `rgb(${this.fabricRgb(panel).join(' ')})`,
@@ -4883,6 +4893,17 @@ export class PatternEditor2D {
   private pickedLength(side: { panelId: string; edges: number[] } | null): number {
     const panel = side && this.findPanel(side.panelId);
     return panel ? side.edges.reduce((sum, edge) => sum + this.edgeLength(panel, edge), 0) : 0;
+  }
+
+  /** Whether the selected piece starts as a tube, where its sides are sewn together. */
+  public toggleRolledUp(): void {
+    const panel = this.getSelectedPanel();
+    if (!panel) return;
+    if (panel.unrolled) delete panel.unrolled;
+    else panel.unrolled = true;
+    this.placePatches(this.sewnToAny([panel.id]));
+    this.emitChange(true);
+    this.requestRender();
   }
 
   /** Seams already sewn to the edge(s) picked with the Seam tool. */

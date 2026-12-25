@@ -434,6 +434,12 @@ export class ActionBar {
       else this.text(`${piece.name} selected. Turn on Edit points to change its shape, or Shift+click to choose several pieces.`);
       if (place === 'menu') this.button('Rename', () => this.callbacks.onAskName(), { asks: true });
       this.placementSelect(piece.zone);
+      if (piece.rolledUp !== null) {
+        this.button('Start rolled up', () => editor.toggleRolledUp(), {
+          pressed: piece.rolledUp,
+          title: 'Start as a tube, with the two sewn sides together. Turned off, the piece starts open',
+        });
+      }
       if (place === 'details') this.fabricField(piece.fabric);
       this.separator();
       if (shown('allowance')) this.allowanceButton('every edge of this piece');

@@ -1,5 +1,5 @@
 // Changed from upstream Atelier 3D: emits coloured seam lines and connectors; tilted placements;
-// darts are cut out and sewn shut; the mesh follows inner lines and leaves out holes; the print follows the grainline; stacked start layers; buttons and zippers; a piece sewn to itself starts rolled up; seams of several edges;
+// darts are cut out and sewn shut; the mesh follows inner lines and leaves out holes; the print follows the grainline; stacked start layers; buttons and zippers; a piece sewn to itself starts rolled up, unless that is turned off; seams of several edges;
 // which way is out of a closed shape.
 // Pattern outline sampling, constrained Delaunay triangulation and garment
 // mesh assembly for the Atelier 3D solver.
@@ -607,7 +607,7 @@ function wrappingRadius(curvature: number, maxAbsXm: number): number {
  * Such a piece starts rolled up, because the edges of a flatter one would be pulled together in front of the arm, not
  * around it.
  */
-function tubeSides(panel: PatternPanel, seams: Seam[]): Vec2[][] {
+function sewnSides(panel: PatternPanel, seams: Seam[]): Vec2[][] {
   return seams.flatMap(({ panelA, edgeA, countA, panelB, edgeB, countB }) => {
     if (panelA !== panel.id || panelB !== panel.id || Math.max(edgeA, edgeB) >= panel.points.length) return [];
     const sides = [edgeRun(panel, edgeA, countA), edgeRun(panel, edgeB, countB)].map((run) =>
@@ -619,6 +619,16 @@ function tubeSides(panel: PatternPanel, seams: Seam[]): Vec2[][] {
     }) as [Vec2, Vec2];
     return a.x * b.x < 0 && Math.abs(a.x - b.x) > Math.abs(a.y - b.y) ? sides : [];
   });
+}
+
+/** Whether the piece can start rolled up, because its sides are sewn together. */
+export function canRollUp(panel: PatternPanel, seams: Seam[]): boolean {
+  return sewnSides(bodyPiece(panel), seams).length > 0;
+}
+
+/** The sides that meet when the piece starts rolled up, empty if it does not. */
+function tubeSides(panel: PatternPanel, seams: Seam[]): Vec2[][] {
+  return panel.unrolled ? [] : sewnSides(panel, seams);
 }
 
 /** How far (m) the wider of the sewn `sides` is from the middle at height `y` (m); beyond their ends, as at that end. */
