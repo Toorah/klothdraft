@@ -364,12 +364,14 @@ export function createSleevedTop(): { panels: PatternPanel[]; seams: Seam[] } {
     ...back,
     id: 'front',
     name: 'Front',
-    points: back.points.map((p, i) => (i === 5 ? { ...p, y: 31 } : p)),
+    points: back.points.map((p, i) => {
+      if (i === 4) return { ...p, outHandle: v(-1, -5) };
+      if (i === 5) return { ...p, y: 31 };
+      return i === 6 ? { ...p, inHandle: v(1, -5) } : p;
+    }),
     canvasOffset: { x: 0, y: 0 },
     placement: makePlacement('front', 0.145, 0),
   };
-  front.points[4]!.outHandle = v(-1, -5);
-  front.points[6]!.inHandle = v(1, -5);
   return {
     panels: [front, back, sleeve('left', 51, 11, 115), sleeve('right', 51, 11, -55)],
     seams: [
