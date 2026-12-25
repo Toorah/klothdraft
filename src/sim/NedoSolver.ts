@@ -1,5 +1,5 @@
 // Changed from upstream Atelier 3D: seam line vertex buffer; pieces can be turned as well as moved; position reads are shared;
-// seam lines can be recoloured; cloth layers collide; buttons and zippers; pressure inside closed shapes;
+// seam lines can be recoloured; cloth layers collide; buttons and zippers; pressure inside closed shapes; hidden pieces;
 // pulling moves a patch of cloth.
 // Atelier 3D — Multi-Panel Garment + Stitch + 3D SDF Texture WebGPU NeDO Solver
 import { movePoint, type PieceMove } from '../pattern/placement';
@@ -49,14 +49,18 @@ export class NedoSolver {
   readonly normalBuf: GPUBuffer; // aliases inertialBuf (holds smooth normals post-step)
   readonly indexBuf: GPUBuffer;
   /** Three corners per triangle, as in indexBuf. */
-  readonly triangles: Uint32Array;
+  /** Three corners for each triangle that is drawn. */
+  triangles: Uint32Array;
   readonly seamLineBuf: GPUBuffer | null;
   readonly closureLineBuf: GPUBuffer | null;
   readonly buttonBuf: GPUBuffer | null;
-  readonly numClosureLines: number;
-  readonly numButtons: number;
-  private readonly seamLines: Uint32Array;
-  readonly numSeamLines: number;
+  numClosureLines: number;
+  numButtons: number;
+  numSeamLines: number;
+  /** Numbers of the pieces that are not drawn, see hidePanels. */
+  hidden: ReadonlySet<number> = new Set();
+  /** What there is to draw, with hidden pieces. */
+  private readonly drawn: Pick<GarmentMeshData, 'indexBuffer' | 'seamLines' | 'closureLines' | 'buttons'>;
 
   private simParamsBuf: GPUBuffer;
   private nnParamsBuf: GPUBuffer;
@@ -194,7 +198,7 @@ export class NedoSolver {
     this.colorBuf = this._buf(mesh.vertexColors, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST);
     this.indexBuf = this._buf(mesh.indexBuffer, GPUBufferUsage.INDEX);
     this.triangles = mesh.indexBuffer;
-    this.seamLines = mesh.seamLines;
+    this.drawn = mesh;
     this.numSeamLines = mesh.seamLines.length / 3;
     this.seamLineBuf = this.numSeamLines > 0 ? this._buf(mesh.seamLines, GPUBufferUsage.VERTEX) : null;
     this.numClosureLines = mesh.closureLines.length / 3;
@@ -297,8 +301,8 @@ export class NedoSolver {
   /** Follow a change of the seam colours without rebuilding the garment. */
   recolorSeams(): void {
     if (!this.seamLineBuf) return;
-    recolorSeamLines(this.seamLines);
-    this.device.queue.writeBuffer(this.seamLineBuf, 0, this.seamLines as Uint32Array<ArrayBuffer>);
+    recolorSeamLines(this.drawn.seamLines);
+    this.hidePanels(this.hidden);
   }
 
   private _buf(data: ArrayBufferView, usage: GPUBufferUsageFlags): GPUBuffer {
@@ -639,6 +643,26 @@ export class NedoSolver {
 
   getArrangePositions(): Float32Array {
     return this.arrangePositionsCPU;
+  }
+
+  /** Leaves these pieces, by number, out of the picture and out of reach of the pointer. They are simulated as before. */
+  hidePanels(hidden: ReadonlySet<number>): void {
+    this.hidden = hidden;
+    const { indexBuffer, seamLines, closureLines, buttons } = this.drawn;
+    /** The groups of three numbers whose first `corners` are corners of pieces that are drawn; also puts them in `buffer`. */
+    const shown = (values: Uint32Array, corners: number, buffer: GPUBuffer | null): Uint32Array<ArrayBuffer> => {
+      const kept = values.filter((_, i) => {
+        const first = i - (i % 3);
+        for (let k = 0; k < corners; k++) if (hidden.has(this.panelIds[values[first + k]!]!)) return false;
+        return true;
+      }) as Uint32Array<ArrayBuffer>;
+      if (buffer && kept.length > 0) this.device.queue.writeBuffer(buffer, 0, kept);
+      return kept;
+    };
+    this.triangles = shown(indexBuffer, 3, this.indexBuf);
+    this.numSeamLines = shown(seamLines, 2, this.seamLineBuf).length / 3;
+    this.numClosureLines = shown(closureLines, 2, this.closureLineBuf).length / 3;
+    this.numButtons = shown(buttons, 1, this.buttonBuf).length / 3;
   }
 
   /** Put a panel where `move` takes it from its `base` positions (while arranging, before any simulation step). */

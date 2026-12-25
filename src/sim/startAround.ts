@@ -1,5 +1,6 @@
 // Pieces are placed for a standard body. This moves them to start around a body of another size.
 import type { GarmentMeshData, PatternPanel } from '../types';
+import type { Triple } from '../pattern/placement';
 import type { LoadedAvatarSdf } from './avatarLoader';
 import { distanceToBody } from './bodySdf';
 import type { ShapedBody } from './bodyShape';
@@ -10,9 +11,11 @@ const MAX_SHIFT = 0.15;
 /** A garment that starts higher than this hangs from the shoulders (m). */
 const ABOVE_BUST = 0.22;
 
-export function startAround(mesh: GarmentMeshData, panels: readonly PatternPanel[], body: ShapedBody): void {
+/** Returns how far each piece was moved out of the body (m), by id. */
+export function startAround(mesh: GarmentMeshData, panels: readonly PatternPanel[], body: ShapedBody): Map<string, Triple> {
   followShoulders(mesh, panels, body.shoulderRise);
-  clearBody(mesh, body.sdf);
+  const moved = clearBody(mesh, body.sdf);
+  return new Map([...moved].map(([panel, by]) => [panels[panel]!.id, by]));
 }
 
 /**
@@ -45,7 +48,7 @@ function followShoulders(mesh: GarmentMeshData, panels: readonly PatternPanel[],
  * A piece facing the front, back or a side goes straight out until it is clear. All pieces that face the same way move
  * together, so that layers keep their order. Sleeves and other tubes face nowhere and stay, as do pieces lying down.
  */
-function clearBody({ positions, pinTargets, panelIds, facesU32, numFaces, numVerts }: GarmentMeshData, sdf: LoadedAvatarSdf): void {
+function clearBody({ positions, pinTargets, panelIds, facesU32, numFaces, numVerts }: GarmentMeshData, sdf: LoadedAvatarSdf): Map<number, Triple> {
   const panels = new Map<number, { verts: number[]; normal: [number, number, number]; area: number; x: number; z: number }>();
   for (let i = 0; i < numVerts; i++) {
     let panel = panels.get(panelIds[i]!);
@@ -82,8 +85,10 @@ function clearBody({ positions, pinTargets, panelIds, facesU32, numFaces, numVer
       break;
     }
   }
+  const moved = new Map<number, Triple>();
   for (const { dx, dz, shift, verts } of sides.values()) {
     if (shift === 0) continue;
+    for (const i of verts) moved.set(panelIds[i]!, [dx * shift, 0, dz * shift]);
     for (const array of [positions, pinTargets]) {
       for (const i of verts) {
         array[i * 4]! += dx * shift;
@@ -91,4 +96,5 @@ function clearBody({ positions, pinTargets, panelIds, facesU32, numFaces, numVer
       }
     }
   }
+  return moved;
 }
