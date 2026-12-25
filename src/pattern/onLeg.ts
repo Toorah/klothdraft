@@ -1,5 +1,5 @@
 // Puts a piece on a leg of the mannequin, for trousers: around the leg, or in front of or behind it.
-import type { GarmentProject, PanelPlacement, PatternPanel, Vec2 } from '../types';
+import type { GarmentProject, PanelPlacement, PatternPanel, Seam, Vec2 } from '../types';
 import { edgePath } from './marks';
 import { aroundLimb, outlinePoints } from './onArm';
 import type { Triple } from './placement';
@@ -80,20 +80,32 @@ export function legPlacement(source: PatternPanel, zone: LegZone, leg: Leg, { pa
   const level = crotch.length > 0 ? Math.max(...crotch.map((p) => p.y)) * 0.01 : Math.min(Math.max(...ys), Math.min(...ys) + start[1] - ankle[1] + HEM);
   if (crotch.length === 2 || canRollUp(panel, seams)) return aroundLimb(panel, zone, [start, knee, ankle], level);
 
-  const outward = zone === 'left-leg' ? 1 : -1;
   const front = goesBehind(source, zone, panels) ? -1 : 1;
-  const { shift } = panel.placement;
+  const { shift, flat } = panel.placement;
   const placement: PanelPlacement = {
     zone,
     position: { x: 0, y: start[1] - level, z: thigh[2] + front * DISTANCE },
     rotationY: front > 0 ? 0 : Math.PI,
     curvature: CURVATURE,
     ...(shift && { shift }),
+    ...(flat && { flat }),
   };
-  // Wide pieces move outward, so that they do not start in those of the other leg.
-  const inner = Math.max(...points.map((p) => -outward * front * p.x)) * 0.01;
-  const radius = startRadius({ ...panel, placement }, seams, Math.max(...points.map((p) => Math.abs(p.x))) * 0.01);
-  const reach = radius > 0 && !panel.placement.flat ? radius * Math.sin(Math.min(inner / radius, Math.PI / 2)) : inner;
-  placement.position.x = outward * Math.max(Math.abs(thigh[0]), reach + APART);
+  keepLegsApart({ ...panel, placement }, seams, leg);
   return placement;
+}
+
+/**
+ * Moves a piece in front of or behind a leg sideways: in line with the leg, or further out so that a wide one does not
+ * start in those of the other leg. Without its curve it is wider. A piece that was placed by hand stays.
+ */
+export function keepLegsApart(panel: PatternPanel, seams: Seam[], [thigh]: Leg): void {
+  const { placement } = panel;
+  if (placement.moved) return;
+  const outward = placement.zone === 'left-leg' ? 1 : -1;
+  const front = Math.sign(facing(placement));
+  const points = outlinePoints(panel);
+  const inner = Math.max(...points.map((p) => -outward * front * p.x)) * 0.01;
+  const radius = startRadius(panel, seams, Math.max(...points.map((p) => Math.abs(p.x))) * 0.01);
+  const reach = radius > 0 && !placement.flat ? radius * Math.sin(Math.min(inner / radius, Math.PI / 2)) : inner;
+  placement.position.x = outward * Math.max(Math.abs(thigh[0]), reach + APART);
 }

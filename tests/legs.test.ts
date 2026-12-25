@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_FABRICS } from '../src/fabric/presets';
 import { mirrorPlacement, placeTwin } from '../src/pattern/mirrorLink';
-import { crotchPoints, legPlacement, type Leg } from '../src/pattern/onLeg';
+import { crotchPoints, keepLegsApart, legPlacement, type Leg } from '../src/pattern/onLeg';
 import { buildGarmentMesh } from '../src/pattern/triangulate';
 import { parseProjectJson, serializeProject } from '../src/project/storage';
 import type { PanelPlacement, PatternPanel, Seam } from '../src/types';
@@ -56,10 +56,25 @@ describe('a piece on a leg', () => {
   it('is clear of the other leg without its curve too', () => {
     const garment = trousers('two');
     const [front] = garment.panels as [PatternPanel];
+    const innermost = () => {
+      const { positions, numVerts } = buildGarmentMesh([front], [], DEFAULT_FABRICS, 3);
+      return Math.min(...Array.from({ length: numVerts }, (_, v) => positions[v * 4]!));
+    };
+    // Turned off before the leg is chosen, and after.
     front.placement.flat = true;
-    front.placement = { ...legPlacement(front, 'left-leg', LEFT, garment), flat: true };
-    const { positions, numVerts } = buildGarmentMesh([front], [], DEFAULT_FABRICS, 3);
-    expect(Math.min(...Array.from({ length: numVerts }, (_, v) => positions[v * 4]!))).toBeCloseTo(0.01, 3);
+    front.placement = legPlacement(front, 'left-leg', LEFT, garment);
+    expect(innermost()).toBeCloseTo(0.01, 3);
+    const flat = structuredClone(front.placement);
+    delete front.placement.flat;
+    keepLegsApart(front, garment.seams, LEFT);
+    expect(front.placement.position.x).toBeLessThan(flat.position.x - 0.01);
+    front.placement.flat = true;
+    keepLegsApart(front, garment.seams, LEFT);
+    expect(front.placement).toEqual(flat);
+    const byHand = { ...flat, moved: true, position: { x: 0.05, y: 0, z: 0.2 } };
+    front.placement = structuredClone(byHand);
+    keepLegsApart(front, garment.seams, LEFT);
+    expect(front.placement).toEqual(byHand);
   });
 
   it('goes behind the leg if it was on the back, whichever piece comes first', () => {

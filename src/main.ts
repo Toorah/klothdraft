@@ -766,6 +766,7 @@ async function main(): Promise<void> {
       getProject().selectedPanelId = panelId;
       syncUI();
     },
+    legOf: (zone) => (body && (zone === 'left-leg' || zone === 'right-leg') ? body.legs[zone] : null),
     onChange(panels, seams, needsRemesh) {
       pushUndoState();
       const project = getProject();
