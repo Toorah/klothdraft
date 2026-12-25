@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_FABRICS } from '../src/fabric/presets';
 import { buttonShape, closureState, fastenings, renewButtons, setAllOpen, sliderAt } from '../src/pattern/closures';
+import { innerLinePaths } from '../src/pattern/marks';
 import { syncTwin } from '../src/pattern/mirrorLink';
 import { buildGarmentMesh } from '../src/pattern/triangulate';
 import { recenterPanel } from '../src/pattern/turn';
@@ -137,6 +138,42 @@ describe('zippers', () => {
     setAllOpen(jacket, false);
     expect(closureState(jacket)).toBe('closed');
     expect(build(jacket).stitchesU32).toEqual(plain.stitchesU32);
+  });
+});
+
+describe('pins', () => {
+  const pin = (x: number, y: number) => ({ id: `pin${x},${y}`, kind: 'pin' as const, at: { x, y }, size: 1.5 });
+  const PIN = 5;
+
+  it('hold their corner where it starts, inside a piece and on its edge', () => {
+    const jacket = buttonedJacket();
+    const piece = jacket.panels[0]!;
+    piece.buttons = [pin(3, 4), pin(0, -28), pin(80, 0)]; // the last one is not on the cloth
+    const mesh = build(jacket);
+    const held = [...Array(mesh.numVerts).keys()].filter((v) => mesh.pinTargets[v * 4 + 3] === 1);
+    expect(held).toHaveLength(2);
+    for (const v of held) {
+      expect(mesh.panelIds[v]).toBe(0);
+      expect(mesh.pinTargets.slice(v * 4, v * 4 + 3)).toEqual(mesh.positions.slice(v * 4, v * 4 + 3));
+    }
+    const drawn = held.filter((v) => mesh.buttons.some((x, i) => i % 3 === 0 && x === v && mesh.buttons[i + 1] === PIN));
+    expect(drawn).toEqual(held);
+  });
+
+  it('are not closures and are not printed', () => {
+    const { panels } = buttonedJacket();
+    const piece = { ...panels[0]!, buttons: [pin(3, 4)] };
+    expect(closureState({ panels: [piece], seams: [] })).toBe('none');
+    expect(innerLinePaths(piece)).toEqual([]);
+  });
+
+  it('are saved, and get their own ids on a copy', () => {
+    const jacket = buttonedJacket();
+    jacket.panels[0]!.buttons = [pin(3, 4)];
+    const read = parseProjectJson(serializeProject(project(jacket)))!;
+    expect(read.panels[0]!.buttons).toEqual([pin(3, 4)]);
+    renewButtons(read.panels[0]!, () => 'new');
+    expect(read.panels[0]!.buttons).toEqual([{ ...pin(3, 4), id: 'new' }]);
   });
 });
 

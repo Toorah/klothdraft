@@ -118,6 +118,7 @@ export class ActionBar {
       else if (context.tool === 'line') this.renderLine(context);
       else if (context.tool === 'seam') this.renderSeam(context);
       else if (context.tool === 'button') this.renderButton(context);
+      else if (context.tool === 'pin') this.text('Tap a piece to pin it. It stays at that spot where you placed it in 3D.', true);
       else if (context.tool === 'curve') this.renderCurve(context);
       else if (context.tool === 'sheet') this.renderSheet(context);
     }
@@ -338,6 +339,10 @@ export class ActionBar {
         title: point.canDelete ? undefined : `A ${point.inner ? 'line this short' : 'piece with three points'} can only be deleted as a whole`,
       });
       if (point.inner) this.deleteLineButton(false); // here Backspace deletes the point
+    } else if (button?.kind === 'pin') {
+      this.text('Pin');
+      this.text(button.outside ? 'Not on the cloth, so it holds nothing.' : 'Holds the piece where it is placed in 3D. Drag it to move it.', true);
+      this.button('Delete pin', () => editor.deleteSelectedButton());
     } else if (button) {
       const what = button.kind === 'button' ? 'Button' : 'Buttonhole';
       this.text(place === 'details' ? what : `${what}, ${button.size} cm. Drag it to move it.`, true);

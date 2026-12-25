@@ -1,5 +1,6 @@
 // Closures: buttons with their buttonholes, and seams that are zippers. Each one can be open or closed. An open closure
 // leaves the mesh as it is and only drops stitches, so the cloth on the body can go on from where it is.
+// Pins are stored with the buttons, because they move, turn, copy and cut along with a piece in the same way.
 import type { ButtonMark, GarmentProject, PatternPanel, PatternPoint, Seam, Vec2 } from '../types';
 
 /** Diameter of a new button, and how much longer than that its buttonhole is (cm). */
@@ -88,19 +89,21 @@ export function setAllOpen({ panels, seams }: Closures, open: boolean): void {
   for (const seam of seams) if (seam.zip) setOpen(seam, open);
 }
 
-/** The lines that mark a button (a circle with a cross) or a buttonhole (a slit with ends), at true size. */
-export function buttonShape({ kind, at, size }: ButtonMark, grain: number, along: boolean): { points: Vec2[]; closed?: boolean }[] {
+/** The lines that mark a button (a circle with a cross), a buttonhole (a slit with ends) or a pin (a ring around a dot), at true size. */
+export function buttonShape({ kind, at, size }: ButtonMark, grain: number, along: boolean): { points: Vec2[]; closed?: boolean; solid?: boolean }[] {
   const r = size / 2;
   const line = (angle: number, middle: Vec2, half: number): Vec2[] => {
     const [x, y] = [Math.cos(angle) * half, Math.sin(angle) * half];
     return [{ x: middle.x - x, y: middle.y - y }, { x: middle.x + x, y: middle.y + y }];
   };
-  if (kind === 'button') {
-    const circle = Array.from({ length: 24 }, (_, i) => {
+  const circle = (radius: number): Vec2[] =>
+    Array.from({ length: 24 }, (_, i) => {
       const angle = (i * Math.PI) / 12;
-      return { x: at.x + Math.cos(angle) * r, y: at.y + Math.sin(angle) * r };
+      return { x: at.x + Math.cos(angle) * radius, y: at.y + Math.sin(angle) * radius };
     });
-    return [{ points: circle, closed: true }, { points: line(grain, at, r * 0.4) }, { points: line(grain + Math.PI / 2, at, r * 0.4) }];
+  if (kind === 'pin') return [{ points: circle(r), closed: true }, { points: circle(r * 0.45), closed: true, solid: true }];
+  if (kind === 'button') {
+    return [{ points: circle(r), closed: true }, { points: line(grain, at, r * 0.4) }, { points: line(grain + Math.PI / 2, at, r * 0.4) }];
   }
   const angle = along ? grain : grain + Math.PI / 2;
   const slit = line(angle, at, r);

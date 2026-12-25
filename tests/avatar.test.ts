@@ -7,7 +7,7 @@ import { distanceToBody } from '../src/sim/bodySdf';
 import { shapeBody, type ShapedBody } from '../src/sim/bodyShape';
 import { startAround } from '../src/sim/startAround';
 import { DEFAULT_FABRICS } from '../src/fabric/presets';
-import { createBodiceALineDress, STANDARD_ARM } from '../src/pattern/presets';
+import { createBodiceALineDress, STANDARD_ARM, STANDARD_LEG } from '../src/pattern/presets';
 import { buildGarmentMesh } from '../src/pattern/triangulate';
 import type { AvatarMeasurements } from '../src/types';
 
@@ -195,8 +195,8 @@ describe('pieces that start inside a larger body', () => {
   });
 });
 
-it('has its arms where the sleeves of the presets are', () => {
-  make('female').arms['left-arm'].forEach((joint, i) => {
-    joint.forEach((value, k) => expect(value).toBeCloseTo(STANDARD_ARM[i]![k]!, 3));
-  });
+it('has its arms and legs where the sleeves and trousers of the presets are', () => {
+  const { arms, legs } = make('female');
+  arms['left-arm'].forEach((joint, i) => joint.forEach((value, k) => expect(value).toBeCloseTo(STANDARD_ARM[i]![k]!, 3)));
+  legs['left-leg'].forEach((joint, i) => joint.forEach((value, k) => expect(value).toBeCloseTo(STANDARD_LEG[i]![k]!, 3)));
 });

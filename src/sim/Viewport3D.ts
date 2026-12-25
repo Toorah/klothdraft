@@ -1,7 +1,7 @@
 // Atelier 3D — 3D WebGPU Studio Viewport (Orbit + 3D Grab/Pin, Skinned MakeHuman Avatars, Fit Heatmap, PNG Snapshot)
 // Changed from upstream Atelier 3D: single-pointer drag tracking, two-finger pan/pinch, seam colours, body-only view,
 // pen moves cloth while fingers move the view, sideways panning, front/side/back buttons,
-// move and turn handles on the selected piece; the garment can be unbound; buttons and zippers; pictures of the garment for the library;
+// move and turn handles on the selected piece; the garment can be unbound; buttons, zippers and pins; pictures of the garment for the library;
 // a press takes the cloth that is seen under the pointer.
 import { type AvatarGender } from './avatar';
 import { SKINNED_VERTEX_STRIDE } from './avatarLoader';
@@ -303,7 +303,7 @@ export class Viewport3D {
       depthStencil: { format: 'depth24plus', depthWriteEnabled: true, depthCompare: 'less-equal' },
     });
 
-    // --- Buttons, buttonholes and zipper sliders (one square on the cloth each) ---
+    // --- Buttons, buttonholes, zipper sliders and pins (one square on the cloth each) ---
     this.buttonPipeline = device.createRenderPipeline({
       label: 'button_render',
       layout: clothLayout,

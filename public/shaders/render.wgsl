@@ -1,4 +1,4 @@
-// Changed from upstream Atelier 3D: seam line pass; buttons and zippers.
+// Changed from upstream Atelier 3D: seam line pass; buttons, zippers and pins.
 // Atelier 3D — Studio PBR: Smooth-Shaded Cloth + Fit/Tension Heatmap
 // + GPU Linear-Blend-Skinned MakeHuman Avatar (soft shadowed studio lighting)
 
@@ -402,8 +402,8 @@ fn seam_line_fs(in: SeamLineOut) -> @location(0) vec4<f32> {
 }
 
 // ---------------------------------------------------------------------------
-// Buttons, buttonholes and zipper sliders, lying on the cloth at true size.
-// Buttonholes get wider with distance, so that they never become too thin to see.
+// Buttons, buttonholes, zipper sliders and pins, lying on the cloth at true size.
+// Buttonholes and pins get wider with distance, so that they never become too thin or small to see.
 // ---------------------------------------------------------------------------
 
 struct ButtonOut {
@@ -417,7 +417,7 @@ struct ButtonOut {
 @vertex
 fn button_vs(
     @builtin(vertex_index) vid: u32,
-    @location(0) vertex_kind: vec2<u32>, // kind: 0 button, 1 hole across, 2 hole along, 3 slider, 4 where a closed button is sewn on, plus 8 times the vertex of the button
+    @location(0) vertex_kind: vec2<u32>, // kind: 0 button, 1 hole across, 2 hole along, 3 slider, 4 where a closed button is sewn on, plus 8 times the vertex of the button, 5 pin
     @location(1) size: f32,
 ) -> ButtonOut {
     let kind = vertex_kind.y & 7u;
@@ -426,7 +426,7 @@ fn button_vs(
     var n = select(vec3<f32>(0.0, 0.0, 1.0), ns / max(length(ns), 1e-6), length(ns) > 1e-6);
     let to_eye = cam.eye_pos.xyz - positions[vertex_kind.x].xyz;
     let is_hole = kind == 1u || kind == 2u;
-    if (is_hole && dot(n, to_eye) < 0.0) { n = -n; } // it goes through the cloth, so it shows on both sides
+    if ((is_hole || kind == 5u) && dot(n, to_eye) < 0.0) { n = -n; } // it goes through the cloth, so it shows on both sides
     let up = select(vec3<f32>(0.0, 1.0, 0.0), vec3<f32>(0.0, 0.0, -1.0), abs(n.y) > 0.9);
     let right = normalize(cross(up, n));
     let at = vec2<f32>(f32(vid & 1u), f32(vid >> 1u)) * 2.0 - 1.0;
@@ -435,6 +435,7 @@ fn button_vs(
     if (kind == 1u) { reach = vec2<f32>(size * 0.5 + edge, edge); }
     if (kind == 2u) { reach = vec2<f32>(edge, size * 0.5 + edge); }
     if (kind == 3u) { reach.x = size * 0.35; }
+    if (kind == 5u) { reach = vec2<f32>(max(size * 0.5, length(to_eye) * 0.005)); } // easy to see from far away
     let lift = select(0.004, 0.0035, is_hole || kind == 4u);
 
     var out: ButtonOut;
@@ -463,6 +464,9 @@ fn button_fs(in: ButtonOut) -> @location(0) vec4<f32> {
     if (in.kind == 4u) {
         if (r < 0.5) { discard; }
         return vec4<f32>(select(vec3<f32>(0.93, 0.90, 0.84) * light, vec3<f32>(0.08, 0.08, 0.09), r < 0.75), 1.0);
+    }
+    if (in.kind == 5u) { // red, with a light ring to show on red cloth
+        return vec4<f32>(select(vec3<f32>(0.85, 0.12, 0.10), vec3<f32>(0.96, 0.94, 0.90), r > 0.7) * light, 1.0);
     }
     let in_thread_hole = length(abs(in.at) - vec2<f32>(0.24)) < 0.12;
     let rim = select(1.0, 0.72, r > 0.8);
