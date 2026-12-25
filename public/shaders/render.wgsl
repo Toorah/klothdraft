@@ -386,7 +386,7 @@ fn seam_line_vs(
         + along * select(trim, -trim, at_b)
         + side * select(-half_width, half_width, vid >= 2u)
         + along * select(-half_width, half_width, at_b) * 0.5 // close gaps on curves
-        + view * 0.005; // sit just in front of the cloth
+        + view * 0.002; // sit just in front of the cloth, but behind another layer, which can be 4 mm away
 
     var out: SeamLineOut;
     out.clip_pos = cam.view_proj * vec4<f32>(wp, 1.0);

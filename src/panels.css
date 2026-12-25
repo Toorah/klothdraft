@@ -105,3 +105,37 @@ input[type="range"] { width: 100%; height: calc(var(--control) * 0.75); margin: 
 div.import-pages:not([hidden]) { display: grid; gap: 8px; }
 .import-options h3 { margin-top: 8px; }
 .import-tray { display: grid; gap: 8px; padding: 1px; }
+
+/* Layers */
+.layer-actions { display: flex; gap: 6px; }
+.layer-actions .btn:not(.icon) { flex: 1; }
+#page-layers .field { color: var(--muted); }
+#layer-group-name { width: 60%; min-width: 0; }
+.layer-list { flex: none; padding-bottom: 24px; list-style: none; user-select: none; -webkit-user-select: none; }
+.layer-row {
+  position: relative;
+  display: flex;
+  align-items: stretch;
+  min-height: calc(var(--control) + 4px);
+  padding-left: calc(var(--depth) * 22px);
+  border-bottom: 1px solid var(--border);
+}
+.layer-row.picked { background: var(--accent-bg); }
+.layer-row.dragged { opacity: 0.5; }
+.layer-row.dimmed .layer-name { color: var(--muted); text-decoration: line-through; }
+.layer-row button { flex: none; width: calc(var(--control) * 0.8); padding: 0; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; }
+.layer-row svg { width: 18px; height: 18px; vertical-align: middle; }
+.layer-row .layer-grip { width: 24px; color: var(--muted); cursor: grab; touch-action: none; }
+.layer-row .layer-fold { width: 24px; }
+.layer-fold[aria-expanded="false"] svg { transform: rotate(-90deg); }
+.layer-row .layer-name { flex: 1; min-width: 0; padding: 0 4px; overflow: hidden; text-align: left; text-overflow: ellipsis; white-space: nowrap; touch-action: pan-y; }
+.layer-row .layer-name:disabled { cursor: default; }
+.layer-row .layer-switch { color: var(--muted); }
+.layer-row .layer-switch.on { color: var(--accent); }
+.layer-row .layer-switch:disabled { opacity: 0.45; cursor: default; }
+.layer-row button:enabled:hover { background: var(--surface-2); }
+/* Where a dragged layer goes. */
+.layer-row[data-drop]::after { content: ""; position: absolute; inset: -1px 0 auto calc(var(--depth) * 22px); height: 0; border-top: 3px solid var(--accent); pointer-events: none; }
+.layer-row:is([data-drop="below"], [data-drop="bottom"])::after { inset-block: auto -2px; }
+.layer-row[data-drop="bottom"]::after { left: 0; }
+.layer-row[data-drop="in"]::after { inset-block: 0; height: auto; border: 2px solid var(--accent); }

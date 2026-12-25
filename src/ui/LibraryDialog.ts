@@ -1,4 +1,5 @@
 // File > New project: the built-in presets and the user's own patterns as cards. File > Save to library adds to the latter.
+import { wornPieces } from '../pattern/layers';
 import { innerLinePaths, markLines } from '../pattern/marks';
 import { PRESETS, type Preset } from '../pattern/presets';
 import { panelOutlinePath } from '../pattern/svgIO';
@@ -154,7 +155,8 @@ export class LibraryDialog {
 
   private ownCard(pattern: OwnPattern): HTMLElement {
     const { name, project, picture } = pattern;
-    const pictures: Element[] = [patternPicture(parseProjectJson(project)?.panels ?? [])];
+    const saved = parseProjectJson(project);
+    const pictures: Element[] = [patternPicture(saved ? wornPieces(saved) : [])];
     if (picture) pictures.push(this.photo(picture));
     const item = this.card(name, pictures, () => this.callbacks.onOwn(project));
     const remove = button('Delete', 'btn library-delete', async () => {

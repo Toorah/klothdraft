@@ -62,8 +62,7 @@ export function pickCloth(ray: Ray, cloth: Triangles, body: Triangles | null): P
 
   let best: PickedCloth | null = null;
   let bestScore = Infinity;
-  for (let i = 0; i < (corners?.length ?? positions.length / stride); i++) {
-    const vertex = corners ? corners[i]! : i;
+  for (const vertex of corners ?? indices) {
     const at: Triple = [positions[vertex * stride]!, positions[vertex * stride + 1]!, positions[vertex * stride + 2]!];
     const from = at.map((x, k) => x - ray.origin[k]!);
     const depth = from[0]! * ray.dir[0] + from[1]! * ray.dir[1] + from[2]! * ray.dir[2];

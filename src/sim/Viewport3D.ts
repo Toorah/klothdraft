@@ -2,7 +2,7 @@
 // Changed from upstream Atelier 3D: single-pointer drag tracking, two-finger pan/pinch, seam colours, body-only view,
 // pen moves cloth while fingers move the view, sideways panning, front/side/back buttons,
 // move and turn handles on the selected piece; the garment can be unbound; buttons, zippers and pins; pictures of the garment for the library;
-// a press takes the cloth that is seen under the pointer.
+// a press takes the cloth that is seen under the pointer; pieces can be hidden.
 import { type AvatarGender } from './avatar';
 import { SKINNED_VERTEX_STRIDE } from './avatarLoader';
 import type { ShapedBody } from './bodyShape';
@@ -517,7 +517,7 @@ export class Viewport3D {
   /** Average vertex position of the piece that has the handles, or null when there is none. */
   private _gizmoCenter(): Triple | null {
     const solver = this.boundSolver;
-    if (!this.arrangeMode || this.bodyOnly || !solver) return null;
+    if (!this.arrangeMode || this.bodyOnly || !solver || solver.hidden.has(this.selectedPanel)) return null;
     const positions = solver.getArrangePositions();
     const sum: Triple = [0, 0, 0];
     let count = 0;
@@ -912,7 +912,7 @@ export class Viewport3D {
       shadowPass.setPipeline(this.shadowClothPipeline);
       shadowPass.setBindGroup(0, this.shadowClothBG);
       shadowPass.setIndexBuffer(solver.indexBuf, 'uint32');
-      shadowPass.drawIndexed(solver.numFaces * 3);
+      shadowPass.drawIndexed(solver.triangles.length);
     }
     shadowPass.end();
 
@@ -958,7 +958,7 @@ export class Viewport3D {
       rpass.setPipeline(this.clothPipeline);
       rpass.setBindGroup(0, this.clothBG);
       rpass.setIndexBuffer(solver.indexBuf, 'uint32');
-      rpass.drawIndexed(solver.numFaces * 3);
+      rpass.drawIndexed(solver.triangles.length);
 
       if (this.showSeamColors && solver.seamLineBuf) {
         rpass.setPipeline(this.seamLinePipeline);

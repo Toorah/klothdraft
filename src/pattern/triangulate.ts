@@ -1,6 +1,6 @@
 // Changed from upstream Atelier 3D: emits coloured seam lines and connectors; tilted placements;
 // darts are cut out and sewn shut; the mesh follows inner lines and leaves out holes; the print follows the grainline; stacked start layers; buttons, zippers, knots and pins; a piece sewn to itself starts rolled up, unless that is turned off; seams of several edges; halves of a cut piece start where it was; the curve can be turned off;
-// which way is out of a closed shape.
+// which way is out of a closed shape; how far layers moved the pieces.
 // Pattern outline sampling, constrained Delaunay triangulation and garment
 // mesh assembly for the Atelier 3D solver.
 //
@@ -778,6 +778,7 @@ function emptyMesh(): GarmentMeshData {
     faceBulk: new Float32Array(0),
     faceSlope: new Float32Array(0),
     faceOutward: new Float32Array(0),
+    layerShifts: new Map(),
     vertexColors: new Float32Array(0),
   };
 }
@@ -985,7 +986,7 @@ export function buildGarmentMesh(
     if (button === undefined || hole === undefined) return [];
     return [{ button, hole, open: !!f.button.open, id: f.button.id, knot: f.button.kind === 'knot' }];
   });
-  separateStartLayers(positionValues, placedPieces, buttonPairs.filter((pair) => !pair.knot));
+  const layerShifts = separateStartLayers(positionValues, placedPieces, buttonPairs.filter((pair) => !pair.knot));
 
   /* -------- outward side of closed shapes -------- */
 
@@ -1391,6 +1392,7 @@ export function buildGarmentMesh(
     faceBulk,
     faceSlope,
     faceOutward,
+    layerShifts,
     vertexColors,
   };
 }
