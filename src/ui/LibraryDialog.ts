@@ -1,5 +1,5 @@
 // File > New project: the built-in presets and the user's own patterns as cards. File > Save to library adds to the latter.
-import { innerLinePaths } from '../pattern/marks';
+import { innerLinePaths, markLines } from '../pattern/marks';
 import { PRESETS, type Preset } from '../pattern/presets';
 import { panelOutlinePath } from '../pattern/svgIO';
 import { deleteOwnPattern, listOwnPatterns, putOwnPattern, type OwnPattern } from '../project/ownPatterns';
@@ -34,7 +34,7 @@ function patternPicture(panels: PatternPanel[]): SVGSVGElement {
   for (const panel of panels) {
     const { x, y } = panel.canvasOffset;
     add(panelOutlinePath(panel));
-    for (const { points } of innerLinePaths(panel)) {
+    for (const { points } of [...innerLinePaths(panel), ...markLines(panel, new Set(['darts']))]) {
       add(`M ${points.map((p) => `${p.x + x} ${-(p.y + y)}`).join(' L ')}`, 'inner');
     }
   }

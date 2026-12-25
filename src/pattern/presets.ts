@@ -14,6 +14,7 @@ import type {
   Vec2,
 } from '../types';
 import { BUTTON_SIZE, HOLE_EXTRA } from './closures';
+import type { MarkKind } from './marks';
 import { armPlacement, type Arm } from './onArm';
 
 const DEFAULT_FABRIC_ID = 'cotton-poplin';
@@ -487,6 +488,8 @@ export interface Preset {
   pressure?: number;
   /** Start without the mannequin, for things that are not worn. */
   hideBody?: boolean;
+  /** Marks to switch on when it is opened, because they are what it shows. */
+  marks?: readonly MarkKind[];
 }
 
 /** The presets of the library, in the order it shows them. A first visit opens the first one. */
@@ -495,6 +498,6 @@ export const PRESETS: readonly Preset[] = [
   { id: 'top', name: 'Classic Top', create: createSimpleTop },
   { id: 'sleeved-top', name: 'Long-Sleeved Top', create: createSleevedTop },
   { id: 'shirt', name: 'Shirt with Buttons', create: createButtonShirt },
-  { id: 'skirt', name: 'Skirt with Zipper and Darts', create: createDartedSkirt },
+  { id: 'skirt', name: 'Skirt with Zipper and Darts', create: createDartedSkirt, marks: ['darts'] },
   { id: 'pillow', name: 'Pillow', create: createPillow, pressure: 10, hideBody: true },
 ];
