@@ -53,6 +53,15 @@ describe('a piece on a leg', () => {
     expect(panels.map((p) => p.placement.zone)).toEqual(['left-leg', 'left-leg', 'right-leg', 'right-leg']);
   });
 
+  it('is clear of the other leg without its curve too', () => {
+    const garment = trousers('two');
+    const [front] = garment.panels as [PatternPanel];
+    front.placement.flat = true;
+    front.placement = { ...legPlacement(front, 'left-leg', LEFT, garment), flat: true };
+    const { positions, numVerts } = buildGarmentMesh([front], [], DEFAULT_FABRICS, 3);
+    expect(Math.min(...Array.from({ length: numVerts }, (_, v) => positions[v * 4]!))).toBeCloseTo(0.01, 3);
+  });
+
   it('goes behind the leg if it was on the back, whichever piece comes first', () => {
     const garment = trousers('two');
     const [front, back] = garment.panels as [PatternPanel, PatternPanel];

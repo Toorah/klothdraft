@@ -93,7 +93,7 @@ export function legPlacement(source: PatternPanel, zone: LegZone, leg: Leg, { pa
   // Wide pieces move outward, so that they do not start in those of the other leg.
   const inner = Math.max(...points.map((p) => -outward * front * p.x)) * 0.01;
   const radius = startRadius({ ...panel, placement }, seams, Math.max(...points.map((p) => Math.abs(p.x))) * 0.01);
-  const reach = radius > 0 ? radius * Math.sin(Math.min(inner / radius, Math.PI / 2)) : inner;
+  const reach = radius > 0 && !panel.placement.flat ? radius * Math.sin(Math.min(inner / radius, Math.PI / 2)) : inner;
   placement.position.x = outward * Math.max(Math.abs(thigh[0]), reach + APART);
   return placement;
 }

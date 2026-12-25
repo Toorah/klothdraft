@@ -1,5 +1,5 @@
 // Changed from upstream Atelier 3D: reads the mirrorId and mirrorTurn of linked mirrored pieces; saves only the added fabrics a project uses;
-// reads the reference sheet and its joined pages, tilted placements and point types; sewing marks and grain; inner lines; closures; the autosave holds every open tab; pressure; unrolled pieces; halves of a cut piece.
+// reads the reference sheet and its joined pages, tilted placements and point types; sewing marks and grain; inner lines; closures; the autosave holds every open tab; pressure; unrolled pieces; halves of a cut piece; pieces that start flat.
 // Local autosave persistence for Atelier 3D garment projects.
 //
 // The on-disk format is a plain GarmentProject with a top-level `version`
@@ -199,6 +199,7 @@ function parsePlacement(value: unknown): PanelPlacement | null {
   const shift = parseVec2(value.shift);
   if (shift) placement.shift = shift;
   if (Array.isArray(value.bends)) placement.bends = value.bends.flatMap(parseBend);
+  if (value.flat === true) placement.flat = true;
   const wrap = parseWrap(value.wrap);
   if (wrap) placement.wrap = wrap;
   return placement;

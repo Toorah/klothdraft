@@ -1,5 +1,5 @@
 // Changed from upstream Atelier 3D: handleType in PatternPoint; seamLines in GarmentMeshData; mirrorId and mirrorTurn in PatternPanel; rotationX, rotationZ, moved, turn and shift in PanelPlacement; SheetReference with joined pages;
-// sewing marks (Dart, EdgeMarks) and grain; InnerLine; closures (ButtonMark, zip and open in Seam, buttons and closureLines in GarmentMeshData); pressure; countA and countB in Seam; unrolled in PatternPanel; wrap in PanelPlacement.
+// sewing marks (Dart, EdgeMarks) and grain; InnerLine; closures (ButtonMark, zip and open in Seam, buttons and closureLines in GarmentMeshData); pressure; countA and countB in Seam; unrolled in PatternPanel; flat in PanelPlacement; wrap in PanelPlacement.
 // Shared domain contracts for Atelier 3D (OSS CLO 3D alternative powered by NeDO WebGPU)
 
 export interface Vec2 {
@@ -81,6 +81,8 @@ export interface PanelPlacement {
   rotationX?: number;
   rotationZ?: number;
   curvature: number; // gentle cylindrical wrap radius (0 = flat, >0 = wrap around Y)
+  /** Starts flat instead of with its curve. A piece that starts rolled up does so all the same. */
+  flat?: true;
   /** Placed by hand in 3D, so turning the piece in 2D no longer turns it on the body. */
   moved?: boolean;
   /** Outline to body: undo this turn (radians), then shift (cm). See bodyOutline in pattern/turn.ts. */

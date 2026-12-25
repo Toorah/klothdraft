@@ -185,7 +185,8 @@ async function main(): Promise<void> {
   /** Menu items that stand for another button look like it. */
   const syncPressItems = () => {
     for (const item of pressItems) {
-      item.disabled = !isUsable(item);
+      // Only in the menu: outside it, a button would stay disabled until a menu opens again.
+      item.disabled = item.classList.contains('menu-item') && !isUsable(item);
       if (item.classList.contains('menu-toggle')) setToggle(item, pressTarget(item).classList.contains('active'));
     }
   };
@@ -614,8 +615,10 @@ async function main(): Promise<void> {
     avatarPanel.render(avatarGender, measurements, body?.sizes ?? null);
     fabricPanel.render(library, new Set(fabricTargets().map((p) => p.fabricId)), sel?.name ?? null, project.panels.length);
     const closures = closureState(project);
-    fastenBtn.hidden = closures === 'none';
-    setToggle(fastenBtn, closures === 'closed');
+    for (const button of [fastenBtn, document.getElementById('btn-fasten3d')!]) {
+      button.hidden = closures === 'none';
+      setToggle(button, closures === 'closed');
+    }
     pressureInput.value = String(project.pressure ?? 0);
     document.getElementById('pressure-field')!.hidden = closedShapes(project.panels, project.seams).length === 0;
     renderTabs();
@@ -1439,7 +1442,7 @@ async function main(): Promise<void> {
     const sel = project.panels.find((p) => p.id === project.selectedPanelId);
     if (!sel) return;
     pushUndoState();
-    const { position: { y }, shift } = sel.placement;
+    const { position: { y }, shift, flat } = sel.placement;
     if (zone === 'back') {
       sel.placement = { zone: 'back', position: { x: 0, y, z: -0.22 }, rotationY: Math.PI, curvature: 0.18 };
     } else if (zone === 'left') {
@@ -1454,6 +1457,7 @@ async function main(): Promise<void> {
       sel.placement = { zone: 'front', position: { x: 0, y, z: 0.22 }, rotationY: 0, curvature: 0.18 };
     }
     if (shift) sel.placement.shift ??= shift;
+    if (flat) sel.placement.flat = flat;
     syncUI();
     scheduleAutosave();
     rebuildSimulation(false);
@@ -1619,7 +1623,7 @@ async function main(): Promise<void> {
       clone.canvasOffset.x = Math.round((rightEdge + 12 - minX) * 10) / 10;
     }
 
-    const { shift } = clone.placement;
+    const { shift, flat } = clone.placement;
     // Flip Front <-> Back automatically so duplicating a front bodice gives a ready-to-sew back panel
     if (clone.placement.zone === 'front') {
       clone.placement = {
@@ -1637,6 +1641,7 @@ async function main(): Promise<void> {
       };
     }
     if (shift) clone.placement.shift = shift;
+    if (flat) clone.placement.flat = flat;
 
     project.panels.push(clone);
     project.selectedPanelId = clone.id;

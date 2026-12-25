@@ -450,6 +450,12 @@ export class ActionBar {
           title: 'Start as a tube, with the two sewn sides together. Turned off, the piece starts open',
         });
       }
+      if (piece.curved !== null) {
+        this.button('Start curved', () => editor.toggleCurved(), {
+          pressed: piece.curved,
+          title: 'Start curved around the body. Turned off, the piece starts flat',
+        });
+      }
       if (place === 'details') this.fabricField(piece.fabric);
       this.separator();
       if (shown('allowance')) this.allowanceButton('every edge of this piece');

@@ -3,7 +3,7 @@
 import type { PatternPanel, Seam, Vec2 } from '../types';
 import { edgePath } from './marks';
 import { alongRun, edgeRun } from './seamRuns';
-import { startRadius } from './triangulate';
+import { startRadius, startsFlat } from './triangulate';
 import { bodyPiece } from './turn';
 
 /**
@@ -57,6 +57,7 @@ export function placeOnLines(panels: PatternPanel[], seams: Seam[], id: string):
     ...placement,
     ...(wrap && { wrap: { ...wrap, whole: undefined } }),
     position: { ...placement.position },
+    flat: startsFlat(onBody, seams) || undefined,
     curvature: startRadius(onBody, seams, reach * 0.01),
     moved: true, // so that turning the piece in 2D does not turn it off the line
     turn: -angle,
