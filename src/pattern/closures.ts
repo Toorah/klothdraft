@@ -1,4 +1,4 @@
-// Closures: buttons with their buttonholes, and seams that are zippers. Each one can be open or closed. An open closure
+// Closures: buttons with their buttonholes, pairs of knots that hold two ties together, and seams that are zippers. Each one can be open or closed. An open closure
 // leaves the mesh as it is and only drops stitches, so the cloth on the body can go on from where it is.
 // Pins are stored with the buttons, because they move, turn, copy and cut along with a piece in the same way.
 import type { ButtonMark, GarmentProject, PatternPanel, PatternPoint, Seam, Vec2 } from '../types';
@@ -6,6 +6,8 @@ import type { ButtonMark, GarmentProject, PatternPanel, PatternPoint, Seam, Vec2
 /** Diameter of a new button, and how much longer than that its buttonhole is (cm). */
 export const BUTTON_SIZE = 1.5;
 export const HOLE_EXTRA = 0.3;
+/** Width of a new knot (cm). It is only for looks. */
+export const KNOT_SIZE = 3;
 
 export function mapButtons(
   buttons: ButtonMark[] | undefined,
@@ -27,15 +29,15 @@ export interface Fastening {
   holePanel: PatternPanel;
 }
 
-/** Every button that has a buttonhole. One whose buttonhole was deleted counts as loose. */
+/** Every button that has a buttonhole, and every pair of knots. One whose other half was deleted counts as loose. */
 export function fastenings(panels: PatternPanel[]): Fastening[] {
   const holes = new Map(
-    panels.flatMap((panel) => (panel.buttons ?? []).filter((b) => b.kind === 'hole').map((hole) => [hole.id, { hole, panel }])),
+    panels.flatMap((panel) => (panel.buttons ?? []).filter((b) => b.kind === 'hole' || b.kind === 'knot').map((hole) => [hole.id, { hole, panel }])),
   );
   return panels.flatMap((panel) =>
     (panel.buttons ?? []).flatMap((button): Fastening[] => {
-      const found = button.kind === 'button' && button.hole ? holes.get(button.hole) : undefined;
-      return found ? [{ button, buttonPanel: panel, hole: found.hole, holePanel: found.panel }] : [];
+      const found = button.hole ? holes.get(button.hole) : undefined;
+      return found && found.hole.kind === (button.kind === 'button' ? 'hole' : button.kind) ? [{ button, buttonPanel: panel, hole: found.hole, holePanel: found.panel }] : [];
     }),
   );
 }
@@ -89,7 +91,7 @@ export function setAllOpen({ panels, seams }: Closures, open: boolean): void {
   for (const seam of seams) if (seam.zip) setOpen(seam, open);
 }
 
-/** The lines that mark a button (a circle with a cross), a buttonhole (a slit with ends) or a pin (a ring around a dot), at true size. */
+/** The lines that mark a button (a circle with a cross), a buttonhole (a slit with ends), a knot (a bow) or a pin (a ring around a dot), at true size. */
 export function buttonShape({ kind, at, size }: ButtonMark, grain: number, along: boolean): { points: Vec2[]; closed?: boolean; solid?: boolean }[] {
   const r = size / 2;
   const line = (angle: number, middle: Vec2, half: number): Vec2[] => {
@@ -102,6 +104,10 @@ export function buttonShape({ kind, at, size }: ButtonMark, grain: number, along
       return { x: at.x + Math.cos(angle) * radius, y: at.y + Math.sin(angle) * radius };
     });
   if (kind === 'pin') return [{ points: circle(r), closed: true }, { points: circle(r * 0.45), closed: true, solid: true }];
+  if (kind === 'knot') {
+    const [[a, c], [b, d]] = [line(grain + Math.PI / 2 + 0.6, at, r), line(grain + Math.PI / 2 - 0.6, at, r)] as [[Vec2, Vec2], [Vec2, Vec2]];
+    return [{ points: [a, c, d, b], closed: true }];
+  }
   if (kind === 'button') {
     return [{ points: circle(r), closed: true }, { points: line(grain, at, r * 0.4) }, { points: line(grain + Math.PI / 2, at, r * 0.4) }];
   }

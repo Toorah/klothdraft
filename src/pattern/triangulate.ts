@@ -1,5 +1,5 @@
 // Changed from upstream Atelier 3D: emits coloured seam lines and connectors; tilted placements;
-// darts are cut out and sewn shut; the mesh follows inner lines and leaves out holes; the print follows the grainline; stacked start layers; buttons, zippers and pins; a piece sewn to itself starts rolled up, unless that is turned off; seams of several edges; halves of a cut piece start where it was; the curve can be turned off;
+// darts are cut out and sewn shut; the mesh follows inner lines and leaves out holes; the print follows the grainline; stacked start layers; buttons, zippers, knots and pins; a piece sewn to itself starts rolled up, unless that is turned off; seams of several edges; halves of a cut piece start where it was; the curve can be turned off;
 // which way is out of a closed shape.
 // Pattern outline sampling, constrained Delaunay triangulation and garment
 // mesh assembly for the Atelier 3D solver.
@@ -10,7 +10,7 @@
 //   * `dmInv` is the inverse of the 2x2 rest-shape matrix, packed column-major
 //     as [dm00, dm10, dm01, dm11] (matching ModelBuilder._build_geometry).
 
-import { fastenings, isJoinedAt, sliderAt } from './closures';
+import { BUTTON_SIZE, fastenings, isJoinedAt, sliderAt } from './closures';
 import { dartSides, openHoles, linePolygon } from './holes';
 import { allPoints, edgeEnd, placeOf } from './innerLines';
 import { aroundAxis, multiply, NO_ROTATION, placementRotation, rotate, turnBetween, type Mat3, type Triple } from './placement';
@@ -73,7 +73,7 @@ interface PanelInfo {
 /** Stitches that hold one button, which carries what a seam spreads over many corners. */
 const BUTTON_STITCHES = 4;
 /** Kinds of `GarmentMeshData.buttons`. */
-const DRAWN = { button: 0, across: 1, along: 2, slider: 3, sewnOn: 4, pin: 5 };
+const DRAWN = { button: 0, across: 1, along: 2, slider: 3, sewnOn: 4, pin: 5, knot: 6 };
 const SLIDER_SIZE = 0.8; // cm
 const ZIP_COLOR = 0x8c969696; // grey, a little over half as wide as a seam line
 const BUTTON_LINE_COLOR = 0x66000000; // so thin that seam_line_vs dashes it
@@ -979,13 +979,13 @@ export function buildGarmentMesh(
     const local = info?.buttons.get(id);
     return local === undefined ? undefined : info!.globalStart + local;
   };
-  const buttonPairs = fastenings(panels).flatMap((f): Array<ButtonPair & { open: boolean; id: string }> => {
+  const buttonPairs = fastenings(panels).flatMap((f): Array<ButtonPair & { open: boolean; id: string; knot: boolean }> => {
     const button = cornerOf(f.buttonPanel, f.button.id);
     const hole = cornerOf(f.holePanel, f.hole.id);
     if (button === undefined || hole === undefined) return [];
-    return [{ button, hole, open: !!f.button.open, id: f.button.id }];
+    return [{ button, hole, open: !!f.button.open, id: f.button.id, knot: f.button.kind === 'knot' }];
   });
-  separateStartLayers(positionValues, placedPieces, buttonPairs);
+  separateStartLayers(positionValues, placedPieces, buttonPairs.filter((pair) => !pair.knot));
 
   /* -------- outward side of closed shapes -------- */
 
@@ -1076,16 +1076,22 @@ export function buildGarmentMesh(
   // A closed button is drawn on top of its buttonhole, which shows past its sides.
   // A line joins it to the place where it is sewn on.
   const closed = new Map<string, number>();
-  for (const { button, hole, open, id } of buttonPairs) {
+  for (const { button, hole, open, id, knot } of buttonPairs) {
     if (open || button === hole) continue;
     for (let k = 0; k < BUTTON_STITCHES; k += 1) stitchValues.push(button, hole);
-    closed.set(id, hole);
+    if (!knot) closed.set(id, hole);
     closureLineValues.push(button, hole, BUTTON_LINE_COLOR);
+    if (!knot) continue;
+    // Rings show the two spots until they meet, and then the knot takes their place.
+    const { size } = panels.flatMap((panel) => panel.buttons ?? []).find((b) => b.id === id)!;
+    drawButton(button, DRAWN.sewnOn + hole * 8, BUTTON_SIZE);
+    drawButton(hole, DRAWN.sewnOn + button * 8, BUTTON_SIZE);
+    drawButton(button, DRAWN.knot + hole * 8, size);
   }
   for (const panel of panels) {
     for (const { id, kind, along, size } of panel.buttons ?? []) {
       const own = cornerOf(panel, id);
-      if (own === undefined) continue;
+      if (own === undefined || kind === 'knot') continue;
       if (kind === 'pin') {
         pinned.add(own);
         drawButton(own, DRAWN.pin, size);
