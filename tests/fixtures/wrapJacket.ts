@@ -1,5 +1,6 @@
 // A sleeveless jacket whose fronts overlap, held by a belt: the test case for layers of cloth.
-import type { PatternPanel, Seam } from '../../src/types';
+import { addTie } from '../../src/pattern/ties';
+import type { PatternPanel, Seam, Vec2 } from '../../src/types';
 
 type Outline = [number, number][];
 
@@ -59,4 +60,24 @@ export function buttonedJacket(): ReturnType<typeof wrapJacket> {
   right!.buttons = heights.map((y, i) => ({ id: `b${i}`, kind: 'button', at: { x: 0, y }, size: 1.5, hole: `h${i}` }));
   left!.buttons = heights.map((y, i) => ({ id: `h${i}`, kind: 'hole', at: { x: 0, y }, size: 1.8 }));
   return jacket;
+}
+
+/** The jacket tied at its right side: one tie on the edge of the left front, the other at the side seam. */
+export function tiedJacket(): ReturnType<typeof wrapJacket> {
+  let garment = wrapJacket(false);
+  let ids = 0;
+  const ties = ([['Left front', 5, 0.1], ['Right front', 5, 0.4]] as const).map(([id, edge, t]) => {
+    const added = addTie(garment, garment.panels.find((p) => p.id === id)!, edge, t, (prefix) => `${prefix}-${ids++}`)!;
+    garment = { panels: added.panels, seams: added.seams };
+    return added.tie;
+  });
+  ties.forEach((tie, i) => {
+    // 7 cm from the end that is sewn on
+    const [a, b, c, d] = tie.points as [Vec2, Vec2, Vec2, Vec2];
+    const along = (from: Vec2, to: Vec2): Vec2 => ({ x: from.x + (to.x - from.x) * (7 / 30), y: from.y + (to.y - from.y) * (7 / 30) });
+    const [p, q] = [along(a, d), along(b, c)];
+    tie.buttons = [{ id: `knot${i}`, kind: 'knot', at: { x: (p.x + q.x) / 2, y: (p.y + q.y) / 2 }, size: 3 }];
+  });
+  ties[0]!.buttons![0]!.hole = 'knot1';
+  return garment;
 }

@@ -36,6 +36,7 @@ export const SHORTCUTS: ReadonlyArray<{ title: string; items: readonly Shortcut[
       { label: 'Inner line', keys: 'B', button: '[data-tool="line"]' },
       { label: 'Sew', keys: 'S', button: '[data-tool="seam"]' },
       { label: 'Button', keys: 'Y', button: '[data-tool="button"]' },
+      { label: 'Knot', keys: 'Shift+J', button: '[data-tool="knot"]' },
       { label: 'Pin', keys: 'Shift+N', button: '[data-tool="pin"]' },
       { label: 'Curve', keys: 'C', button: '[data-tool="curve"]' },
       { label: 'Reference', keys: 'R', button: '[data-tool="sheet"]' },
@@ -67,6 +68,15 @@ export const SHORTCUTS: ReadonlyArray<{ title: string; items: readonly Shortcut[
     ],
   },
   {
+    title: 'Layers tab',
+    items: [
+      { label: 'Move layer up', keys: ']', button: '#btn-layer-up' },
+      { label: 'Move layer down', keys: '[', button: '#btn-layer-down' },
+      { label: 'Group', keys: 'Mod+G', button: '#btn-layer-group' },
+      { label: 'Ungroup', keys: 'Shift+Mod+G', button: '#btn-layer-ungroup' },
+    ],
+  },
+  {
     title: 'Edge',
     items: [
       { label: 'Set length', keys: 'E' },
@@ -78,6 +88,7 @@ export const SHORTCUTS: ReadonlyArray<{ title: string; items: readonly Shortcut[
       { label: 'Add dart', keys: 'D' },
       { label: 'Add pleat', keys: 'Shift+Q' },
       { label: 'Add notch', keys: 'I' },
+      { label: 'Add tie', keys: 'Shift+U' },
       { label: 'Copy notches to sewn edge', keys: 'Shift+I' },
       { label: 'Grain along edge', keys: 'Shift+G' },
     ],
@@ -96,11 +107,11 @@ export const SHORTCUTS: ReadonlyArray<{ title: string; items: readonly Shortcut[
       { label: 'Pressed', keys: '4' },
       { label: 'Cut in two', keys: 'Shift+D' },
       { label: 'Cut and sew', keys: 'Shift+E' },
-      { label: ['Delete point', 'Delete notch', 'Delete dart', 'Delete pleats', 'Delete line', 'Delete button', 'Delete pin'], keys: 'Backspace' },
+      { label: ['Delete point', 'Delete notch', 'Delete dart', 'Delete pleats', 'Delete line', 'Delete button', 'Delete knot', 'Delete pin'], keys: 'Backspace' },
     ],
   },
   {
-    title: 'Button and zipper',
+    title: 'Button, zipper and knot',
     items: [
       { label: 'Open', keys: 'Shift+O' },
       { label: 'Set size', keys: 'Z' },

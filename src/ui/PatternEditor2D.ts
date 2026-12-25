@@ -4,7 +4,7 @@
 // reference sheet behind the pieces, sized with a reference line; rotating, scaling and choosing several pieces;
 // pieces made from outlines in the reference; point types that link the two curve handles;
 // edges turned into curves through sampled points; seam allowance, darts, pleats, notches and grainlines; lines, holes and darts inside pieces;
-// buttons, buttonholes, zippers and pins; points only shown while they are edited; two edges of one piece can be sewn together, which rolls it up unless that is turned off; several connected edges sewn as one; cutting a piece in two.
+// buttons, buttonholes, zippers, ties with knots, and pins; points only shown while they are edited; two edges of one piece can be sewn together, which rolls it up unless that is turned off; several connected edges sewn as one; cutting a piece in two; pieces switched off in the layers are left out.
 import type { ButtonMark, Dart, EdgeMarks, FabricPreset, InnerLine, PatternPanel, PatternPoint, PlacementZone, Pleat, Seam, SheetReference, Vec2 } from '../types';
 import { allEdges, allPoints, edgeEnd, flipPoints, mapLines, minPoints, placeOf, setLines } from '../pattern/innerLines';
 import {
@@ -13,6 +13,7 @@ import {
   fastenings,
   HOLE_EXTRA,
   isJoinedAt,
+  KNOT_SIZE,
   mapButtons,
   setButtons,
   setOpen,
@@ -27,6 +28,7 @@ import { placeOnLines } from '../pattern/patch';
 import { findTwin, mirrorEdge, mirrorPoints, placeTwin, syncTwin } from '../pattern/mirrorLink';
 import { moveHandle, pointType, releaseSymmetric, setPointType, type PointType } from '../pattern/pointType';
 import { keepLegsApart, type Leg } from '../pattern/onLeg';
+import { addTie, tieSpot } from '../pattern/ties';
 import { bodyPiece, levelTurn, recenterPanel, turnPoints } from '../pattern/turn';
 import { closestCurve, curvesThrough, largestMiss, MISS_WARNING, replaceEdge, sampleIndex } from '../pattern/curveThrough';
 import type { Cubic } from '../pattern/curveFit';
@@ -61,7 +63,7 @@ import { sheetKey, SheetLayer } from './SheetLayer';
 import { isLightTheme, themeValue, themeFont } from './theme';
 import { TouchPinch, type ClientPoint } from './touchPinch';
 
-export type EditorTool = 'select' | 'draw' | 'line' | 'seam' | 'button' | 'pin' | 'curve' | 'sheet';
+export type EditorTool = 'select' | 'draw' | 'line' | 'seam' | 'button' | 'knot' | 'pin' | 'curve' | 'sheet';
 
 export interface PatternEditorCallbacks {
   onSelectPanel(panelId: string | null): void;
@@ -103,8 +105,8 @@ export interface EditorContext {
   editPoints: boolean;
   /** `inner` if it is on a line inside the piece, `end` if it is an open end of one. */
   point: { type: PointType; canDelete: boolean; inner: boolean; end: boolean } | null;
-  /** `inner` if it is a line inside the piece; `sewn` is the length once the darts and pleats are closed; `canMatch` if it has notches and is sewn to another edge. */
-  edge: { inner: boolean; curved: boolean; length: string; level: boolean; sewn: string | null; canMatch: boolean } | null;
+  /** `inner` if it is a line inside the piece; `sewn` is the length once the darts and pleats are closed; `canMatch` if it has notches and is sewn to another edge; `canTie` if there is room for a tie where it was chosen. */
+  edge: { inner: boolean; curved: boolean; length: string; level: boolean; sewn: string | null; canMatch: boolean; canTie: boolean } | null;
   /** The picked edge is on this closed line. `blocked` if it should be cut out but is not clear of an edge or hole. */
   shape: { cut: InnerLine['cut'] | null; canSew: boolean; blocked: boolean; width: string; length: string } | null;
   /** The picked edge is on this open line, and why that cannot cut the piece in two, if it cannot. */
@@ -114,9 +116,9 @@ export interface EditorContext {
   /** The picked group of pleats. `fits` is how many of them there is room for, `sewn` the length of the edge once sewn. */
   pleats: { depth: string; gap: string; count: number; fits: number; sewn: string; pressed: boolean } | null;
   shownMarks: MarkKind[];
-  /** The picked button, buttonhole or pin. `open` is null if it is not paired; `outside` if it is not on the cloth. */
+  /** The picked button, buttonhole, knot or pin. `open` is null if it is not paired; `outside` if it is not on the cloth. */
   button: { kind: ButtonMark['kind']; size: string; along: boolean; open: boolean | null; outside: boolean } | null;
-  /** What the Button tool has so far. */
+  /** What the Button or Knot tool has so far. */
   buttonStart: ButtonMark['kind'] | null;
   /** The seam on the picked edge, if it is a zipper; `opening` is how much is undone when it is open. */
   zip: { open: boolean; opening: string } | null;
@@ -245,7 +247,7 @@ interface MarkDrag {
   moved: boolean;
 }
 
-/** A button, buttonhole or pin; `grab` goes from the pointer to its middle (cm). */
+/** A button, buttonhole, knot or pin; `grab` goes from the pointer to its middle (cm). */
 interface ButtonDrag {
   kind: 'button';
   id: string;
@@ -546,6 +548,8 @@ function clonePanel(panel: PatternPanel): PatternPanel {
   if (panel.mirrorTurn) out.mirrorTurn = panel.mirrorTurn;
   if (panel.grain !== undefined) out.grain = panel.grain;
   if (panel.unrolled) out.unrolled = true;
+  if (panel.group) out.group = panel.group;
+  for (const key of ['hidden', 'off', 'locked'] as const) if (panel[key]) out[key] = true;
   return out;
 }
 
@@ -585,6 +589,8 @@ export class PatternEditor2D {
   private readonly adjustedContainerPosition: boolean;
 
   private panels: PatternPanel[] = [];
+  /** Ids of pieces that are switched off in the layers: they are kept up to date but not shown, and cannot be tapped. */
+  private off: ReadonlySet<string> = new Set();
   private seams: Seam[] = [];
   private fabrics: FabricPreset[] = [];
   private fabricsById = new Map<string, FabricPreset>();
@@ -627,7 +633,7 @@ export class PatternEditor2D {
   private selectedEdge: (EdgeHit & { count: number }) | null = null;
   private selectedMark: MarkRef | null = null;
   private selectedButton: string | null = null;
-  /** First half of a pair for the Button tool: a button on the piece, or a new one at `at`. */
+  /** First half of a pair for the Button or Knot tool: a button on the piece, or a new one at `at`. */
   private buttonStart: { panelId: string; at: Vec2; button?: ButtonMark } | null = null;
   private shownMarks: ReadonlySet<MarkKind> = new Set();
   private pointerType = 'mouse';
@@ -727,18 +733,20 @@ export class PatternEditor2D {
     fabrics: FabricPreset[],
     selectedPanelId: string | null,
     sheet: SheetReference | null,
+    off: ReadonlySet<string> = new Set(),
   ): void {
     if (this.destroyed) return;
 
+    this.off = off;
     this.panels = panels.map(clonePanel);
     this.seams = seams.map(cloneSeam);
     this.fabrics = fabrics.map(cloneFabric);
     this.fabricsById = new Map(this.fabrics.map((fabric) => [fabric.id, fabric]));
 
     if (selectedPanelId !== this.selectedPanelId) this.setMultiPiece(false);
-    this.alsoChosen = this.alsoChosen.filter((id) => this.findPanel(id));
+    this.alsoChosen = this.alsoChosen.filter((id) => this.findPanel(id) && !off.has(id));
     this.selectedPanelId =
-      selectedPanelId && this.panels.some((panel) => panel.id === selectedPanelId)
+      selectedPanelId && this.shownPanels.some((panel) => panel.id === selectedPanelId)
         ? selectedPanelId
         : null;
 
@@ -765,6 +773,15 @@ export class PatternEditor2D {
     }
 
     this.requestRender();
+  }
+
+  private get shownPanels(): PatternPanel[] {
+    return this.off.size === 0 ? this.panels : this.panels.filter((panel) => !this.off.has(panel.id));
+  }
+
+  /** The selected piece and those chosen with it. */
+  public get chosenIds(): string[] {
+    return this.chosenPanels().map((panel) => panel.id);
   }
 
   public get activeTool(): EditorTool {
@@ -1139,6 +1156,21 @@ export class PatternEditor2D {
     this.requestRender();
   }
 
+  /** Sew a new tie on where the edge was chosen, and select it. */
+  public addTie(): void {
+    const panel = this.getSelectedPanel();
+    const picked = this.pickedEdge();
+    const added = panel && picked && addTie({ panels: this.panels, seams: this.seams }, panel, picked.edgeIndex, picked.t, makeId);
+    if (!added) return;
+    this.panels = added.panels;
+    this.seams = added.seams;
+    this.selectedPanelId = added.tie.id;
+    this.selectedEdge = null;
+    this.emitChange(true);
+    this.callbacks.onSelectPanel(added.tie.id);
+    this.fitToView();
+  }
+
   public deleteSelectedMark(): boolean {
     const picked = this.pickedMark();
     if (!picked) return false;
@@ -1489,7 +1521,7 @@ export class PatternEditor2D {
   /** Mirror line that puts the twin right beside its piece, or right of all pieces if that spot is taken. */
   private pairAxisX(box: Bounds): number {
     const width = box.maxX - box.minX;
-    const others = this.panels
+    const others = this.shownPanels
       .map((p) => this.boundsOf(this.flattenPanel(p)))
       .filter((o) => o.maxY > box.minY && o.minY < box.maxY);
     let left = box.maxX + PAIR_GAP;
@@ -1727,6 +1759,7 @@ export class PatternEditor2D {
               curved: this.segment(panel, edge.edgeIndex).curved,
               length: this.edgeLength(panel, edge.edgeIndex).toFixed(1),
               level: this.isLevel(panel, edge.edgeIndex),
+              canTie: !!tieSpot(panel, this.seams, edge.edgeIndex, edge.t),
               sewn: marks?.darts?.length || marks?.pleats?.length
                 ? sewnLength(panel.points, edge.edgeIndex).toFixed(1)
                 : null,
@@ -1739,7 +1772,7 @@ export class PatternEditor2D {
       pleats: this.pleatContext(),
       shownMarks: [...this.shownMarks],
       button: this.buttonContext(),
-      buttonStart: this.buttonStart && (this.buttonStart.button?.kind ?? 'button'),
+      buttonStart: this.buttonStart && (this.buttonStart.button?.kind ?? (this.tool === 'knot' ? 'knot' : 'button')),
       zip: this.zipContext(),
       seam: {
         picked: this.pendingSeam?.edges.length ?? 0,
@@ -1926,14 +1959,14 @@ export class PatternEditor2D {
       this.sheetLayer.draw(ctx, { x, y, scale, width, height, dpr: this.dpr });
     }
 
-    for (const panel of this.panels) {
+    for (const panel of this.shownPanels) {
       this.drawPanelBase(ctx, panel);
     }
 
     this.drawSeams(ctx);
     this.drawButtons(ctx);
     if (this.shownMarks.size > 0) {
-      for (const panel of this.panels) {
+      for (const panel of this.shownPanels) {
         drawMarks(ctx, panel, this.shownMarks, (p) => this.screenOfPoint(panel, p), this.isChosen(panel));
       }
     }
@@ -2217,7 +2250,7 @@ export class PatternEditor2D {
 
   private drawPanelLabels(ctx: CanvasRenderingContext2D): void {
     ctx.save();
-    for (const panel of this.panels) {
+    for (const panel of this.shownPanels) {
       if (panel.points.length < 3) continue;
       const center = this.screenOf(this.panelCentroidWorld(panel));
       if (
@@ -2580,7 +2613,7 @@ export class PatternEditor2D {
       if (!seam) continue;
       const panelA = this.findPanel(seam.panelA);
       const panelB = this.findPanel(seam.panelB);
-      if (!panelA || !panelB) continue;
+      if (!panelA || !panelB || this.off.has(panelA.id) || this.off.has(panelB.id)) continue;
       if (panelA.points.length < 2 || panelB.points.length < 2) continue;
 
       const color = seamColor(index);
@@ -2984,7 +3017,7 @@ export class PatternEditor2D {
    */
   private snapWorld(world: Vec2, align: Vec2[], skipIds: (string | undefined)[], outlineOf?: PatternPanel): Snap | null {
     if (!this.snapping) return null;
-    const others = this.panels.filter((panel) => !skipIds.includes(panel.id));
+    const others = this.shownPanels.filter((panel) => !skipIds.includes(panel.id));
     if (outlineOf) others.push({ ...outlineOf, lines: undefined });
 
     let nearest: Vec2 | null = null;
@@ -3529,7 +3562,7 @@ export class PatternEditor2D {
       if (y > maxY) maxY = y;
     };
 
-    for (const panel of this.panels) {
+    for (const panel of this.shownPanels) {
       const offset = panel.canvasOffset;
       for (const point of panel.points) {
         const wx = point.x + offset.x;
@@ -3682,7 +3715,7 @@ export class PatternEditor2D {
     sx: number,
     sy: number,
     maxDistance: number,
-    panels = this.panels,
+    panels = this.shownPanels,
   ): EdgeHit | null {
     let best: EdgeHit | null = null;
     let bestDistance = maxDistance;
@@ -3698,7 +3731,7 @@ export class PatternEditor2D {
 
   private hitPanelAt(sx: number, sy: number): PatternPanel | undefined {
     const world = this.screenToWorld(sx, sy);
-    const topFirst = this.panels.filter((panel) => panel.points.length >= 2).reverse();
+    const topFirst = this.shownPanels.filter((panel) => panel.points.length >= 2).reverse();
     const around = topFirst.find((panel) => pointInPolygon(world, this.flattenPanel(panel)));
     // On an edge shared with a neighbour, stay on the piece being edited, unless the neighbour is small.
     const selected = this.getSelectedPanel();
@@ -3799,7 +3832,7 @@ export class PatternEditor2D {
       this.handleSeamClick(position, event.shiftKey);
       return;
     }
-    if (this.tool === 'button') {
+    if (this.tool === 'button' || this.tool === 'knot') {
       this.handleButtonClick(position);
       return;
     }
@@ -4476,15 +4509,16 @@ export class PatternEditor2D {
   }
 
   /* ------------------------------------------------------------------------ */
-  /*  Buttons, zippers and pins                                               */
+  /*  Buttons, zippers, ties and pins                                         */
   /* ------------------------------------------------------------------------ */
 
-  private hitButton(position: ScreenPoint, panels = this.panels, pins = true): { panel: PatternPanel; button: ButtonMark } | null {
+  private hitButton(position: ScreenPoint, panels = this.shownPanels, pins = true): { panel: PatternPanel; button: ButtonMark } | null {
     let best: { panel: PatternPanel; button: ButtonMark } | null = null;
     let bestDistance = Infinity;
     for (const panel of panels) {
       for (const button of panel.buttons ?? []) {
         if (button.kind === 'pin' && !pins) continue;
+        if ((this.tool === 'button' || this.tool === 'knot') && (button.kind === 'knot') !== (this.tool === 'knot')) continue;
         const { x, y } = this.screenOfPoint(panel, button.at);
         const d = Math.hypot(position.x - x, position.y - y);
         if (d > Math.max(this.reach(VERTEX_HIT_RADIUS), (button.size / 2) * this.scale) || d >= bestDistance) continue;
@@ -4512,12 +4546,12 @@ export class PatternEditor2D {
     return { panel: twin, at: at! };
   }
 
-  /** The first tap chooses or places a button, the second its buttonhole. */
+  /** The first tap chooses or places a button, the second its buttonhole. Two knots are paired in the same way. */
   private handleButtonClick(position: ScreenPoint): void {
     const start = this.buttonStart;
     let target: NonNullable<typeof start> | null = null;
-    const hit = this.hitButton(position, this.panels, false);
-    const match = this.matchingSpot();
+    const hit = this.hitButton(position, this.shownPanels, false);
+    const match = this.tool === 'button' ? this.matchingSpot() : null;
     const matchScreen = match && this.screenOfPoint(match.panel, match.at);
     if (hit) target = { panelId: hit.panel.id, at: hit.button.at, button: hit.button };
     else if (match && matchScreen && Math.hypot(position.x - matchScreen.x, position.y - matchScreen.y) <= this.reach(14)) {
@@ -4530,6 +4564,7 @@ export class PatternEditor2D {
     if (!target) return;
     if (!start) this.buttonStart = target;
     else if (start.button && start.button === target.button) this.buttonStart = null;
+    else if (this.tool === 'knot') this.pairKnots(start, target);
     else this.pairButtons(start, target);
     this.requestRender();
   }
@@ -4554,6 +4589,26 @@ export class PatternEditor2D {
     return this.isOnCloth(panel, at) ? at : null;
   }
 
+  private pairKnots(...ends: { panelId: string; at: Vec2; button?: ButtonMark }[]): void {
+    const size = fastenings(this.panels).filter(({ button }) => button.kind === 'knot').at(-1)?.button.size ?? KNOT_SIZE;
+    const [first, second] = ends.map(({ panelId, at, button }) => {
+      if (button) return button;
+      const made: ButtonMark = { id: makeId('knot'), kind: 'knot', at: { x: at.x, y: at.y }, size };
+      const panel = this.findPanel(panelId)!;
+      setButtons(panel, [...(panel.buttons ?? []), made]);
+      return made;
+    }) as [ButtonMark, ButtonMark];
+    // Each knot has one partner.
+    for (const other of this.panels.flatMap((p) => p.buttons ?? [])) {
+      if (other !== first && other !== second && other.hole !== first.id && other.hole !== second.id) continue;
+      delete other.hole;
+      delete other.open;
+    }
+    first.hole = second.id;
+    this.buttonStart = null;
+    this.emitChange(true);
+  }
+
   private pairButtons(start: { panelId: string; at: Vec2; button?: ButtonMark }, end: typeof start): void {
     const kind = start.button?.kind ?? 'button';
     const mark = ({ panelId, at, button }: typeof start, wanted: ButtonMark['kind'], size: number): ButtonMark => {
@@ -4571,7 +4626,7 @@ export class PatternEditor2D {
       return made;
     };
     // A new row of buttons takes the size of the last pair.
-    const last = fastenings(this.panels).at(-1);
+    const last = fastenings(this.panels).filter(({ button }) => button.kind === 'button').at(-1);
     const size = start.button?.kind === 'hole' ? start.button.size - HOLE_EXTRA : (start.button?.size ?? last?.button.size ?? BUTTON_SIZE);
     const [buttonEnd, holeEnd] = kind === 'button' ? [start, end] : [end, start];
     const button = mark(buttonEnd, 'button', Math.max(size, 0.3));
@@ -4719,11 +4774,17 @@ export class PatternEditor2D {
     this.openNumberInput(
       this.screenOfPoint(panel, picked.at),
       picked.size.toFixed(1),
-      picked.kind === 'button' ? 'Diameter of the button in cm; its buttonhole follows' : 'Length of the buttonhole in cm',
+      {
+        button: 'Diameter of the button in cm; its buttonhole follows',
+        hole: 'Length of the buttonhole in cm',
+        knot: 'Width of the knot in cm, only for looks',
+        pin: '',
+      }[picked.kind],
       (size) => {
         if (size < 0.3 || size > MAX_BUTTON) return;
         picked.size = size;
-        if (pair && picked === pair.button) pair.hole.size = size + HOLE_EXTRA;
+        if (pair && picked.kind === 'knot') pair.button.size = pair.hole.size = size;
+        else if (pair && picked === pair.button) pair.hole.size = size + HOLE_EXTRA;
         this.emitChange(true);
         this.requestRender();
       },
@@ -4739,7 +4800,7 @@ export class PatternEditor2D {
     this.requestRender();
   }
 
-  /** Delete the picked button together with its buttonhole, or the other way round. */
+  /** Delete the picked button together with its buttonhole, or the other way round, or both knots of a pair. */
   public deleteSelectedButton(): boolean {
     const picked = this.pickedButton();
     if (!picked) return false;
@@ -4755,7 +4816,7 @@ export class PatternEditor2D {
   private drawButtons(ctx: CanvasRenderingContext2D): void {
     ctx.save();
     ctx.lineCap = 'round';
-    const pairs = fastenings(this.panels);
+    const pairs = fastenings(this.shownPanels);
     for (const { button, buttonPanel, hole, holePanel } of pairs) {
       ctx.strokeStyle = themeValue('draft-outline');
       ctx.globalAlpha = button.open ? 0.25 : 0.6;
@@ -4767,7 +4828,7 @@ export class PatternEditor2D {
     ctx.globalAlpha = 1;
     ctx.setLineDash([]);
     const closed = new Set(pairs.flatMap((f) => (f.button.open ? [] : [f.button, f.hole])));
-    for (const panel of this.panels) {
+    for (const panel of this.shownPanels) {
       for (const button of panel.buttons ?? []) {
         const at = this.screenOfPoint(panel, button.at);
         const picked = this.pickedButton() === button || this.buttonStart?.button === button;
@@ -4805,7 +4866,7 @@ export class PatternEditor2D {
     ctx.stroke();
     ctx.setLineDash([3, 5]);
     ctx.lineWidth = 1;
-    const match = this.matchingSpot();
+    const match = this.tool === 'button' ? this.matchingSpot() : null;
     if (match) {
       const spot = this.screenOfPoint(match.panel, match.at);
       ctx.beginPath();
@@ -5417,7 +5478,7 @@ export class PatternEditor2D {
       else if (this.tool === 'sheet' && this.outlines) this.pickOutline(position);
       else if (this.tool === 'sheet') this.addSheetLinePoint(position);
       else if (this.tool === 'seam') this.handleSeamClick(position, event.shiftKey);
-      else if (this.tool === 'button') this.handleButtonClick(position);
+      else if (this.tool === 'button' || this.tool === 'knot') this.handleButtonClick(position);
       else if (this.tool === 'pin') this.addPin(position);
     }
     this.hoverEdge = this.edgeToPick(position);

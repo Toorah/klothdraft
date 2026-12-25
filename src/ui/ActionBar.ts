@@ -118,6 +118,7 @@ export class ActionBar {
       else if (context.tool === 'line') this.renderLine(context);
       else if (context.tool === 'seam') this.renderSeam(context);
       else if (context.tool === 'button') this.renderButton(context);
+      else if (context.tool === 'knot') this.renderKnot(context);
       else if (context.tool === 'pin') this.text('Tap a piece to pin it. It stays at that spot where you placed it in 3D.', true);
       else if (context.tool === 'curve') this.renderCurve(context);
       else if (context.tool === 'sheet') this.renderSheet(context);
@@ -161,6 +162,14 @@ export class ActionBar {
     if (!buttonStart) this.text('Tap where a button goes, or a button to pair it again.', true);
     else {
       this.text(`Now tap where its ${buttonStart === 'button' ? 'buttonhole' : 'button'} goes.`, true);
+      this.button('Cancel', () => this.editor.cancel(), { title: 'Discard this one' });
+    }
+  }
+
+  private renderKnot({ buttonStart }: EditorContext): void {
+    if (!buttonStart) this.text('Tap a tie where its knot goes, or a knot to pair it again. Add tie is in the actions of an edge.', true);
+    else {
+      this.text('Now tap the tie it is knotted to.', true);
       this.button('Cancel', () => this.editor.cancel(), { title: 'Discard this one' });
     }
   }
@@ -343,6 +352,14 @@ export class ActionBar {
       this.text('Pin');
       this.text(button.outside ? 'Not on the cloth, so it holds nothing.' : 'Holds the piece where it is placed in 3D. Drag it to move it.', true);
       this.button('Delete pin', () => editor.deleteSelectedButton());
+    } else if (button?.kind === 'knot') {
+      this.text(place === 'details' ? 'Knot' : 'Knot. Drag it along the tie to make the garment tighter or looser.', true);
+      this.numberField('Size', button.size, () => editor.editButtonSize());
+      if (button.outside) this.text('Not on the cloth, so it holds nothing.', true);
+      if (button.open === null) this.text('Not paired. Use the Knot tool to pair it with one on another tie.', true);
+      else this.openButton(button.open);
+      if (place !== 'details') this.button('Set size', () => editor.editButtonSize(), { asks: true });
+      this.button('Delete knot', () => editor.deleteSelectedButton(), { title: 'Also deletes its other half' });
     } else if (button) {
       const what = button.kind === 'button' ? 'Button' : 'Buttonhole';
       this.text(place === 'details' ? what : `${what}, ${button.size} cm. Drag it to move it.`, true);
@@ -517,7 +534,7 @@ export class ActionBar {
   }
 
   /** Actions for an edge of the outline or of a line inside. */
-  private edgeButtons({ curved }: { curved: boolean }): void {
+  private edgeButtons({ curved, canTie }: { curved: boolean; canTie: boolean }): void {
     const { editor } = this;
     if (this.place !== 'details') {
       this.button('Set length', () => editor.editSelectedEdgeLength(), {
@@ -525,6 +542,10 @@ export class ActionBar {
         title: 'Move one end of this edge; the other points stay where they are',
       });
     }
+    this.button('Add tie', () => editor.addTie(), {
+      disabled: !canTie,
+      title: canTie ? 'Sew a new tie on where you chose the edge' : 'There is no room for a tie here',
+    });
     this.button('Add point', () => editor.addPointToSelectedEdge(), { title: 'Double-click the edge' });
     this.curveButton({ curved });
     this.button('Fit curve', () => this.callbacks.onFitCurve(editor.selectedEdgeIndex!), {

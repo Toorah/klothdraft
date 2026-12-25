@@ -1,4 +1,4 @@
-// Changed from upstream Atelier 3D: seam line pass; buttons, zippers and pins; sharp folds are shaded with the normal of the face.
+// Changed from upstream Atelier 3D: seam line pass; buttons, zippers, knots and pins; sharp folds are shaded with the normal of the face.
 // Atelier 3D — Studio PBR: Smooth-Shaded Cloth + Fit/Tension Heatmap
 // + GPU Linear-Blend-Skinned MakeHuman Avatar (soft shadowed studio lighting)
 
@@ -354,7 +354,7 @@ fn cloth_fs(in: ClothVSOut, @builtin(front_facing) is_front: bool) -> @location(
 // Seam lines: sewn edges, and connectors between them, in the 2D editor's colours
 // ---------------------------------------------------------------------------
 
-// Closer than this (m), a closed button and the place where it is sewn on are not shown apart.
+// Closer than this (m), a closed button and the place where it is sewn on are not shown apart, and two ties show their knot.
 const TOUCHING = 0.03;
 
 struct SeamLineOut {
@@ -391,7 +391,7 @@ fn seam_line_vs(
         + along * select(trim, -trim, at_b)
         + side * select(-half_width, half_width, vid >= 2u)
         + along * select(-half_width, half_width, at_b) * 0.5 // close gaps on curves
-        + view * 0.005; // sit just in front of the cloth
+        + view * 0.002; // sit just in front of the cloth, but behind another layer, which can be 4 mm away
 
     var out: SeamLineOut;
     out.clip_pos = cam.view_proj * vec4<f32>(wp, 1.0);
@@ -407,7 +407,7 @@ fn seam_line_fs(in: SeamLineOut) -> @location(0) vec4<f32> {
 }
 
 // ---------------------------------------------------------------------------
-// Buttons, buttonholes, zipper sliders and pins, lying on the cloth at true size.
+// Buttons, buttonholes, zipper sliders, knots and pins, lying on the cloth at true size.
 // Buttonholes and pins get wider with distance, so that they never become too thin or small to see.
 // ---------------------------------------------------------------------------
 
@@ -417,21 +417,25 @@ struct ButtonOut {
     @location(1) norm: vec3<f32>,
     @location(2) @interpolate(flat) kind: u32,
     @location(3) @interpolate(flat) reach: vec2<f32>, // half the square, in metres
+    @location(4) @interpolate(flat) color: vec3<f32>, // of the cloth
 };
 
 @vertex
 fn button_vs(
     @builtin(vertex_index) vid: u32,
-    @location(0) vertex_kind: vec2<u32>, // kind: 0 button, 1 hole across, 2 hole along, 3 slider, 4 where a closed button is sewn on, plus 8 times the vertex of the button, 5 pin
+    @location(0) vertex_kind: vec2<u32>, // kind: 0 button, 1 hole across, 2 hole along, 3 slider, 4 where a closed button is sewn on, plus 8 times the vertex of the button, 5 pin, 6 knot plus 8 times the vertex it is tied to
     @location(1) size: f32,
 ) -> ButtonOut {
     let kind = vertex_kind.y & 7u;
-    let joined = kind == 4u && distance(positions[vertex_kind.x].xyz, positions[vertex_kind.y >> 3u].xyz) < TOUCHING;
+    let paired = kind == 4u || kind == 6u;
+    let other = positions[select(vertex_kind.x, vertex_kind.y >> 3u, paired)].xyz;
+    let joined = paired && distance(positions[vertex_kind.x].xyz, other) < TOUCHING;
     let ns = vert_normals[vertex_kind.x].xyz;
     var n = select(vec3<f32>(0.0, 0.0, 1.0), ns / max(length(ns), 1e-6), length(ns) > 1e-6);
     let to_eye = cam.eye_pos.xyz - positions[vertex_kind.x].xyz;
     let is_hole = kind == 1u || kind == 2u;
     if ((is_hole || kind == 5u) && dot(n, to_eye) < 0.0) { n = -n; } // it goes through the cloth, so it shows on both sides
+    if (kind == 6u) { n = normalize(to_eye); } // a lump that looks the same from every side
     let up = select(vec3<f32>(0.0, 1.0, 0.0), vec3<f32>(0.0, 0.0, -1.0), abs(n.y) > 0.9);
     let right = normalize(cross(up, n));
     let at = vec2<f32>(f32(vid & 1u), f32(vid >> 1u)) * 2.0 - 1.0;
@@ -441,15 +445,18 @@ fn button_vs(
     if (kind == 2u) { reach = vec2<f32>(edge, size * 0.5 + edge); }
     if (kind == 3u) { reach.x = size * 0.35; }
     if (kind == 5u) { reach = vec2<f32>(max(size * 0.5, length(to_eye) * 0.005)); } // easy to see from far away
-    let lift = select(0.004, 0.0035, is_hole || kind == 4u);
+    if (kind == 6u) { reach = select(vec2<f32>(0.0), vec2<f32>(0.5, 0.42) * size, joined); }
+    var lift = select(0.004, 0.0035, is_hole || kind == 4u);
+    if (kind == 6u) { lift = size * 0.5; } // in front of both ties
 
     var out: ButtonOut;
-    let wp = positions[vertex_kind.x].xyz + n * lift + right * at.x * reach.x + cross(n, right) * at.y * reach.y;
+    let wp = mix(positions[vertex_kind.x].xyz, other, 0.5) + n * lift + right * at.x * reach.x + cross(n, right) * at.y * reach.y;
     out.clip_pos = cam.view_proj * vec4<f32>(wp, 1.0);
     out.at = at;
     out.norm = n;
     out.kind = kind;
     out.reach = reach;
+    out.color = vert_colors[vertex_kind.x].rgb;
     return out;
 }
 
@@ -469,6 +476,15 @@ fn button_fs(in: ButtonOut) -> @location(0) vec4<f32> {
     if (in.kind == 4u) {
         if (r < 0.5) { discard; }
         return vec4<f32>(select(vec3<f32>(0.93, 0.90, 0.84) * light, vec3<f32>(0.08, 0.08, 0.09), r < 0.75), 1.0);
+    }
+    if (in.kind == 6u) { // rounded, with the two folds of an overhand knot
+        let to_eye = normalize(in.norm);
+        let up = select(vec3<f32>(0.0, 1.0, 0.0), vec3<f32>(0.0, 0.0, -1.0), abs(to_eye.y) > 0.9);
+        let right = normalize(cross(up, to_eye));
+        let n = right * in.at.x + cross(to_eye, right) * in.at.y + to_eye * sqrt(1.0 - r * r);
+        let shade = 0.7 + 0.35 * max(dot(n, normalize(studio.key_dir.xyz)), 0.0);
+        let fold = abs(abs(in.at.x + in.at.y * 0.5) - 0.42);
+        return vec4<f32>(in.color * shade * mix(0.6, 1.0, smoothstep(0.02, 0.12, fold)), 1.0);
     }
     if (in.kind == 5u) { // red, with a light ring to show on red cloth
         return vec4<f32>(select(vec3<f32>(0.85, 0.12, 0.10), vec3<f32>(0.96, 0.94, 0.90), r > 0.7) * light, 1.0);

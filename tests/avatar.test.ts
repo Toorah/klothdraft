@@ -180,6 +180,21 @@ describe('pieces that start inside a larger body', () => {
     for (const seen of shifts.values()) expect(seen.size).toBe(1);
   });
 
+  it('stay where they were moved to when they are placed there', () => {
+    const moved = mesh();
+    const shifts = startAround(moved, garment.panels, large);
+    expect(shifts.size).toBeGreaterThan(0);
+    const panels = garment.panels.map((p) => {
+      const [x, y, z] = shifts.get(p.id) ?? [0, 0, 0];
+      const { position } = p.placement;
+      return { ...p, placement: { ...p.placement, position: { x: position.x + x, y: position.y + y, z: position.z + z } } };
+    });
+    const placed = buildGarmentMesh(panels, garment.seams, DEFAULT_FABRICS, 3);
+    startAround(placed, panels, large);
+    expect(inside(placed, large)).toBe(0);
+    placed.positions.forEach((v, i) => expect(Math.abs(v - moved.positions[i]!)).toBeLessThan(0.0051));
+  });
+
   it('follow the shoulders when they hang from them', () => {
     const long = make('female', { backCm: 40 });
     expect(long.shoulderRise).toBeGreaterThan(0.04);

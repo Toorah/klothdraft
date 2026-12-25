@@ -15,10 +15,11 @@ const MAX_AREA_CM2 = 1_000_000;
 const MAX_COORDINATE = 1_000_000;
 
 /** What a link carries of a project. */
-function sharedProject({ name, panels, seams, fabrics, avatarGender, pressure, hideBody }: GarmentProject): GarmentProject {
+function sharedProject({ name, panels, groups, seams, fabrics, avatarGender, pressure, hideBody }: GarmentProject): GarmentProject {
   return {
     name,
     panels,
+    ...(groups && { groups }),
     seams,
     // Every device has the built-in fabrics.
     fabrics: fabrics.filter((f) => !isBuiltInFabric(f.id)).map((f) => ({ ...f, textureUrl: undefined })),
@@ -53,9 +54,9 @@ async function pump(bytes: Uint8Array<ArrayBuffer>, through: GenericTransformStr
  */
 function compactJson(project: GarmentProject): string {
   const ids = new Map<unknown, string>();
-  const things = [...project.panels, ...project.seams, ...project.panels.flatMap((panel) => panel.buttons ?? [])];
+  const things = [...project.panels, ...(project.groups ?? []), ...project.seams, ...project.panels.flatMap((panel) => panel.buttons ?? [])];
   for (const { id } of things) if (!ids.has(id)) ids.set(id, ids.size.toString(36));
-  const idKeys = ['id', 'mirrorId', 'panelA', 'panelB', 'hole'];
+  const idKeys = ['id', 'mirrorId', 'panelA', 'panelB', 'hole', 'group', 'parent'];
 
   function shorten(this: object, key: string, value: unknown): unknown {
     if (idKeys.includes(key)) return ids.get(value) ?? value;
@@ -64,8 +65,8 @@ function compactJson(project: GarmentProject): string {
     const steps = (key === 'x' || key === 'y') && !('z' in this) ? 100 : 10_000;
     return Math.round(value * steps) / steps;
   }
-  const { panels, seams } = JSON.parse(JSON.stringify({ panels: project.panels, seams: project.seams }, shorten)) as GarmentProject;
-  return JSON.stringify(JSON.parse(serializeProject({ ...project, panels, seams })));
+  const { panels, groups, seams } = JSON.parse(JSON.stringify({ panels: project.panels, groups: project.groups, seams: project.seams }, shorten)) as GarmentProject;
+  return JSON.stringify(JSON.parse(serializeProject({ ...project, panels, groups, seams })));
 }
 
 function isDrawable(project: GarmentProject): boolean {

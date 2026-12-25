@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_FABRICS } from '../src/fabric/presets';
-import { createBodiceALineDress } from '../src/pattern/presets';
+import { createBodiceALineDress, PRESETS } from '../src/pattern/presets';
 import { buildGarmentMesh } from '../src/pattern/triangulate';
 import { buildCollisionMesh } from '../src/sim/clothCollision';
 import { wrapJacket } from './fixtures/wrapJacket';
@@ -26,9 +26,49 @@ describe('start layers', () => {
     expect(pieceZ(both, 1)).toEqual(pieceZ(without, 1));
   });
 
-  it('keeps the order of pieces that were placed apart by hand', () => {
-    const mesh = jacketMesh((j) => { j.panels[2]!.placement.position.z = 0.125; });
-    expect(Math.max(...pieceZ(mesh, 2))).toBeCloseTo(0.125, 5);
+  /** The jacket with the later front placed 2 cm behind the other one. */
+  const behind = (change?: (jacket: ReturnType<typeof wrapJacket>) => void) =>
+    jacketMesh((j) => {
+      j.panels[2]!.placement.position.z = 0.125;
+      change?.(j);
+    });
+  const front = (mesh: ReturnType<typeof jacketMesh>, piece: number) => Math.max(...pieceZ(mesh, piece));
+
+  it('moves a piece that was placed apart in the wrong order', () => {
+    const mesh = behind();
+    expect(front(mesh, 1)).toBeCloseTo(0.145, 3);
+    expect(front(mesh, 2)).toBeGreaterThan(front(mesh, 1) + 0.004);
+    expect(mesh.layerShifts.get('Left front')![2]).toBeCloseTo(front(mesh, 2) - 0.125, 3);
+  });
+
+  it('leaves locked pieces where they are, and puts earlier ones under them', () => {
+    const top = behind((j) => { j.panels[2]!.locked = true; });
+    expect(front(top, 2)).toBeCloseTo(0.125, 5);
+    expect(front(top, 1)).toBeLessThan(0.121);
+    const both = behind((j) => { j.panels[1]!.locked = j.panels[2]!.locked = true; });
+    expect([front(both, 1), front(both, 2)].map((z) => Math.round(z * 1000))).toEqual([145, 125]);
+    expect(both.layerShifts.size).toBe(0);
+  });
+
+  it('stacks a copy that lies exactly on its original', () => {
+    const mesh = jacketMesh((j) => { j.panels.push({ ...j.panels[0]!, id: 'copy' }); });
+    expect(Math.min(...pieceZ(mesh, 3))).toBeCloseTo(-0.151, 4);
+  });
+
+  it('puts the later of two sleeves around the other one, on the same arm only', () => {
+    const { panels, seams } = PRESETS.find((p) => p.id === 'sleeved-top')!.create();
+    const sleeves = panels.flatMap((p, i) => (p.placement.zone.endsWith('arm') ? [i] : []));
+    const sleeve = panels[sleeves[0]!]!;
+    const outer = { ...sleeve, id: 'outer' };
+    const own = seams.filter((s) => s.panelA === sleeve.id && s.panelB === sleeve.id).map((s) => ({ ...s, id: 'outer seam', panelA: 'outer', panelB: 'outer' }));
+    const before = buildGarmentMesh(panels, seams, DEFAULT_FABRICS, 3);
+    const mesh = buildGarmentMesh([...panels, outer], [...seams, ...own], DEFAULT_FABRICS, 3);
+    expect(mesh.positions.slice(0, before.positions.length)).toEqual(before.positions);
+    const at = (piece: number) => Array.from(mesh.panelIds).flatMap((p, v) => (p === piece ? [mesh.positions.slice(v * 4, v * 4 + 3)] : []));
+    const [inside, outside] = [at(sleeves[0]!), at(panels.length)];
+    const gaps = outside.map((p, i) => Math.hypot(...p.map((x, k) => x - inside[i]![k]!)));
+    expect(Math.min(...gaps)).toBeGreaterThan(0.005);
+    expect(Math.max(...gaps)).toBeLessThan(0.02);
   });
 
   it('does not move the pieces of the default dress', () => {

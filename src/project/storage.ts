@@ -1,5 +1,5 @@
 // Changed from upstream Atelier 3D: reads the mirrorId and mirrorTurn of linked mirrored pieces; saves only the added fabrics a project uses;
-// reads the reference sheet and its joined pages, tilted placements and point types; sewing marks and grain; inner lines; closures; the autosave holds every open tab; pressure; unrolled pieces; halves of a cut piece; pieces that start flat.
+// reads the reference sheet and its joined pages, tilted placements and point types; sewing marks and grain; inner lines; closures; the autosave holds every open tab; pressure; unrolled pieces; halves of a cut piece; pieces that start flat; layer groups and their switches.
 // Local autosave persistence for Atelier 3D garment projects.
 //
 // The on-disk format is a plain GarmentProject with a top-level `version`
@@ -9,6 +9,7 @@
 // by quota errors, older builds or manual edits, and a malformed document must
 // never crash the editor.
 import { canSewShut } from '../pattern/holes';
+import { tidyLayers } from '../pattern/layers';
 import { MAX_PRESSURE } from '../pattern/pressure';
 import type {
   ArmBend,
@@ -30,6 +31,7 @@ import type {
   Dart,
   Pleat,
   EdgeMarks,
+  LayerGroup,
   Wrap,
 } from '../types';
 import { isBuiltInFabric } from '../fabric/presets';
@@ -157,7 +159,7 @@ function parseButton(value: unknown): ButtonMark[] {
   const at = isRecord(value) ? parseVec2(value.at) : null;
   const size = isRecord(value) ? asFiniteNumber(value.size) : null;
   if (!isRecord(value) || !at || !size || size <= 0 || typeof value.id !== 'string') return [];
-  if (value.kind !== 'button' && value.kind !== 'hole' && value.kind !== 'pin') return [];
+  if (value.kind !== 'button' && value.kind !== 'hole' && value.kind !== 'knot' && value.kind !== 'pin') return [];
   const button: ButtonMark = { id: value.id, kind: value.kind, at, size };
   if (value.along === true) button.along = true;
   if (typeof value.hole === 'string') button.hole = value.hole;
@@ -214,6 +216,19 @@ function parsePlacement(value: unknown): PanelPlacement | null {
   return placement;
 }
 
+function parseSwitches(value: Record<string, unknown>, layer: PatternPanel | LayerGroup): void {
+  for (const key of ['hidden', 'off', 'locked'] as const) if (value[key] === true) layer[key] = true;
+}
+
+/** Unreadable groups are left out; their pieces are then in no group. */
+function parseGroup(value: unknown): LayerGroup[] {
+  if (!isRecord(value) || typeof value.id !== 'string' || typeof value.name !== 'string') return [];
+  const group: LayerGroup = { id: value.id, name: value.name };
+  if (typeof value.parent === 'string') group.parent = value.parent;
+  parseSwitches(value, group);
+  return [group];
+}
+
 function parsePanel(value: unknown): PatternPanel | null {
   if (!isRecord(value)) return null;
 
@@ -261,6 +276,8 @@ function parsePanel(value: unknown): PatternPanel | null {
   const grain = asFiniteNumber(value.grain);
   if (grain !== null) panel.grain = grain;
   if (value.unrolled === true) panel.unrolled = true;
+  if (typeof value.group === 'string') panel.group = value.group;
+  parseSwitches(value, panel);
 
   return panel;
 }
@@ -472,6 +489,9 @@ function parseProject(value: unknown): GarmentProject | null {
     if (!measurements) return null;
     project.measurements = measurements;
   }
+
+  if (Array.isArray(source.groups)) project.groups = source.groups.flatMap(parseGroup);
+  tidyLayers(project);
 
   const pressure = asFiniteNumber(source.pressure);
   if (pressure !== null && pressure > 0) project.pressure = Math.min(pressure, MAX_PRESSURE);

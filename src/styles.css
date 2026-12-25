@@ -258,7 +258,7 @@ kbd { color: var(--muted); font: inherit; white-space: nowrap; }
 .side-panel { width: 340px; border-left: 1px solid var(--border); background: var(--surface); }
 .panel-tabs { display: flex; flex: none; }
 .panel-tabs button {
-  flex: 1;
+  flex: auto; /* wider for longer names */
   height: calc(var(--control) + 9px);
   border: 0;
   border-bottom: 2px solid var(--border);

@@ -4,7 +4,7 @@ import type { PatternPanel, Seam, Vec2 } from '../types';
 import { linePolygon } from './holes';
 import { foldPleats } from './pleats';
 import { alongRun, edgeRun } from './seamRuns';
-import { startRadius, startsFlat } from './triangulate';
+import { startRadius, startsFlat, wrapOf } from './triangulate';
 import { bodyPiece } from './turn';
 
 /**
@@ -53,11 +53,12 @@ export function placeOnLines(panels: PatternPanel[], seams: Seam[], id: string):
   const angle = Math.atan2(cross, dot);
   const [c, s] = [Math.cos(angle), Math.sin(angle)];
   const { placement } = base;
-  const { wrap } = placement;
+  // The same tube as the piece below, also where this piece reaches past it.
+  const wrap = wrapOf(onBody, seams);
   const reach = Math.max(...linePolygon(onBody).map((p) => Math.abs(fold(p).x)));
   patch.placement = {
     ...placement,
-    ...(wrap && { wrap: { ...wrap, whole: undefined } }),
+    ...(wrap.radius > 0 && { wrap: { ...wrap, whole: undefined } }),
     position: { ...placement.position },
     flat: startsFlat(onBody, seams) || undefined,
     curvature: startRadius(onBody, seams, reach * 0.01),

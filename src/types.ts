@@ -1,5 +1,5 @@
 // Changed from upstream Atelier 3D: handleType in PatternPoint; seamLines in GarmentMeshData; mirrorId and mirrorTurn in PatternPanel; rotationX, rotationZ, moved, turn and shift in PanelPlacement; SheetReference with joined pages;
-// sewing marks (Dart, Pleat, EdgeMarks) and grain; InnerLine; closures (ButtonMark, zip and open in Seam, buttons and closureLines in GarmentMeshData); pressure; countA and countB in Seam; unrolled in PatternPanel; flat in PanelPlacement; wrap in PanelPlacement.
+// sewing marks (Dart, Pleat, EdgeMarks) and grain; InnerLine; closures (ButtonMark, zip and open in Seam, buttons and closureLines in GarmentMeshData); pressure; countA and countB in Seam; unrolled in PatternPanel; flat in PanelPlacement; wrap in PanelPlacement; layer groups, hidden, off and locked pieces.
 // Shared domain contracts for Atelier 3D (OSS CLO 3D alternative powered by NeDO WebGPU)
 
 export interface Vec2 {
@@ -71,18 +71,18 @@ export interface InnerLine {
   cut?: 'hole' | 'dart';
 }
 
-/** A button, buttonhole or pin on a piece; see pattern/closures.ts. A pin holds its spot where the piece starts in 3D. */
+/** A button, buttonhole, knot or pin on a piece; see pattern/closures.ts. A pin holds its spot where the piece starts in 3D. */
 export interface ButtonMark {
   id: string;
-  kind: 'button' | 'hole' | 'pin';
+  kind: 'button' | 'hole' | 'knot' | 'pin';
   at: PatternPoint;
-  /** Diameter of a button or pin, length of a buttonhole (cm). */
+  /** Diameter of a button or pin, length of a buttonhole, width of a knot (cm). */
   size: number;
   /** The buttonhole runs along the grain instead of across it. */
   along?: true;
-  /** Id of the buttonhole this button goes through. */
+  /** Id of the buttonhole this button goes through, or on one of two knots, of the other. */
   hole?: string;
-  /** The button is not in its buttonhole now. */
+  /** The button is not in its buttonhole now, or the knot is untied. */
   open?: true;
 }
 
@@ -142,6 +142,14 @@ export interface PatternPanel {
   placement: PanelPlacement;
   /** Starts open although its left and right sides are sewn together, which otherwise rolls it up. */
   unrolled?: true;
+  /** Id of the layer group it is in; the order of the pieces is the order of the layers. See pattern/layers.ts. */
+  group?: string;
+  /** Not drawn in 3D, but simulated all the same. */
+  hidden?: true;
+  /** Switched off: not part of the garment, and not drawn in 2D either. */
+  off?: true;
+  /** Not moved in 3D to fit the order of the layers. */
+  locked?: true;
   /** Optional indices of boundary edges pinned during simulation (e.g. shoulder/waist tack). */
   pinnedEdges?: number[];
   /** Id of the linked mirrored piece, which names this one back (see pattern/mirrorLink.ts). */
@@ -218,7 +226,7 @@ export interface GarmentMeshData {
   seamLines: Uint32Array;        // (sewn edge segments + edge-to-edge connectors) * 3 (vA, vB, seamColorRgba8)
   /** Zipper edges, and dashed lines from where closed buttons are sewn on to their buttonholes; packed as seamLines. */
   closureLines: Uint32Array;
-  /** Buttons, buttonholes, zipper sliders and pins to draw: vertex, kind and more (see button_vs in render.wgsl), size in m as float bits. */
+  /** Buttons, buttonholes, knots, zipper sliders and pins to draw: vertex, kind and more (see button_vs in render.wgsl), size in m as float bits. */
   buttons: Uint32Array;
   // Per-face material params (so different panels can have different fabrics!)
   faceMu: Float32Array;          // numFaces
@@ -226,6 +234,8 @@ export interface GarmentMeshData {
   faceSlope: Float32Array;       // numFaces
   /** Which way pressure inside pushes a face: 1 along its normal, -1 against it, 0 if it is not on a closed shape. */
   faceOutward: Float32Array;     // numFaces
+  /** How far the order of the layers moved each piece from its placement (m), by id. */
+  layerShifts: Map<string, [number, number, number]>;
   // Per-vertex color (from panel fabric)
   vertexColors: Float32Array;    // numVerts * 4 (r, g, b, sheen)
 }
@@ -280,9 +290,23 @@ export interface SheetReference {
   hidden?: boolean;
 }
 
+/** Pieces and other groups that are arranged as one layer. */
+export interface LayerGroup {
+  id: string;
+  name: string;
+  /** Id of the group it is in. */
+  parent?: string;
+  /** For everything in the group, as on a piece. */
+  hidden?: true;
+  off?: true;
+  locked?: true;
+}
+
 export interface GarmentProject {
   name: string;
+  /** From the bottom layer to the top one. */
   panels: PatternPanel[];
+  groups?: LayerGroup[];
   seams: Seam[];
   fabrics: FabricPreset[];
   selectedPanelId: string | null;
