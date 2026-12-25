@@ -6,7 +6,7 @@ import { innerLinePaths } from '../src/pattern/marks';
 import { addTie, NEW_TIE, tieSpot } from '../src/pattern/ties';
 import { buildGarmentMesh } from '../src/pattern/triangulate';
 import { parseProjectJson, serializeProject } from '../src/project/storage';
-import { tiedJacket, wrapJacket } from './fixtures/wrapJacket';
+import { tiedJacket, wrapJacket } from '../src/pattern/wrapJacket';
 
 const build = ({ panels, seams }: ReturnType<typeof tiedJacket>) => buildGarmentMesh(panels, seams, DEFAULT_FABRICS, 2.2);
 const LEFT = 2;

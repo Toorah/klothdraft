@@ -8,7 +8,7 @@ import { recenterPanel } from '../src/pattern/turn';
 import { parseProjectJson, serializeProject } from '../src/project/storage';
 import { buildCollisionMesh } from '../src/sim/clothCollision';
 import type { Seam } from '../src/types';
-import { buttonedJacket } from './fixtures/wrapJacket';
+import { buttonedJacket } from '../src/pattern/wrapJacket';
 
 const build = ({ panels, seams }: ReturnType<typeof buttonedJacket>, step = 2.2) =>
   buildGarmentMesh(panels, seams, DEFAULT_FABRICS, step);

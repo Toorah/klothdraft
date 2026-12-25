@@ -827,7 +827,8 @@ export class Viewport3D {
     const bytesPerRow = width * 4;
     const pixels = this.device.createBuffer({ size: bytesPerRow * height, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
 
-    const lies = size[1]! < Math.max(size[0]!, size[2]!) / 2; // such as a pillow: seen from above, without the mannequin
+    // Such as a pillow: seen from above, without the mannequin. A short top with sleeves is just as flat, but is worn.
+    const lies = !this.showDressForm && size[1]! < Math.max(size[0]!, size[2]!) / 2;
     const pictureView = {
       yaw: 0.36,
       pitch: lies ? 0.6 : 0.1,
