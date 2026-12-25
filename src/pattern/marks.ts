@@ -303,7 +303,7 @@ export interface MarkLine {
   closed?: boolean;
 }
 
-/** The lines and buttons inside a piece, for printing and exports. Holes and the sides of darts are solid, the middle of a dart dashed. */
+/** The lines and buttons inside a piece, for printing and exports. Pins are left out, because they only matter in 3D. Holes and the sides of darts are solid, the middle of a dart dashed. */
 export function innerLinePaths(panel: PatternPanel): MarkLine[] {
   const points = allPoints(panel);
   const edges = allEdges(panel).slice(panel.points.length);
@@ -315,7 +315,7 @@ export function innerLinePaths(panel: PatternPanel): MarkLine[] {
       dashed: !placeOf(panel, edge)!.line!.cut,
     })),
     ...middles.map((middle): MarkLine => ({ kind: 'line', points: middle, dashed: true })),
-    ...(panel.buttons ?? []).flatMap((button) =>
+    ...(panel.buttons ?? []).filter((b) => b.kind !== 'pin').flatMap((button) =>
       buttonShape(button, grainOf(panel), !!button.along).map((shape): MarkLine => ({ kind: 'line', ...shape })),
     ),
   ];
