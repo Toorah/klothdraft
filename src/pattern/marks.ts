@@ -15,7 +15,7 @@ const UPRIGHT = Math.PI / 2;
 /** Notch line: length on the piece, and outside it when no allowance is shown (cm). */
 const NOTCH_IN = 0.3;
 const NOTCH_OUT = 0.5;
-/** Pleat lines: length, and where the arrow between them is, from the edge (cm). */
+/** Pleat lines: length if they are not pressed, and where the arrow between them is, from the edge (cm). */
 const PLEAT_LENGTH = 10;
 const PLEAT_ARROW = 2;
 const GRAIN_HALF = 10;
@@ -354,14 +354,14 @@ export function innerLinePaths(panel: PatternPanel): MarkLine[] {
 
 /** Each pleat as its outer fold, the dashed line that the fold is laid on, and an arrow from one to the other. */
 function pleatLines(panel: PatternPanel, edge: number, folds: PleatFold[]): MarkLine[] {
-  return folds.flatMap(({ from, to, flip }) => {
+  return folds.flatMap(({ from, to, flip, pressed }) => {
     const [fold, onto] = (flip ? [to, from] : [from, to]).map((at) => {
       const line = lineAcross(panel, edge, at);
       if (!line) return null;
       const [a, b] = line.points;
       const length = Math.hypot(b.x - a.x, b.y - a.y);
       const along = (cm: number) => add(a, sub(b, a), Math.min(cm / length, 1));
-      return { points: [a, along(PLEAT_LENGTH)], arrow: along(PLEAT_ARROW) };
+      return { points: [a, pressed ? b : along(PLEAT_LENGTH)], arrow: along(PLEAT_ARROW) };
     });
     if (!fold || !onto) return [];
     const d = sub(onto.arrow, fold.arrow);

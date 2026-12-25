@@ -1,11 +1,15 @@
 // Knife pleats: folds in an edge that keep their fabric, unlike a dart. Each takes twice its depth out of the edge and
-// lies behind the fabric beside it. Pleats are held where they meet the edge; below it the folds hang free.
+// lies behind the fabric beside it. Pleats are held where they meet the edge. Below it the folds hang free, or are pressed
+// down to the other side of the piece.
 import type { EdgeMarks, PatternPanel, Pleat, Vec2 } from '../types';
 import { linePolygon } from './holes';
 import { edgePath, pointOn, sewnDarts, type EdgePath } from './marks';
 
 /** The simulation keeps layers 0.4 cm apart, so it cannot fold smaller pleats (cm). */
 export const MIN_PLEAT_DEPTH = 1;
+/** Mesh spacing around a pleat: that many columns between its folds, but no closer than the simulation can handle (cm). */
+const COLUMNS = 2;
+const LEAST_SPACING = 1;
 /** How far the fabric on top starts in front of the fabric at the back (m). */
 const LIFT = 0.01;
 
@@ -19,6 +23,12 @@ export interface PleatFold {
   /** cm */
   depth: number;
   flip: boolean;
+  pressed: boolean;
+}
+
+/** Mesh spacing between the folds of a pleat, where the rest of the piece has `step` (cm). */
+export function pleatSpacing(depth: number, step: number): number {
+  return Math.min(step, Math.max(depth / COLUMNS, LEAST_SPACING));
 }
 
 /** Distance between two pleats as worn. They cannot lie on top of each other. */
@@ -48,8 +58,8 @@ export function pleatFolds(path: EdgePath, marks: EdgeMarks | undefined): PleatF
   const used = sewnDarts(path, marks).map((d): [number, number] => [d.from, d.to]);
   const folds = marks.pleats.flatMap((pleat, index) =>
     starts(pleat, path.length).flatMap((start): PleatFold[] => {
-      const { depth, flip = false } = pleat;
-      const fold = { index, from: start / path.length, to: (start + 2 * depth) / path.length, depth, flip };
+      const { depth, flip = false, pressed = false } = pleat;
+      const fold = { index, from: start / path.length, to: (start + 2 * depth) / path.length, depth, flip, pressed };
       const [low, high] = pleatRoom(fold);
       if (used.some(([a, b]) => low < b - 1e-6 && high > a + 1e-6)) return [];
       used.push([low, high]);
@@ -221,14 +231,4 @@ export function lineAcross({ points }: PatternPanel, from: number, at: number): 
     });
   });
   return best;
-}
-
-/** The lines along which the piece is folded, two for each pleat. */
-export function foldLines(panel: PatternPanel): PleatLine[] {
-  return panel.points.flatMap(({ edge }, i) => {
-    if (!edge?.pleats?.length) return [];
-    return pleatFolds(edgePath(panel.points, i), edge).flatMap(({ from, to, flip }) =>
-      [flip ? to : from, (from + to) / 2].flatMap((at) => lineAcross(panel, i, at) ?? []),
-    );
-  });
 }

@@ -34,6 +34,8 @@ export interface Pleat {
   gap: number;
   /** Folded towards the end of the edge instead of its start. */
   flip?: true;
+  /** Creased along its whole length, down to the other side of the piece. Otherwise only held at the edge. */
+  pressed?: true;
 }
 
 /** Sewing marks on one edge; see pattern/marks.ts. */
@@ -207,6 +209,7 @@ export interface GarmentMeshData {
   vertexMass: Float32Array;      // numVerts
   hingesU32: Uint32Array;        // max(numHinges,1) * 4 (h0, h1, h2, h3)
   hingeWeightF32: Float32Array;  // max(numHinges,1)
+  hingeRestF32: Float32Array;    // max(numHinges,1), the angle the cloth is pressed to (radians), 0 where it is flat
   rowPtr: Uint32Array;           // numVerts + 1
   neighbors: Uint32Array;        // CSR MeshGraph with self-loops
   vertElemPtr: Uint32Array;      // numVerts + 1

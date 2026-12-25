@@ -112,7 +112,7 @@ export interface EditorContext {
   /** The picked notch, dart or group of pleats. `distance` is measured from the nearer end of its edge; `legs` are the sides of a dart. */
   mark: { kind: MarkRef['kind']; distance: string; width: string; legs: [string, string] } | null;
   /** The picked group of pleats. `fits` is how many of them there is room for, `sewn` the length of the edge once sewn. */
-  pleats: { depth: string; gap: string; count: number; fits: number; sewn: string } | null;
+  pleats: { depth: string; gap: string; count: number; fits: number; sewn: string; pressed: boolean } | null;
   shownMarks: MarkKind[];
   /** The picked button, buttonhole or pin. `open` is null if it is not paired; `outside` if it is not on the cloth. */
   button: { kind: ButtonMark['kind']; size: string; along: boolean; open: boolean | null; outside: boolean } | null;
@@ -1225,12 +1225,12 @@ export class PatternEditor2D {
     });
   }
 
-  /** Fold the picked pleats towards the other end of their edge. */
-  public turnPleats(): void {
+  /** Fold the picked pleats towards the other end of their edge, or press them along their whole length. */
+  public switchPleats(field: 'flip' | 'pressed'): void {
     const picked = this.pickedMark();
     if (picked?.mark.kind !== 'pleat') return;
-    const { flip } = picked.panel.points[picked.mark.edge]!.edge!.pleats![picked.mark.index]!;
-    this.moveMark({ flip: flip ? undefined : true });
+    const pleat = picked.panel.points[picked.mark.edge]!.edge!.pleats![picked.mark.index]!;
+    this.moveMark({ [field]: pleat[field] ? undefined : true });
     this.emitChange(true);
     this.requestRender();
   }
@@ -1416,6 +1416,7 @@ export class PatternEditor2D {
       count,
       fits: pleatFolds(path, edge).filter((fold) => fold.index === mark.index).length,
       sewn: sewnLength(panel.points, mark.edge).toFixed(1),
+      pressed: !!edge!.pleats![mark.index]!.pressed,
     };
   }
 

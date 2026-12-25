@@ -185,10 +185,34 @@ describe('a pleated piece in 3D', () => {
     expect(Math.max(...between.map((g) => g.across))).toBeLessThan(1e-6);
   });
 
+  it('is finer at the pleats only', () => {
+    const columnsOf = (panel: PatternPanel) => samplePanelOutline(panel, 2.2).pts.filter((p) => p.y === 15).map((p) => p.x).sort((a, b) => a - b);
+    const xs = columnsOf(pleated(60, 30, pleat(4, 1, 4)));
+    const gaps = xs.slice(1).map((x, i) => ({ at: Math.abs((x + xs[i]!) / 2), gap: x - xs[i]! }));
+    for (const { at: x, gap } of gaps) expect(gap).toBeLessThan(x < 8 ? 2.01 : 2.21);
+    const fine = columnsOf(pleated(60, 30, pleat(2, 1, 2)));
+    expect(fine.filter((x) => Math.abs(x) < 3.9)).toHaveLength(7);
+    expect(fine.length).toBeLessThan(35);
+  });
+
+  it('is creased along the whole fold if it is pressed', () => {
+    const angles = (pressed?: true) => {
+      const m = mesh([pleated(60, 30, pleat(2, 3, 2, { pressed }))]);
+      return Array.from({ length: m.numHinges }, (_, h) => ({ rest: m.hingeRestF32[h]!, ends: [m.hingesU32[h * 4 + 2]!, m.hingesU32[h * 4 + 3]!].map((v) => at(m, v)) }));
+    };
+    expect(angles().every(({ rest }) => rest === 0)).toBe(true);
+    const creased = angles(true).filter(({ rest }) => rest !== 0);
+    const length = (sign: number) =>
+      creased.filter(({ rest }) => Math.sign(rest) === sign).reduce((sum, { ends: [a, b] }) => sum + Math.abs(a![1] - b![1]), 0);
+    // The outer folds are creased one way, those behind them the other way.
+    expect(length(1)).toBeCloseTo(0.9);
+    expect(length(-1)).toBeCloseTo(0.9);
+  });
+
   it('puts the ends of the folds on the opposite edge without moving its corners', () => {
-    const { pts, folds, edgeRanges } = samplePanelOutline(pleated(60, 30, pleat(2, 9, 2)), 3);
-    expect(folds).toHaveLength(18);
-    for (const fold of folds) expect(pts[fold.at(-1)!]!.x).toBeCloseTo(pts[fold[0]!]!.x);
+    const { pts, pleatLines, edgeRanges } = samplePanelOutline(pleated(60, 30, pleat(2, 9, 2)), 3);
+    expect(pleatLines.filter(({ kind }) => kind === 'fold')).toHaveLength(18);
+    for (const { locals } of pleatLines) expect(pts[locals.at(-1)!]!.x).toBeCloseTo(pts[locals[0]!]!.x);
     expect(edgeRanges.map((r) => pts[r.start])).toEqual([[-30, -15], [30, -15], [30, 15], [-30, 15]].map(([x, y]) => ({ x, y })));
   });
 });

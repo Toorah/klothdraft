@@ -1,7 +1,7 @@
 // Atelier 3D — Analytical cloth incremental potential + stitch energy
 // + Skeletal Animated MakeHuman 3D SDF (torso) + 8 World-Space Limb Capsules
 // Changed from upstream Atelier 3D: hard body projection moved to collision.wgsl, which is appended to this file; pressure inside closed shapes;
-// the collision field already has the size of the body; pulling moves a patch of cloth and loosens its grip on the body.
+// pressed folds; the collision field already has the size of the body; pulling moves a patch of cloth and loosens its grip on the body.
 // + Bounded 3D Pull + Hard SDF Projection + Velocity Clamp + Smooth Normals & Fit Strain
 
 struct SimParams {
@@ -57,8 +57,9 @@ struct SimParams {
 @group(1) @binding(6) var sdf_sampler: sampler;
 @group(1) @binding(7) var<storage, read> limb_capsules: array<vec4<f32>>; // 8 pairs: [a.xyz, ra], [b.xyz, rb]
 
+const PI: f32 = 3.14159265;
 @group(2) @binding(0) var<storage, read> hinges: array<vec4<u32>>;
-@group(2) @binding(1) var<storage, read> hinge_weight: array<f32>;
+@group(2) @binding(1) var<storage, read> hinge_weight: array<vec2<f32>>; // (stiffness, angle that the cloth is pressed to)
 @group(2) @binding(2) var<storage, read> stitches: array<vec2<u32>>;
 @group(2) @binding(3) var<storage, read> vert_elem_ptr: array<u32>;
 @group(2) @binding(4) var<storage, read> vert_elem_slots: array<u32>;
@@ -282,9 +283,12 @@ fn bending_gradient(@builtin(global_invocation_id) gid: vec3<u32>) {
         let cr = cross(n1, n2);
         let cosine = dot(n1, n2);
         let sine = dot(tangent, cr);
-        let angle = atan2(sine, cosine);
+        // From the pressed angle, the short way round: a fold can be closed further than its crease.
+        var angle = atan2(sine, cosine) - hinge_weight[h].y;
+        if (angle > PI) { angle -= 2.0 * PI; }
+        if (angle < -PI) { angle += 2.0 * PI; }
         let denom = max(cosine * cosine + sine * sine, 1e-12);
-        let scale = hinge_weight[h] * angle / denom;
+        let scale = hinge_weight[h].x * angle / denom;
         let dc = -sine * scale;
         let ds = cosine * scale;
 

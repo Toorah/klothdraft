@@ -363,14 +363,18 @@ export class ActionBar {
       const place = `${mark.distance} cm from the end`;
       if (mark.kind === 'notch') this.text(`Notch, ${place}`, true);
       else if (pleats) {
-        const { count, fits, depth, gap, sewn } = pleats;
+        const { count, fits, depth, gap, sewn, pressed } = pleats;
         this.text(`${count === 1 ? 'Pleat' : `${count} pleats`}, ${depth} cm deep${count === 1 ? '' : `, ${gap} cm apart`}. Drag to move.`, true);
         if (fits < count) this.text(count === 1 ? 'Not folded: no room for it here.' : `Only ${fits} fit here.`, true);
         this.text(`Edge ${sewn} cm once sewn.`, true);
         this.button('Set depth', () => editor.editPleats('depth'), { asks: true });
         this.button('Set number', () => editor.editPleats('count'), { asks: true });
         if (count > 1) this.button('Set spacing', () => editor.editPleats('gap'), { asks: true });
-        this.button('Fold other way', () => editor.turnPleats(), { title: 'Fold towards the other end of the edge' });
+        this.button('Pressed', () => editor.switchPleats('pressed'), {
+          pressed,
+          title: 'Crease the pleats from this edge to the other side of the piece. Turned off, they are only held at this edge',
+        });
+        this.button('Fold other way', () => editor.switchPleats('flip'), { title: 'Fold towards the other end of the edge' });
       }
       else {
         const [a, b] = mark.legs;

@@ -101,7 +101,7 @@ function parseEdgeMarks(value: unknown): EdgeMarks | undefined {
       if (!isRecord(pleat) || !isFraction(pleat.at)) return [];
       const [depth, gap, count] = [pleat.depth, pleat.gap, pleat.count].map(asFiniteNumber);
       if (!depth || depth < 0 || !gap || gap < 0 || !count || count < 1) return [];
-      return [{ at: pleat.at, depth, gap, count: Math.min(Math.round(count), 200), ...(pleat.flip === true && { flip: true as const }) }];
+      return [{ at: pleat.at, depth, gap, count: Math.min(Math.round(count), 200), ...(pleat.flip === true && { flip: true as const }), ...(pleat.pressed === true && { pressed: true as const }) }];
     });
   }
   return marks;
