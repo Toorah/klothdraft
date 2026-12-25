@@ -37,6 +37,7 @@ Klothdraft is free and open source. There is nothing to install and no account. 
 - Eight built-in fabrics, and your own with weight, stretch, stiffness and a photo
 - Layers of fabric that rest on each other
 - Buttons and zippers that open and close
+- Pins that hold a piece in place in 3D
 - A view of tight and loose areas, and a tool to pull the cloth
 - Pressure inside closed shapes, such as a pillow
 

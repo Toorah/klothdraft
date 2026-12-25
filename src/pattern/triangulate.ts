@@ -1,5 +1,5 @@
 // Changed from upstream Atelier 3D: emits coloured seam lines and connectors; tilted placements;
-// darts are cut out and sewn shut; the mesh follows inner lines and leaves out holes; the print follows the grainline; stacked start layers; buttons and zippers; a piece sewn to itself starts rolled up, unless that is turned off; seams of several edges; halves of a cut piece start where it was;
+// darts are cut out and sewn shut; the mesh follows inner lines and leaves out holes; the print follows the grainline; stacked start layers; buttons, zippers and pins; a piece sewn to itself starts rolled up, unless that is turned off; seams of several edges; halves of a cut piece start where it was;
 // which way is out of a closed shape.
 // Pattern outline sampling, constrained Delaunay triangulation and garment
 // mesh assembly for the Atelier 3D solver.
@@ -51,7 +51,7 @@ export interface SampledOutline {
   holes: number[][];
   /** Points along the inner lines, numbered on from the outline points. */
   inner: Vec2[];
-  /** Point number of each button and buttonhole that is on the cloth, by id. */
+  /** Point number of each button, buttonhole and pin that is on the cloth, by id. */
   buttons: Map<string, number>;
 }
 
@@ -73,7 +73,7 @@ interface PanelInfo {
 /** Stitches that hold one button, which carries what a seam spreads over many corners. */
 const BUTTON_STITCHES = 4;
 /** Kinds of `GarmentMeshData.buttons`. */
-const DRAWN = { button: 0, across: 1, along: 2, slider: 3, sewnOn: 4 };
+const DRAWN = { button: 0, across: 1, along: 2, slider: 3, sewnOn: 4, pin: 5 };
 const SLIDER_SIZE = 0.8; // cm
 const ZIP_COLOR = 0x8c969696; // grey, a little over half as wide as a seam line
 const BUTTON_LINE_COLOR = 0x66000000; // so thin that seam_line_vs dashes it
@@ -1080,6 +1080,11 @@ export function buildGarmentMesh(
     for (const { id, kind, along, size } of panel.buttons ?? []) {
       const own = cornerOf(panel, id);
       if (own === undefined) continue;
+      if (kind === 'pin') {
+        pinned.add(own);
+        drawButton(own, DRAWN.pin, size);
+        continue;
+      }
       const vertex = closed.get(id) ?? own;
       if (vertex !== own) drawButton(own, DRAWN.sewnOn + vertex * 8, size); // with the corner its button is at
       drawButton(vertex, kind === 'button' ? DRAWN.button : along ? DRAWN.along : DRAWN.across, size);

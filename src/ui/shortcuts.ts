@@ -36,6 +36,7 @@ export const SHORTCUTS: ReadonlyArray<{ title: string; items: readonly Shortcut[
       { label: 'Inner line', keys: 'B', button: '[data-tool="line"]' },
       { label: 'Sew', keys: 'S', button: '[data-tool="seam"]' },
       { label: 'Button', keys: 'Y', button: '[data-tool="button"]' },
+      { label: 'Pin', keys: 'Shift+N', button: '[data-tool="pin"]' },
       { label: 'Curve', keys: 'C', button: '[data-tool="curve"]' },
       { label: 'Reference', keys: 'R', button: '[data-tool="sheet"]' },
       { label: 'Edit points', keys: 'Shift+V', button: '#btn-points' },
@@ -91,7 +92,7 @@ export const SHORTCUTS: ReadonlyArray<{ title: string; items: readonly Shortcut[
       { label: 'Set width', keys: 'W' },
       { label: 'Cut in two', keys: 'Shift+D' },
       { label: 'Cut and sew', keys: 'Shift+E' },
-      { label: ['Delete point', 'Delete notch', 'Delete dart', 'Delete line', 'Delete button'], keys: 'Backspace' },
+      { label: ['Delete point', 'Delete notch', 'Delete dart', 'Delete line', 'Delete button', 'Delete pin'], keys: 'Backspace' },
     ],
   },
   {

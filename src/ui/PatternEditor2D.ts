@@ -4,7 +4,7 @@
 // reference sheet behind the pieces, sized with a reference line; rotating, scaling and choosing several pieces;
 // pieces made from outlines in the reference; point types that link the two curve handles;
 // edges turned into curves through sampled points; seam allowance, darts, notches and grainlines; lines, holes and darts inside pieces;
-// buttons, buttonholes and zippers; points only shown while they are edited; two edges of one piece can be sewn together, which rolls it up unless that is turned off; several connected edges sewn as one; cutting a piece in two.
+// buttons, buttonholes, zippers and pins; points only shown while they are edited; two edges of one piece can be sewn together, which rolls it up unless that is turned off; several connected edges sewn as one; cutting a piece in two.
 import type { ButtonMark, EdgeMarks, FabricPreset, InnerLine, PatternPanel, PatternPoint, PlacementZone, Seam, SheetReference, Vec2 } from '../types';
 import { allEdges, allPoints, edgeEnd, flipPoints, mapLines, minPoints, placeOf, setLines } from '../pattern/innerLines';
 import {
@@ -59,7 +59,7 @@ import { sheetKey, SheetLayer } from './SheetLayer';
 import { isLightTheme, themeValue, themeFont } from './theme';
 import { TouchPinch, type ClientPoint } from './touchPinch';
 
-export type EditorTool = 'select' | 'draw' | 'line' | 'seam' | 'button' | 'curve' | 'sheet';
+export type EditorTool = 'select' | 'draw' | 'line' | 'seam' | 'button' | 'pin' | 'curve' | 'sheet';
 
 export interface PatternEditorCallbacks {
   onSelectPanel(panelId: string | null): void;
@@ -107,7 +107,7 @@ export interface EditorContext {
   /** The picked notch or dart. `distance` is measured from the nearer end of its edge; `legs` are the sides of a dart. */
   mark: { kind: MarkRef['kind']; distance: string; width: string; legs: [string, string] } | null;
   shownMarks: MarkKind[];
-  /** The picked button or buttonhole. `open` is null if it is not paired; `outside` if it is not on the cloth. */
+  /** The picked button, buttonhole or pin. `open` is null if it is not paired; `outside` if it is not on the cloth. */
   button: { kind: ButtonMark['kind']; size: string; along: boolean; open: boolean | null; outside: boolean } | null;
   /** What the Button tool has so far. */
   buttonStart: ButtonMark['kind'] | null;
@@ -238,7 +238,7 @@ interface MarkDrag {
   moved: boolean;
 }
 
-/** A button or buttonhole; `grab` goes from the pointer to its middle (cm). */
+/** A button, buttonhole or pin; `grab` goes from the pointer to its middle (cm). */
 interface ButtonDrag {
   kind: 'button';
   id: string;
@@ -345,6 +345,8 @@ const NEW_INNER_DART = { width: 3, length: 24 };
 const MARK_STEP = 0.5;
 const MAX_ALLOWANCE = 10;
 const MAX_BUTTON = 10;
+/** A pin has no real size, so it stays easy to see when zoomed out (px across). */
+const MIN_PIN = 13;
 /** Gap between the two pieces of a new mirrored pair (cm). */
 const PAIR_GAP = 4;
 /** Cm. Smaller closed outlines in a reference are letters and marks, not pieces. */
@@ -3730,6 +3732,10 @@ export class PatternEditor2D {
       this.handleButtonClick(position);
       return;
     }
+    if (this.tool === 'pin') {
+      this.addPin(position);
+      return;
+    }
 
     this.handleSelectPointerDown(event, position);
   };
@@ -4399,14 +4405,15 @@ export class PatternEditor2D {
   }
 
   /* ------------------------------------------------------------------------ */
-  /*  Buttons and zippers                                                     */
+  /*  Buttons, zippers and pins                                               */
   /* ------------------------------------------------------------------------ */
 
-  private hitButton(position: ScreenPoint, panels = this.panels): { panel: PatternPanel; button: ButtonMark } | null {
+  private hitButton(position: ScreenPoint, panels = this.panels, pins = true): { panel: PatternPanel; button: ButtonMark } | null {
     let best: { panel: PatternPanel; button: ButtonMark } | null = null;
     let bestDistance = Infinity;
     for (const panel of panels) {
       for (const button of panel.buttons ?? []) {
+        if (button.kind === 'pin' && !pins) continue;
         const { x, y } = this.screenOfPoint(panel, button.at);
         const d = Math.hypot(position.x - x, position.y - y);
         if (d > Math.max(this.reach(VERTEX_HIT_RADIUS), (button.size / 2) * this.scale) || d >= bestDistance) continue;
@@ -4438,7 +4445,7 @@ export class PatternEditor2D {
   private handleButtonClick(position: ScreenPoint): void {
     const start = this.buttonStart;
     let target: NonNullable<typeof start> | null = null;
-    const hit = this.hitButton(position);
+    const hit = this.hitButton(position, this.panels, false);
     const match = this.matchingSpot();
     const matchScreen = match && this.screenOfPoint(match.panel, match.at);
     if (hit) target = { panelId: hit.panel.id, at: hit.button.at, button: hit.button };
@@ -4453,6 +4460,17 @@ export class PatternEditor2D {
     if (!start) this.buttonStart = target;
     else if (start.button && start.button === target.button) this.buttonStart = null;
     else this.pairButtons(start, target);
+    this.requestRender();
+  }
+
+  /** Put a pin on the piece, unless there is one already. */
+  private addPin(position: ScreenPoint): void {
+    const panel = this.hitPanelAt(position.x, position.y);
+    if (!panel || this.hitButton(position, [panel])?.button.kind === 'pin') return;
+    const at = this.buttonSpot(panel, this.screenToWorld(position.x, position.y));
+    if (!at) return;
+    setButtons(panel, [...(panel.buttons ?? []), { id: makeId('pin'), kind: 'pin', at, size: BUTTON_SIZE }]);
+    this.emitChange(true);
     this.requestRender();
   }
 
@@ -4684,17 +4702,19 @@ export class PatternEditor2D {
         const picked = this.pickedButton() === button || this.buttonStart?.button === button;
         ctx.strokeStyle = themeValue(picked ? 'draft-point-active' : this.isChosen(panel) ? 'draft-outline-active' : 'draft-outline');
         ctx.lineWidth = picked ? 2.5 : 1.5;
-        for (const { points, closed: loop } of buttonShape(button, grainOf(panel), !!button.along)) {
+        const size = button.kind === 'pin' ? Math.max(button.size, MIN_PIN / this.scale) : button.size;
+        for (const { points, closed: loop, solid } of buttonShape({ ...button, size }, grainOf(panel), !!button.along)) {
           tracePolyline(ctx, points.map((p) => this.screenOfPoint(panel, p)), !!loop);
           if (loop) {
-            ctx.fillStyle = closed.has(button) ? themeValue('draft-label-border') : themeValue('draft-bg');
+            if (solid) ctx.fillStyle = ctx.strokeStyle;
+            else ctx.fillStyle = closed.has(button) ? themeValue('draft-label-border') : themeValue('draft-bg');
             ctx.fill();
           }
           ctx.stroke();
         }
         if (!picked) continue;
         ctx.beginPath();
-        ctx.arc(at.x, at.y, Math.max(9, (button.size / 2) * this.scale + 5), 0, Math.PI * 2);
+        ctx.arc(at.x, at.y, Math.max(9, (size / 2) * this.scale + 5), 0, Math.PI * 2);
         ctx.stroke();
       }
     }
@@ -5314,6 +5334,7 @@ export class PatternEditor2D {
       else if (this.tool === 'sheet') this.addSheetLinePoint(position);
       else if (this.tool === 'seam') this.handleSeamClick(position, event.shiftKey);
       else if (this.tool === 'button') this.handleButtonClick(position);
+      else if (this.tool === 'pin') this.addPin(position);
     }
     this.hoverEdge = this.edgeToPick(position);
     this.updateCursor(position);
