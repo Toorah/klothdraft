@@ -175,9 +175,10 @@ export class LayersPanel {
     const onGrip = el.classList.contains('layer-grip');
     if (down.button !== 0 || (!onGrip && down.pointerType === 'touch')) return;
     let dragging = false;
+    // From the start: a quick drag can leave the grip before it has moved far enough to count.
+    el.setPointerCapture(down.pointerId);
     const move = (e: PointerEvent) => {
       if (!dragging && Math.hypot(e.clientX - down.clientX, e.clientY - down.clientY) < DRAG_START) return;
-      if (!dragging) el.setPointerCapture(e.pointerId);
       dragging = true;
       row.classList.add('dragged');
       this.showDrop(id, e.clientY);

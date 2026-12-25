@@ -334,8 +334,9 @@ async function main(): Promise<void> {
   let simStepsSinceReset = 0;
   /** A button was closed while paused: the garment hangs as before until the simulation starts, which sews it again. */
   let sewAgainOnRun = false;
-  /** How far the order of the layers moved each piece when the garment was last built. */
+  /** How far the order of the layers moved each piece when the garment was last built, and then the body. */
   let layerShifts: Map<string, Triple> = new Map();
+  let bodyShifts: Map<string, Triple> = new Map();
   /** From this step on, seams and gravity have their full strength. */
   const SEWN_STEPS = 42;
 
@@ -391,12 +392,17 @@ async function main(): Promise<void> {
         }
       };
       viewport.onPanelArrangeCommit = (panelIndex, move) => {
-        const panel = getProject().panels[panelIndex];
+        const { panels } = getProject();
+        const panel = panels[panelIndex];
         if (!panel) return;
         pushUndoState();
+        // It was moved from where it is shown. The others stay there too, although this one may not push them out now.
+        placeAsShown(panel, layerShifts);
+        for (const p of panels) placeAsShown(p, bodyShifts);
         panel.placement = movePlacement(panel.placement, move);
         syncUI();
         scheduleAutosave();
+        rebuildSimulation(false); // the order of the layers may move it again
       };
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
@@ -515,7 +521,7 @@ async function main(): Promise<void> {
     }
     try {
       const mesh = buildGarmentMesh(worn, project.seams, project.fabrics, meshEdgeCm);
-      startAround(mesh, worn, body);
+      bodyShifts = startAround(mesh, worn, body);
       layerShifts = mesh.layerShifts;
       // Everything else counts the pieces of the project, also those that are turned off.
       const numbers = worn.map(({ id }) => project.panels.findIndex((p) => p.id === id));
@@ -933,14 +939,19 @@ async function main(): Promise<void> {
         if (flag !== 'locked') return;
         // A piece that is locked now stays where it is shown.
         for (const p of before) {
-          const shift = layerShifts.get(p.id);
-          if (!shift || !hasFlag(project, p, 'locked')) continue;
-          layerShifts.delete(p.id); // it is part of the placement now
-          const { position: { x, y, z } } = p.placement;
-          p.placement = { ...p.placement, position: { x: x + shift[0], y: y + shift[1], z: z + shift[2] } };
+          if (hasFlag(project, p, 'locked')) placeAsShown(p, layerShifts);
         }
       }),
   });
+
+  /** Puts a piece where the last build of the garment moved it to. */
+  function placeAsShown(panel: PatternPanel, shifts: Map<string, Triple>): void {
+    const shift = shifts.get(panel.id);
+    if (!shift) return;
+    shifts.delete(panel.id); // it is part of the placement now
+    const { x, y, z } = panel.placement.position;
+    panel.placement = { ...panel.placement, position: { x: x + shift[0], y: y + shift[1], z: z + shift[2] } };
+  }
 
   /** The garment starts again only if the change makes a difference to it. */
   function changeLayers(change: (project: GarmentProject) => void): void {
@@ -1894,7 +1905,6 @@ async function main(): Promise<void> {
   });
 
   simToggleBtn.addEventListener('click', () => {
-    // Pieces moved by hand may cut through each other now; building again puts them in layers.
     if (viewport?.arrangeMode || remeshTimer !== null || sewAgainOnRun) rebuildSimulation(true);
     else setSimPaused(!simPaused);
   });
