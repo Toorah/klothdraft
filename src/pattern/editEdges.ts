@@ -68,7 +68,10 @@ export function insertPoint(
   const [q0, q1, q2] = [mix(p0, c1), mix(c1, c2), mix(c2, p1)];
   const [r0, r1] = [mix(q0, q1), mix(q1, q2)];
   const point: PatternPoint = mix(r0, r1);
-  if (a.edge) [a.edge, point.edge] = splitMarks(a.edge, fractionAt(edgePath(allPoints(panel), edge, end), at));
+  if (a.edge) {
+    const path = edgePath(allPoints(panel), edge, end);
+    [a.edge, point.edge] = splitMarks(a.edge, fractionAt(path, at), path.length);
+  }
   if (curved) {
     a.outHandle = { x: q0.x - p0.x, y: q0.y - p0.y };
     b.inHandle = { x: q2.x - p1.x, y: q2.y - p1.y };

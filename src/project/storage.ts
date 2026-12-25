@@ -28,6 +28,7 @@ import type {
   Vec2,
   Vec3,
   Dart,
+  Pleat,
   EdgeMarks,
   Wrap,
 } from '../types';
@@ -93,6 +94,14 @@ function parseEdgeMarks(value: unknown): EdgeMarks | undefined {
       return isRecord(dart) && isFraction(dart.at) && tip && width !== null && width > 0
         ? [{ at: dart.at, width, tip }]
         : [];
+    });
+  }
+  if (Array.isArray(value.pleats)) {
+    marks.pleats = value.pleats.flatMap((pleat): Pleat[] => {
+      if (!isRecord(pleat) || !isFraction(pleat.at)) return [];
+      const [depth, gap, count] = [pleat.depth, pleat.gap, pleat.count].map(asFiniteNumber);
+      if (!depth || depth < 0 || !gap || gap < 0 || !count || count < 1) return [];
+      return [{ at: pleat.at, depth, gap, count: Math.min(Math.round(count), 200), ...(pleat.flip === true && { flip: true as const }) }];
     });
   }
   return marks;

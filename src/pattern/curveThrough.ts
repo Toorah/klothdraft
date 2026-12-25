@@ -183,7 +183,7 @@ export function replaceEdge(
     const lengths = curves.map((_, i) => edgePath(outline, edge + i).length);
     let left = lengths.reduce((sum, length) => sum + length, 0);
     added.forEach((point, i) => {
-      [row[i]!.edge, rest] = splitMarks(rest!, lengths[i]! / left);
+      [row[i]!.edge, rest] = splitMarks(rest!, lengths[i]! / left, left);
       left -= lengths[i]!;
       point.edge = rest;
     });

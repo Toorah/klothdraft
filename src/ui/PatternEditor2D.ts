@@ -3,9 +3,9 @@
 // hints moved out of the canvas; finger and pen rules; selectable edges; public actions for ActionBar.ts;
 // reference sheet behind the pieces, sized with a reference line; rotating, scaling and choosing several pieces;
 // pieces made from outlines in the reference; point types that link the two curve handles;
-// edges turned into curves through sampled points; seam allowance, darts, notches and grainlines; lines, holes and darts inside pieces;
+// edges turned into curves through sampled points; seam allowance, darts, pleats, notches and grainlines; lines, holes and darts inside pieces;
 // buttons, buttonholes, zippers and pins; points only shown while they are edited; two edges of one piece can be sewn together, which rolls it up unless that is turned off; several connected edges sewn as one; cutting a piece in two.
-import type { ButtonMark, EdgeMarks, FabricPreset, InnerLine, PatternPanel, PatternPoint, PlacementZone, Seam, SheetReference, Vec2 } from '../types';
+import type { ButtonMark, Dart, EdgeMarks, FabricPreset, InnerLine, PatternPanel, PatternPoint, PlacementZone, Pleat, Seam, SheetReference, Vec2 } from '../types';
 import { allEdges, allPoints, edgeEnd, flipPoints, mapLines, minPoints, placeOf, setLines } from '../pattern/innerLines';
 import {
   BUTTON_SIZE,
@@ -32,6 +32,7 @@ import { closestCurve, curvesThrough, largestMiss, MISS_WARNING, replaceEdge, sa
 import type { Cubic } from '../pattern/curveFit';
 import { outlinePoints, type Outline } from '../pattern/outlines';
 import { polygonCentroid } from '../pattern/curve';
+import { MIN_PLEAT_DEPTH, pleatFolds, pleatMiddle } from '../pattern/pleats';
 import { canRollUp, samplePanelOutline } from '../pattern/triangulate';
 import {
   allowanceOf,
@@ -47,15 +48,15 @@ import {
   nearestFraction,
   pointOn,
   setGrain,
-  sewnDarts,
   sewnLength,
   splitMarks,
+  takenOn,
   toSewn,
   type MarkKind,
 } from '../pattern/marks';
 import { scaleSheetToLine, sheetSize, CM_PER_POINT } from '../pattern/reference';
 import { seamColor } from '../pattern/seamColors';
-import { drawMarkHandles, drawMarks, markHandles, type MarkHandle, type MarkRef } from './markHandles';
+import { drawMarkHandles, drawMarks, markHandles, MARKS_OF, type MarkHandle, type MarkRef } from './markHandles';
 import { sheetKey, SheetLayer } from './SheetLayer';
 import { isLightTheme, themeValue, themeFont } from './theme';
 import { TouchPinch, type ClientPoint } from './touchPinch';
@@ -102,14 +103,16 @@ export interface EditorContext {
   editPoints: boolean;
   /** `inner` if it is on a line inside the piece, `end` if it is an open end of one. */
   point: { type: PointType; canDelete: boolean; inner: boolean; end: boolean } | null;
-  /** `inner` if it is a line inside the piece; `sewn` is the length once the darts are closed; `canMatch` if it has notches and is sewn to another edge. */
+  /** `inner` if it is a line inside the piece; `sewn` is the length once the darts and pleats are closed; `canMatch` if it has notches and is sewn to another edge. */
   edge: { inner: boolean; curved: boolean; length: string; level: boolean; sewn: string | null; canMatch: boolean } | null;
   /** The picked edge is on this closed line. `blocked` if it should be cut out but is not clear of an edge or hole. */
   shape: { cut: InnerLine['cut'] | null; canSew: boolean; blocked: boolean; width: string; length: string } | null;
   /** The picked edge is on this open line, and why that cannot cut the piece in two, if it cannot. */
   openLine: { problem: CutProblem | null } | null;
-  /** The picked notch or dart. `distance` is measured from the nearer end of its edge; `legs` are the sides of a dart. */
+  /** The picked notch, dart or group of pleats. `distance` is measured from the nearer end of its edge; `legs` are the sides of a dart. */
   mark: { kind: MarkRef['kind']; distance: string; width: string; legs: [string, string] } | null;
+  /** The picked group of pleats. `fits` is how many of them there is room for, `sewn` the length of the edge once sewn. */
+  pleats: { depth: string; gap: string; count: number; fits: number; sewn: string } | null;
   shownMarks: MarkKind[];
   /** The picked button, buttonhole or pin. `open` is null if it is not paired; `outside` if it is not on the cloth. */
   button: { kind: ButtonMark['kind']; size: string; along: boolean; open: boolean | null; outside: boolean } | null;
@@ -345,6 +348,9 @@ const SCALE_MIN = 0.1;
 const SCALE_MAX = 10;
 /** Size of a new dart, and the snapping step of marks (cm). */
 const NEW_DART = { width: 2, length: 8 };
+/** Depth of a new pleat (cm). */
+const NEW_PLEAT = 2;
+const MAX_PLEATS = 200;
 const NEW_INNER_DART = { width: 3, length: 24 };
 const MARK_STEP = 0.5;
 const MAX_ALLOWANCE = 10;
@@ -1051,9 +1057,10 @@ export class PatternEditor2D {
   private pickedMark(): { panel: PatternPanel; mark: MarkRef; at: number } | null {
     const mark = this.selectedMark;
     const panel = this.tool === 'select' && !this.multiPiece ? this.getSelectedPanel() : undefined;
-    if (!mark || !panel || !this.shownMarks.has(mark.kind === 'notch' ? 'notches' : 'darts')) return null;
+    if (!mark || !panel || !this.shownMarks.has(MARKS_OF[mark.kind])) return null;
     const marks = panel.points[mark.edge]?.edge;
-    const at = mark.kind === 'notch' ? marks?.notches?.[mark.index] : marks?.darts?.[mark.index]?.at;
+    const found = marks?.[MARKS_OF[mark.kind]]?.[mark.index];
+    const at = typeof found === 'object' ? found.at : found;
     return at === undefined ? null : { panel, mark, at };
   }
 
@@ -1077,7 +1084,7 @@ export class PatternEditor2D {
   }
 
   /** Change the picked mark. */
-  private moveMark(change: { at?: number; width?: number; tip?: Vec2 }): void {
+  private moveMark(change: { at?: number } & Partial<Omit<Dart, 'at'>> & Partial<Omit<Pleat, 'at'>>): void {
     const picked = this.pickedMark();
     if (!picked) return;
     const { panel, mark } = picked;
@@ -1088,29 +1095,39 @@ export class PatternEditor2D {
     }
     const marks = { ...panel.points[mark.edge]!.edge };
     if (mark.kind === 'notch') marks.notches = marks.notches!.map((n, i) => (i === mark.index ? at : n));
-    else marks.darts = marks.darts!.map((d, i) => (i === mark.index ? { ...d, ...change, at } : d));
+    else if (mark.kind === 'dart') marks.darts = marks.darts!.map((d, i) => (i === mark.index ? { ...d, ...change, at } : d));
+    else {
+      const pleat = { ...marks.pleats![mark.index]!, ...change, at };
+      at = pleatMiddle(pleat, edgePath(panel.points, mark.edge).length) ?? at;
+      marks.pleats = marks.pleats!.map((p, i) => (i === mark.index ? { ...pleat, at } : p));
+    }
     this.setMarks(panel, mark.edge, marks, at);
     this.pickMarkAt(panel, mark, at);
   }
 
   private pickMarkAt(panel: PatternPanel, { kind, edge }: Omit<MarkRef, 'index'>, at: number): void {
     const marks = panel.points[edge]!.edge;
-    const positions = (kind === 'notch' ? marks?.notches : marks?.darts?.map((dart) => dart.at)) ?? [];
+    const positions = (marks?.[MARKS_OF[kind]] ?? []).map((mark) => (typeof mark === 'object' ? mark.at : mark));
     this.selectedMark = { kind, edge, index: positions.indexOf(at) };
     this.selectedPointIndex = null;
     this.selectedEdge = null;
   }
 
-  /** Add a notch or dart where the selected edge was tapped. */
+  /** Add a notch, dart or pleat where the selected edge was tapped. */
   public addMark(kind: MarkRef['kind']): void {
     const panel = this.getSelectedPanel();
     const picked = this.pickedEdge();
     if (!panel || !picked) return;
     const edge = picked.edgeIndex;
     const path = edgePath(panel.points, edge);
-    const at = fractionAt(path, picked.t);
+    let at = fractionAt(path, picked.t);
     const marks = { ...panel.points[edge]!.edge };
     if (kind === 'notch') marks.notches = [...(marks.notches ?? []), at];
+    else if (kind === 'pleat') {
+      const pleat = { at, depth: NEW_PLEAT, count: 1, gap: NEW_PLEAT };
+      at = pleatMiddle(pleat, path.length) ?? at;
+      marks.pleats = [...(marks.pleats ?? []), { ...pleat, at }];
+    }
     else {
       const { inward } = pointOn(path, at);
       const tip = { x: inward.x * NEW_DART.length, y: inward.y * NEW_DART.length };
@@ -1118,7 +1135,7 @@ export class PatternEditor2D {
     }
     this.setMarks(panel, edge, marks, at);
     this.pickMarkAt(panel, { kind, edge }, at);
-    this.emitChange(kind === 'dart');
+    this.emitChange(kind !== 'notch');
     this.requestRender();
   }
 
@@ -1128,10 +1145,11 @@ export class PatternEditor2D {
     const { panel, mark, at } = picked;
     const marks = { ...panel.points[mark.edge]!.edge };
     if (mark.kind === 'notch') marks.notches = marks.notches!.filter((_, i) => i !== mark.index);
-    else marks.darts = marks.darts!.filter((_, i) => i !== mark.index);
+    else if (mark.kind === 'dart') marks.darts = marks.darts!.filter((_, i) => i !== mark.index);
+    else marks.pleats = marks.pleats!.filter((_, i) => i !== mark.index);
     this.setMarks(panel, mark.edge, marks, at);
     this.selectedMark = null;
-    this.emitChange(mark.kind === 'dart');
+    this.emitChange(mark.kind !== 'notch');
     this.requestRender();
     return true;
   }
@@ -1150,7 +1168,7 @@ export class PatternEditor2D {
       (value) => {
         if (value < 0 || value > path.length) return;
         this.moveMark({ at: at <= 0.5 ? value / path.length : 1 - value / path.length });
-        this.emitChange(mark.kind === 'dart');
+        this.emitChange(mark.kind !== 'notch');
         this.requestRender();
       },
     );
@@ -1186,6 +1204,35 @@ export class PatternEditor2D {
       this.emitChange(true);
       this.requestRender();
     });
+  }
+
+  public editPleats(field: 'depth' | 'count' | 'gap'): void {
+    const picked = this.pickedMark();
+    const pleat = picked?.mark.kind === 'pleat' && picked.panel.points[picked.mark.edge]!.edge!.pleats![picked.mark.index];
+    if (!picked || !pleat) return;
+    const label = {
+      depth: `Depth in cm, from fold to fold, at least ${MIN_PLEAT_DEPTH}. A pleat takes twice as much fabric`,
+      count: 'Number of pleats',
+      gap: 'Distance between the folds in cm, once folded. At least the depth',
+    }[field];
+    const middle = pointOn(edgePath(picked.panel.points, picked.mark.edge), picked.at).point;
+    this.openNumberInput(this.screenOfPoint(picked.panel, middle), field === 'count' ? `${pleat.count}` : pleat[field].toFixed(1), label, (value) => {
+      if (field === 'count' ? value < 1 || value > MAX_PLEATS : value < MIN_PLEAT_DEPTH || value > 100) return;
+      const next = { ...pleat, [field]: field === 'count' ? Math.round(value) : value };
+      this.moveMark({ [field]: next[field], gap: Math.max(next.gap, next.depth) });
+      this.emitChange(true);
+      this.requestRender();
+    });
+  }
+
+  /** Fold the picked pleats towards the other end of their edge. */
+  public turnPleats(): void {
+    const picked = this.pickedMark();
+    if (picked?.mark.kind !== 'pleat') return;
+    const { flip } = picked.panel.points[picked.mark.edge]!.edge!.pleats![picked.mark.index]!;
+    this.moveMark({ flip: flip ? undefined : true });
+    this.emitChange(true);
+    this.requestRender();
   }
 
   /** Seam allowance of the selected edge, or of every edge of the chosen pieces. */
@@ -1233,20 +1280,20 @@ export class PatternEditor2D {
     const edge = this.pickedEdge()?.edgeIndex;
     const other = panel && edge !== undefined && this.sewnTo(panel, edge);
     if (!other) return;
-    const dartsOf = (p: PatternPanel, e: number) => sewnDarts(edgePath(p.points, e), p.points[e]!.edge);
+    const takenOf = (p: PatternPanel, e: number) => takenOn(edgePath(p.points, e), p.points[e]!.edge);
     const turned = (share: number) => (other.reversed ? 1 - share : share);
     const corners = runCorners(panel, other.own);
     const [from, to] = [corners[other.own.indexOf(edge)]!, corners[other.own.indexOf(edge) + 1]!];
     const there = runCorners(other.panel, other.edges);
     const kept = other.edges.map((e, i) => {
-      const darts = dartsOf(other.panel, e);
+      const taken = takenOf(other.panel, e);
       return (other.panel.points[e]!.edge?.notches ?? []).filter((at) => {
-        const share = turned(there[i]! + (there[i + 1]! - there[i]!) * toSewn(darts, at));
+        const share = turned(there[i]! + (there[i + 1]! - there[i]!) * toSewn(taken, at));
         return share < from - 1e-6 || share > to + 1e-6; // opposite another edge than the selected one
       });
     });
     for (const at of panel.points[edge]!.edge?.notches ?? []) {
-      const place = placeOnRun(other.panel, other.edges, turned(from + (to - from) * toSewn(dartsOf(panel, edge), at)));
+      const place = placeOnRun(other.panel, other.edges, turned(from + (to - from) * toSewn(takenOf(panel, edge), at)));
       kept[other.edges.indexOf(place.edge)]!.push(place.at);
     }
     other.edges.forEach((e, i) => {
@@ -1353,6 +1400,22 @@ export class PatternEditor2D {
       legs: shape
         ? [distance(shape.start, shape.tip).toFixed(1), distance(shape.end, shape.tip).toFixed(1)]
         : ['', ''],
+    };
+  }
+
+  private pleatContext(): EditorContext['pleats'] {
+    const picked = this.pickedMark();
+    if (picked?.mark.kind !== 'pleat') return null;
+    const { panel, mark } = picked;
+    const { edge } = panel.points[mark.edge]!;
+    const { depth, gap, count } = edge!.pleats![mark.index]!;
+    const path = edgePath(panel.points, mark.edge);
+    return {
+      depth: depth.toFixed(1),
+      gap: gap.toFixed(1),
+      count,
+      fits: pleatFolds(path, edge).filter((fold) => fold.index === mark.index).length,
+      sewn: sewnLength(panel.points, mark.edge).toFixed(1),
     };
   }
 
@@ -1663,7 +1726,7 @@ export class PatternEditor2D {
               curved: this.segment(panel, edge.edgeIndex).curved,
               length: this.edgeLength(panel, edge.edgeIndex).toFixed(1),
               level: this.isLevel(panel, edge.edgeIndex),
-              sewn: marks?.darts?.length
+              sewn: marks?.darts?.length || marks?.pleats?.length
                 ? sewnLength(panel.points, edge.edgeIndex).toFixed(1)
                 : null,
               canMatch: !!marks?.notches?.length && !!sewnTo && sewnTo.edges[0]! < sewnTo.panel.points.length,
@@ -1672,6 +1735,7 @@ export class PatternEditor2D {
       shape: this.shapeContext(),
       openLine: this.openLineContext(),
       mark: this.markContext(),
+      pleats: this.pleatContext(),
       shownMarks: [...this.shownMarks],
       button: this.buttonContext(),
       buttonStart: this.buttonStart && (this.buttonStart.button?.kind ?? 'button'),
@@ -5396,7 +5460,7 @@ export class PatternEditor2D {
         this.emitChange(true);
       }
     } else if (drag.kind === 'mark') {
-      if (drag.moved) this.emitChange(drag.handle.part === 'grain' || drag.handle.kind === 'dart');
+      if (drag.moved) this.emitChange(drag.handle.part === 'grain' || drag.handle.kind !== 'notch');
     } else if (drag.kind === 'button') {
       if (drag.moved) this.emitChange(true);
     } else if (drag.kind === 'panel') {

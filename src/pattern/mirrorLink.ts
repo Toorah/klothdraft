@@ -1,6 +1,6 @@
 // Linked mirrored pieces: two panels whose outlines are kept as left/right reflections of each other.
 // The link is mutual (each panel names the other in `mirrorId`), so a copy or a leftover id never counts as linked.
-// Only the shape is linked, with its inner lines, darts, notches, seam allowance and grain direction: seams, buttons, fabric, placement and how far it is turned belong to each piece.
+// Only the shape is linked, with its inner lines, darts, pleats, notches, seam allowance and grain direction: seams, buttons, fabric, placement and how far it is turned belong to each piece.
 import { flipPoints, mapLines, setLines } from './innerLines';
 import { grainOf, mirrorMarks, setGrain } from './marks';
 import type { PanelPlacement, PlacementZone, PatternPanel, PatternPoint } from '../types';

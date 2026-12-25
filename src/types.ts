@@ -1,5 +1,5 @@
 // Changed from upstream Atelier 3D: handleType in PatternPoint; seamLines in GarmentMeshData; mirrorId and mirrorTurn in PatternPanel; rotationX, rotationZ, moved, turn and shift in PanelPlacement; SheetReference with joined pages;
-// sewing marks (Dart, EdgeMarks) and grain; InnerLine; closures (ButtonMark, zip and open in Seam, buttons and closureLines in GarmentMeshData); pressure; countA and countB in Seam; unrolled in PatternPanel; flat in PanelPlacement; wrap in PanelPlacement.
+// sewing marks (Dart, Pleat, EdgeMarks) and grain; InnerLine; closures (ButtonMark, zip and open in Seam, buttons and closureLines in GarmentMeshData); pressure; countA and countB in Seam; unrolled in PatternPanel; flat in PanelPlacement; wrap in PanelPlacement.
 // Shared domain contracts for Atelier 3D (OSS CLO 3D alternative powered by NeDO WebGPU)
 
 export interface Vec2 {
@@ -23,6 +23,19 @@ export interface Dart {
   tip: Vec2;
 }
 
+/** Knife pleats side by side, folded into an edge; see pattern/pleats.ts. */
+export interface Pleat {
+  /** Middle of the fabric they take, as a fraction of the edge length. */
+  at: number;
+  /** From the outer fold to the fold behind it (cm). Each pleat takes twice as much fabric. */
+  depth: number;
+  count: number;
+  /** Between two pleats as worn (cm); at least `depth`. */
+  gap: number;
+  /** Folded towards the end of the edge instead of its start. */
+  flip?: true;
+}
+
 /** Sewing marks on one edge; see pattern/marks.ts. */
 export interface EdgeMarks {
   /** Seam allowance in cm; undefined is DEFAULT_ALLOWANCE. */
@@ -30,6 +43,7 @@ export interface EdgeMarks {
   /** Fractions of the edge length. */
   notches?: number[];
   darts?: Dart[];
+  pleats?: Pleat[];
 }
 
 /** A vertex on a 2D pattern outline, with optional cubic Bezier control handles relative to (x, y). */

@@ -1,12 +1,13 @@
-// Sewing marks: seam allowance, darts and notches belong to an edge (PatternPoint.edge), the grain direction to the
+// Sewing marks: seam allowance, darts, pleats and notches belong to an edge (PatternPoint.edge), the grain direction to the
 // piece. Positions along an edge are fractions of its length, so they keep their place when the piece changes.
 import type { Dart, EdgeMarks, PatternPanel, PatternPoint, Vec2 } from '../types';
 import { buttonShape } from './closures';
 import { dartTips } from './holes';
 import { allEdges, allPoints, edgeEnd, placeOf } from './innerLines';
 import { curvePoint, edgeCurve, polygonCentroid } from './curve';
+import { lineAcross, pleatFolds, splitPleat, type PleatFold } from './pleats';
 
-export const MARK_KINDS = ['allowance', 'darts', 'notches', 'grain'] as const;
+export const MARK_KINDS = ['allowance', 'darts', 'pleats', 'notches', 'grain'] as const;
 export type MarkKind = (typeof MARK_KINDS)[number];
 
 export const DEFAULT_ALLOWANCE = 1;
@@ -14,6 +15,9 @@ const UPRIGHT = Math.PI / 2;
 /** Notch line: length on the piece, and outside it when no allowance is shown (cm). */
 const NOTCH_IN = 0.3;
 const NOTCH_OUT = 0.5;
+/** Pleat lines: length, and where the arrow between them is, from the edge (cm). */
+const PLEAT_LENGTH = 10;
+const PLEAT_ARROW = 2;
 const GRAIN_HALF = 10;
 const GRAIN_HEAD = 1;
 
@@ -132,31 +136,41 @@ export function sewnDarts(path: EdgePath, marks: EdgeMarks | undefined): DartSha
   });
 }
 
-const takenIn = (darts: DartShape[]): number => darts.reduce((sum, d) => sum + d.to - d.from, 0);
+/** Part of an edge that is gone once it is sewn, as fractions of its length. */
+type Taken = Pick<DartShape, 'from' | 'to'>;
 
-/** Length of an edge once its darts are closed. */
+/** The darts and pleats that are sewn, in order along the edge. */
+export function takenOn(path: EdgePath, marks: EdgeMarks | undefined): Array<DartShape | PleatFold> {
+  return [...sewnDarts(path, marks), ...pleatFolds(path, marks)].sort((a, b) => a.from - b.from);
+}
+
+const takenIn = (taken: Taken[]): number => taken.reduce((sum, d) => sum + d.to - d.from, 0);
+
+/** Length of an edge once its darts and pleats are closed. */
 export function sewnLength(points: PatternPoint[], edge: number): number {
   const path = edgePath(points, edge);
-  return path.length * (1 - takenIn(sewnDarts(path, points[edge]!.edge)));
+  return path.length * (1 - takenIn(takenOn(path, points[edge]!.edge)));
 }
 
-/** Fraction of the open edge to fraction of the edge with its darts closed. */
-export function toSewn(darts: DartShape[], fraction: number): number {
-  const before = darts.reduce((sum, d) => sum + clamp(fraction - d.from, 0, d.to - d.from), 0);
-  return (fraction - before) / (1 - takenIn(darts) || 1);
+/** Fraction of the open edge to fraction of the edge with its darts and pleats closed. */
+export function toSewn(taken: Taken[], fraction: number): number {
+  const before = taken.reduce((sum, d) => sum + clamp(fraction - d.from, 0, d.to - d.from), 0);
+  return (fraction - before) / (1 - takenIn(taken) || 1);
 }
 
-export function fromSewn(darts: DartShape[], sewn: number): number {
-  let fraction = sewn * (1 - takenIn(darts));
-  for (const d of darts) if (fraction > d.from) fraction += d.to - d.from;
+export function fromSewn(taken: Taken[], sewn: number): number {
+  let fraction = sewn * (1 - takenIn(taken));
+  for (const d of taken) if (fraction > d.from) fraction += d.to - d.from;
   return Math.min(fraction, 1);
 }
 
 /* Changing marks. EdgeMarks are never changed in place, because copies of a piece share them. */
 
-export function transformDarts(marks: EdgeMarks, turn: (v: Vec2) => Vec2, scale: number): EdgeMarks {
-  if (!marks.darts) return marks;
-  return { ...marks, darts: marks.darts.map((d) => ({ ...d, width: d.width * scale, tip: turn(d.tip) })) };
+export function transformMarks(marks: EdgeMarks, turn: (v: Vec2) => Vec2, scale: number): EdgeMarks {
+  const out = { ...marks };
+  if (marks.darts) out.darts = marks.darts.map((d) => ({ ...d, width: d.width * scale, tip: turn(d.tip) }));
+  if (marks.pleats) out.pleats = marks.pleats.map((p) => ({ ...p, depth: p.depth * scale, gap: p.gap * scale }));
+  return out;
 }
 
 /** Marks of an edge reflected left to right, on which the direction of the edge is reversed too. */
@@ -165,6 +179,9 @@ export function mirrorMarks(marks: EdgeMarks): EdgeMarks {
   if (marks.notches) mirrored.notches = marks.notches.map((at) => 1 - at);
   if (marks.darts) {
     mirrored.darts = marks.darts.map((d) => ({ ...d, at: 1 - d.at, tip: { x: -d.tip.x, y: d.tip.y } }));
+  }
+  if (marks.pleats) {
+    mirrored.pleats = marks.pleats.map(({ flip, ...p }) => ({ ...p, at: 1 - p.at, ...(!flip && { flip: true as const }) }));
   }
   return mirrored;
 }
@@ -180,18 +197,26 @@ export function balanceMarks(marks: EdgeMarks, at: number): EdgeMarks {
   if (marks.darts) {
     balanced.darts = [...marks.darts.filter((d) => keep(d.at)), ...other.darts!.filter((d) => fill(d.at))];
   }
+  if (marks.pleats) {
+    balanced.pleats = [...marks.pleats.filter((p) => keep(p.at)), ...other.pleats!.filter((p) => fill(p.at))];
+  }
   return balanced;
 }
 
-/** Divide the marks of an edge that gets a new point at `at`. */
-export function splitMarks(marks: EdgeMarks, at: number): [EdgeMarks, EdgeMarks] {
+/** Divide the marks of an edge, `length` cm long, that gets a new point at `at`. */
+export function splitMarks(marks: EdgeMarks, at: number, length: number): [EdgeMarks, EdgeMarks] {
   const part = (inPart: (x: number) => boolean, move: (x: number) => number): EdgeMarks => {
     const out = { ...marks };
     if (marks.notches) out.notches = marks.notches.filter(inPart).map(move);
     if (marks.darts) out.darts = marks.darts.filter((d) => inPart(d.at)).map((d) => ({ ...d, at: move(d.at) }));
     return out;
   };
-  return [part((x) => x < at, (x) => x / at), part((x) => x >= at, (x) => (x - at) / (1 - at))];
+  const parts: [EdgeMarks, EdgeMarks] = [part((x) => x < at, (x) => x / at), part((x) => x >= at, (x) => (x - at) / (1 - at))];
+  if (marks.pleats) {
+    const groups = marks.pleats.map((pleat) => splitPleat(pleat, at, length));
+    parts.forEach((out, i) => (out.pleats = groups.flatMap((group) => group[i]!)));
+  }
+  return parts;
 }
 
 /** Marks of the edge that is left when the point between two edges is deleted. */
@@ -205,6 +230,12 @@ export function joinMarks(a: EdgeMarks = {}, lengthA: number, b: EdgeMarks = {},
     joined.darts = [
       ...(a.darts ?? []).map((d) => ({ ...d, at: first(d.at) })),
       ...(b.darts ?? []).map((d) => ({ ...d, at: second(d.at) })),
+    ];
+  }
+  if (a.pleats || b.pleats) {
+    joined.pleats = [
+      ...(a.pleats ?? []).map((p) => ({ ...p, at: first(p.at) })),
+      ...(b.pleats ?? []).map((p) => ({ ...p, at: second(p.at) })),
     ];
   }
   return joined;
@@ -321,6 +352,29 @@ export function innerLinePaths(panel: PatternPanel): MarkLine[] {
   ];
 }
 
+/** Each pleat as its outer fold, the dashed line that the fold is laid on, and an arrow from one to the other. */
+function pleatLines(panel: PatternPanel, edge: number, folds: PleatFold[]): MarkLine[] {
+  return folds.flatMap(({ from, to, flip }) => {
+    const [fold, onto] = (flip ? [to, from] : [from, to]).map((at) => {
+      const line = lineAcross(panel, edge, at);
+      if (!line) return null;
+      const [a, b] = line.points;
+      const length = Math.hypot(b.x - a.x, b.y - a.y);
+      const along = (cm: number) => add(a, sub(b, a), Math.min(cm / length, 1));
+      return { points: [a, along(PLEAT_LENGTH)], arrow: along(PLEAT_ARROW) };
+    });
+    if (!fold || !onto) return [];
+    const d = sub(onto.arrow, fold.arrow);
+    const size = 0.6 / (Math.hypot(d.x, d.y) || 1);
+    const [left, right] = [1, -1].map((side) => add(add(onto.arrow, d, -size), { x: -d.y, y: d.x }, (side * size) / 2));
+    return [
+      { kind: 'pleats', points: fold.points },
+      { kind: 'pleats', points: onto.points, dashed: true },
+      { kind: 'pleats', points: [fold.arrow, onto.arrow, left!, onto.arrow, right!] },
+    ];
+  });
+}
+
 /** All marks of the given kinds as lines, in the piece's own coordinates. */
 export function markLines(panel: PatternPanel, kinds: ReadonlySet<MarkKind>): MarkLine[] {
   const { points } = panel;
@@ -332,7 +386,7 @@ export function markLines(panel: PatternPanel, kinds: ReadonlySet<MarkKind>): Ma
   }
   points.forEach((point, i) => {
     const marks = point.edge;
-    if (!marks?.darts?.length && !marks?.notches?.length) return;
+    if (!marks?.darts?.length && !marks?.pleats?.length && !marks?.notches?.length) return;
     const path = edgePath(points, i);
     if (kinds.has('darts')) {
       (marks.darts ?? []).forEach((dart, index) => {
@@ -340,6 +394,7 @@ export function markLines(panel: PatternPanel, kinds: ReadonlySet<MarkKind>): Ma
         lines.push({ kind: 'darts', points: [start, tip, end] }, { kind: 'darts', points: [middle, tip], dashed: true });
       });
     }
+    if (kinds.has('pleats')) lines.push(...pleatLines(panel, i, pleatFolds(path, marks)));
     if (kinds.has('notches')) {
       const out = (allowance && allowanceOf(point)) || NOTCH_OUT;
       for (const at of marks.notches ?? []) {

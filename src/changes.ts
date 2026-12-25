@@ -4,6 +4,7 @@ export const CHANGES: ReadonlyArray<{ date: string; items: readonly string[] }> 
   {
     date: '2026-12-25',
     items: [
+      'Knife pleats: switch on Pleats under Marks, choose an edge, then Add pleat. Set how deep they are, how many, how far apart and which way they fold. They start folded in 3D and are held at that edge.',
       'New project has trousers, with a front and a back piece for each leg.',
       'Place on body has Left leg and Right leg, for trousers. A front and a back piece go in front of and behind the leg, and a leg cut in one piece goes around it.',
       'Start curved, under Place on body in the details of a piece. Turn it off to let the piece start flat instead of curved around the body.',

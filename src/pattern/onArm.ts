@@ -2,8 +2,9 @@
 import type { ArmBend, PanelPlacement, PatternPanel, PlacementZone, Vec2 } from '../types';
 import { edgePath } from './marks';
 import { movePlacement, type Mat3, type Triple } from './placement';
+import { foldPleats } from './pleats';
 import { tubeRadius } from './triangulate';
-import { bodyOutline } from './turn';
+import { bodyOutline, bodyPiece } from './turn';
 
 /** The joints of an arm, from the shoulder to the wrist (m). */
 export type Arm = readonly [shoulder: Triple, elbow: Triple, wrist: Triple];
@@ -21,6 +22,11 @@ const HAND_RADIUS = 0.085;
 export function outlinePoints(panel: PatternPanel): Vec2[] {
   const outline = bodyOutline(panel);
   return outline.flatMap((_, i) => edgePath(outline, i).points);
+}
+
+/** How far a piece reaches to the side of its middle once its pleats are folded (cm), by side: -1 or 1. */
+export function reachTo(panel: PatternPanel, side: number): number {
+  return Math.max(...outlinePoints(panel).map(foldPleats(bodyPiece(panel))).map((p) => side * p.x));
 }
 
 /**
@@ -44,8 +50,7 @@ export function aroundLimb(
   level: number,
   end?: { towards: Triple; radius: number },
 ): PanelPlacement {
-  const points = outlinePoints(panel);
-  const radius = tubeRadius(Math.max(...points.map((p) => Math.abs(p.x))) * 0.01);
+  const radius = tubeRadius(Math.max(reachTo(panel, 1), reachTo(panel, -1)) * 0.01);
 
   const outward = zone.startsWith('left') ? 1 : -1;
   const up = unit(sub(first, second));

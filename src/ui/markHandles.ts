@@ -1,14 +1,18 @@
 // Draws the sewing marks (pattern/marks.ts) in the 2D editor, and says where they can be picked up.
 import type { PatternPanel, Vec2 } from '../types';
+import { pleatMiddle } from '../pattern/pleats';
 import { dartShape, edgePath, grainLine, markLines, pointOn, type MarkKind } from '../pattern/marks';
 import { themeValue } from './theme';
 
-/** A notch or dart on an edge. */
+/** A notch, a dart or a group of pleats on an edge. */
 export interface MarkRef {
-  kind: 'notch' | 'dart';
+  kind: 'notch' | 'dart' | 'pleat';
   edge: number;
   index: number;
 }
+
+/** Where each kind is kept in EdgeMarks, which is also the kind of mark to show. */
+export const MARKS_OF = { notch: 'notches', dart: 'darts', pleat: 'pleats' } as const;
 
 /** Something to drag: a mark along its edge, the tip of a dart, or an end of the grainline (0 bottom, 1 top). */
 export type MarkHandle = (MarkRef & { part: 'mark' | 'tip' }) | { part: 'grain'; index: number };
@@ -24,6 +28,12 @@ export function markHandles(panel: PatternPanel, shown: ReadonlySet<MarkKind>): 
         const { middle, tip } = dartShape(path, dart, index);
         handles.push({ handle: { part: 'mark', kind: 'dart', edge, index }, at: middle });
         handles.push({ handle: { part: 'tip', kind: 'dart', edge, index }, at: tip });
+      });
+    }
+    if (shown.has('pleats')) {
+      (marks.pleats ?? []).forEach((pleat, index) => {
+        const at = pleatMiddle(pleat, path.length) ?? pleat.at;
+        handles.push({ handle: { part: 'mark', kind: 'pleat', edge, index }, at: pointOn(path, at).point });
       });
     }
     if (shown.has('notches')) {

@@ -1,7 +1,7 @@
 // Turning and scaling pieces on the 2D table, and what the body sees of that.
 import { mapButtons, setButtons } from './closures';
 import { mapLines, setLines } from './innerLines';
-import { transformDarts } from './marks';
+import { transformMarks } from './marks';
 import type { PanelPlacement, PatternPanel, PatternPoint, Vec2 } from '../types';
 
 /** Turn an outline around (0, 0) and scale it; a positive angle (radians) is counter-clockwise. */
@@ -14,7 +14,7 @@ export function turnPoints(points: PatternPoint[], angle: number, scale = 1): Pa
     if (source.inHandle) point.inHandle = turn(source.inHandle);
     if (source.outHandle) point.outHandle = turn(source.outHandle);
     if (source.handleType) point.handleType = source.handleType;
-    if (source.edge) point.edge = transformDarts(source.edge, turn, scale);
+    if (source.edge) point.edge = transformMarks(source.edge, turn, scale);
     return point;
   });
 }
