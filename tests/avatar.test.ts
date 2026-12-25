@@ -1,90 +1,185 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 
-import { buildFullBodyAvatarMesh } from '../src/sim/avatar';
+import { getDefaultMeasurements, measurementLimits, type AvatarGender, type MeasurementKey } from '../src/sim/avatar';
+import { parseAvatar } from '../src/sim/avatarLoader';
+import { distanceToBody } from '../src/sim/bodySdf';
+import { shapeBody, type ShapedBody } from '../src/sim/bodyShape';
+import { startAround } from '../src/sim/startAround';
+import { DEFAULT_FABRICS } from '../src/fabric/presets';
+import { createBodiceALineDress } from '../src/pattern/presets';
+import { buildGarmentMesh } from '../src/pattern/triangulate';
 import type { AvatarMeasurements } from '../src/types';
 
-const FLOATS_PER_VERTEX = 6; // xyz position + xyz normal
+const GENDERS = ['female', 'male'] as const;
 
-interface AvatarMesh {
-  vertices: Float32Array;
-  indices: Uint32Array;
+function load(gender: AvatarGender) {
+  const file = readFileSync(`public/avatars/${gender}.bin`);
+  const bytes = file.buffer.slice(file.byteOffset, file.byteOffset + file.byteLength) as ArrayBuffer;
+  return parseAvatar(gender, bytes, JSON.parse(readFileSync(`public/avatars/${gender}.rig.json`, 'utf8')));
 }
+const avatars = { female: load('female'), male: load('male') };
 
-function ySpan(mesh: AvatarMesh): number {
-  let min = Infinity;
-  let max = -Infinity;
-  for (let i = 0; i < mesh.vertices.length; i += FLOATS_PER_VERTEX) {
-    const y = mesh.vertices[i + 1]!;
-    if (y < min) min = y;
-    if (y > max) max = y;
-  }
-  return max - min;
-}
+const make = (gender: AvatarGender, changes: Partial<AvatarMeasurements> = {}) =>
+  shapeBody(avatars[gender], { ...getDefaultMeasurements(gender), ...changes });
 
-function expectValidAvatarMesh(mesh: AvatarMesh): void {
-  expect(mesh.vertices.length).toBeGreaterThan(0);
-  expect(mesh.vertices.length % FLOATS_PER_VERTEX).toBe(0);
+const distanceAt = ({ sdf }: ShapedBody, p: ArrayLike<number>) => distanceToBody(sdf, p[0]!, p[1]!, p[2]!);
 
-  const vertexCount = mesh.vertices.length / FLOATS_PER_VERTEX;
-  expect(vertexCount).toBeGreaterThan(100);
-
-  for (const value of mesh.vertices) {
-    expect(Number.isFinite(value)).toBe(true);
-  }
-
-  expect(mesh.indices.length).toBeGreaterThan(0);
-  expect(mesh.indices.length % 3).toBe(0);
-  for (const index of mesh.indices) {
-    expect(Number.isInteger(index)).toBe(true);
-    expect(index).toBeLessThan(vertexCount);
-  }
-}
-
-describe('buildFullBodyAvatarMesh', () => {
-  it('builds a finite, index-valid female avatar', () => {
-    const mesh = buildFullBodyAvatarMesh('female');
-    expectValidAvatarMesh(mesh);
-    expect(ySpan(mesh)).toBeGreaterThan(1.4);
+describe.each(GENDERS)('%s body', (gender) => {
+  it('has the standard sizes, and lengths that match the limits', () => {
+    const { sizes } = make(gender);
+    for (const [key, value] of Object.entries(getDefaultMeasurements(gender))) {
+      expect(sizes[key as MeasurementKey]).toBeCloseTo(value, 1);
+    }
+    for (const key of ['shoulderCm', 'backCm', 'armCm', 'legCm'] as const) {
+      const { min, max } = measurementLimits(gender, key);
+      expect(sizes[key]).toBeGreaterThan(min);
+      expect(sizes[key]).toBeLessThan(max);
+    }
   });
 
-  it('builds a finite, index-valid male avatar taller than the female mesh', () => {
-    const female = buildFullBodyAvatarMesh('female');
-    const male = buildFullBodyAvatarMesh('male');
+  it.each(['bustCm', 'waistCm', 'hipCm', 'shoulderCm', 'backCm', 'armCm', 'legCm'] as const)(
+    'reaches both ends of %s without changing the other sizes',
+    (key) => {
+      const before = make(gender).sizes;
+      const limits = measurementLimits(gender, key);
+      for (const value of [limits.min, limits.max]) {
+        const { sizes } = make(gender, { [key]: value });
+        for (const other of Object.keys(sizes) as MeasurementKey[]) {
+          // Long legs or a long back can leave too little room for the rest, and then the body gets taller.
+          if (other === 'heightCm' && (key === 'backCm' || key === 'legCm')) continue;
+          expect(Math.abs(sizes[other] - (other === key ? value : before[other])), `${other} at ${key} ${value}`).toBeLessThan(0.1);
+        }
+      }
+    },
+  );
 
-    expectValidAvatarMesh(female);
-    expectValidAvatarMesh(male);
-    expect(ySpan(male)).toBeGreaterThan(ySpan(female));
+  it('keeps lengths in proportion when only the height changes', () => {
+    const [plain, tall] = [make(gender).sizes, make(gender, { heightCm: 185 }).sizes];
+    for (const key of ['shoulderCm', 'backCm', 'armCm', 'legCm'] as const) {
+      expect(tall[key] / plain[key]).toBeCloseTo(tall.heightCm / plain.heightCm, 2);
+    }
   });
 
-  it('accepts custom measurements and validates the resulting mesh', () => {
-    const custom: AvatarMeasurements = {
-      bustCm: 100,
-      waistCm: 76,
-      hipCm: 104,
-      heightCm: 180,
+  it('changes only the parts that a measurement belongs to', () => {
+    const { mesh, rig } = avatars[gender];
+    const base = new Float32Array(mesh.vertexBytes.slice().buffer);
+    const nape = rig.bones.find((bone) => bone.name === 'neck_01')!.head[1]!;
+    const parts: Record<'head' | 'neck' | 'forearm' | 'hand' | 'calf' | 'foot', number[]> = { head: [], neck: [], forearm: [], hand: [], calf: [], foot: [] };
+    for (let i = 0; i < mesh.numVerts; i++) {
+      const [x, y] = [base[i * 11]!, base[i * 11 + 1]!];
+      const bone = rig.bones[mesh.vertexBytes[i * 44 + 24]!]!.name;
+      const alone = base[i * 11 + 7]! > 0.99;
+      if (alone && bone === 'hand_l') parts.hand.push(i);
+      else if (alone && bone === 'lowerarm_l') parts.forearm.push(i);
+      else if (/arm|hand|clavicle/.test(bone)) continue;
+      else if (y > nape + 0.1) parts.head.push(i);
+      else if (y > nape + 0.05) parts.neck.push(i);
+      else if (x > 0 && y < mesh.floorY + 0.08) parts.foot.push(i);
+      else if (x > 0 && y < -0.56) parts.calf.push(i);
+    }
+    const allowed: Partial<Record<MeasurementKey, Array<keyof typeof parts>>> = {
+      heightCm: ['head', 'neck', 'forearm', 'calf'],
+      armCm: ['forearm'],
+      legCm: ['calf'],
     };
-    const mesh = buildFullBodyAvatarMesh('female', custom);
-    expectValidAvatarMesh(mesh);
-    expect(ySpan(mesh)).toBeGreaterThan(1.4);
+    const plain = new Float32Array(make(gender).vertexBytes.buffer);
+    for (const key of ['bustCm', 'waistCm', 'hipCm', 'heightCm', 'shoulderCm', 'backCm', 'armCm', 'legCm'] as const) {
+      const { min, max } = measurementLimits(gender, key);
+      for (const value of [min, max]) {
+        const changed = new Float32Array(make(gender, { [key]: value }).vertexBytes.buffer);
+        for (const [part, ids] of Object.entries(parts) as Array<[keyof typeof parts, number[]]>) {
+          expect(ids.length, part).toBeGreaterThan(20);
+          if (allowed[key]?.includes(part)) continue;
+          // A part may move as a whole, but not change its shape.
+          for (const axis of [0, 1, 2]) {
+            const moved = ids.map((i) => changed[i * 11 + axis]! - plain[i * 11 + axis]!);
+            expect(Math.max(...moved) - Math.min(...moved), `${part} at ${key} ${value}`).toBeLessThan(0.0025);
+          }
+        }
+      }
+    }
   });
 
-  it('scales the vertical span when heightCm increases', () => {
-    const base: AvatarMeasurements = {
-      bustCm: 88,
-      waistCm: 68,
-      hipCm: 96,
-      heightCm: 160,
+  it.each([['bustCm', 0.002], ['waistCm', 0.015]] as const)('hardly changes the depth of the back with %s', (key, most) => {
+    const { min, max } = measurementLimits(gender, key);
+    const depths = (changes: Partial<AvatarMeasurements>) => {
+      const f32 = new Float32Array(make(gender, changes).vertexBytes.buffer);
+      return Array.from({ length: avatars[gender].mesh.numVerts }, (_, i) => f32[i * 11 + 2]!);
     };
-    const tall: AvatarMeasurements = {
-      ...base,
-      heightCm: 192,
+    const plain = depths({});
+    for (const value of [min, max]) {
+      depths({ [key]: value }).forEach((z, i) => {
+        if (plain[i]! < -0.03) expect(Math.abs(z - plain[i]!)).toBeLessThan(most);
+      });
+    }
+  });
+
+  it('has a collision field that follows the visible body', () => {
+    const wide = make(gender, { bustCm: measurementLimits(gender, 'bustCm').max, shoulderCm: measurementLimits(gender, 'shoulderCm').min });
+    const f32 = new Float32Array(wide.vertexBytes.buffer);
+    for (let i = 0; i < avatars[gender].mesh.numVerts; i += 50) {
+      expect(Math.abs(distanceAt(wide, f32.subarray(i * 11, i * 11 + 3)))).toBeLessThan(0.02);
+    }
+    // Where the arm and the chest overlap is still inside.
+    const [shoulder] = wide.arms['left-arm'];
+    for (let x = 0; x <= shoulder[0]; x += 0.01) expect(distanceAt(wide, [x, 0.2, 0])).toBeLessThan(0);
+  });
+});
+
+it('has no small points on the chest that come through cloth', () => {
+  const { mesh } = avatars.female;
+  const f32 = new Float32Array(make('female').vertexBytes.buffer);
+  const chest = Array.from({ length: mesh.numVerts }, (_, i) => [f32[i * 11]!, f32[i * 11 + 1]!, f32[i * 11 + 2]!] as const)
+    .filter(([x, y, z]) => x > 0.05 && y > 0.12 && y < 0.3 && z > 0);
+  const tip = chest.reduce((a, b) => (b[2] > a[2] ? b : a));
+  const around = chest.filter((p) => {
+    const far = Math.hypot(p[0] - tip[0], p[1] - tip[1], p[2] - tip[2]);
+    return far > 0.008 && far < 0.018;
+  });
+  // The breast itself curves by about 4 mm over this distance, and the nipple stood out by 6 mm more.
+  expect(around.length).toBeGreaterThan(5);
+  const mean = around.reduce((sum, p) => sum + p[2], 0) / around.length;
+  expect(tip[2] - mean).toBeLessThan(0.005);
+});
+
+describe('pieces that start inside a larger body', () => {
+  const garment = createBodiceALineDress();
+  const mesh = () => buildGarmentMesh(garment.panels, garment.seams, DEFAULT_FABRICS, 3);
+  const large = make('female', { bustCm: 112, waistCm: 88, hipCm: 116 });
+  const inside = ({ positions, numVerts }: ReturnType<typeof mesh>, body: ShapedBody) =>
+    Array.from({ length: numVerts }, (_, i) => distanceAt(body, positions.subarray(i * 4, i * 4 + 3))).filter((d) => d < 0).length;
+
+  it('are moved out of it', () => {
+    const cloth = mesh();
+    expect(inside(cloth, large)).toBeGreaterThan(50);
+    startAround(cloth, garment.panels, large);
+    expect(inside(cloth, large)).toBe(0);
+  });
+
+  it('keep their shape and height, and move with the pieces that face the same way', () => {
+    const [before, after] = [mesh(), mesh()];
+    startAround(after, garment.panels, large);
+    const shifts = new Map<string, Set<string>>();
+    for (let i = 0; i < before.numVerts; i++) {
+      const by = [0, 1, 2].map((k) => (after.positions[i * 4 + k]! - before.positions[i * 4 + k]!).toFixed(4)).join();
+      const { zone } = garment.panels[before.panelIds[i]!]!.placement;
+      shifts.set(zone, (shifts.get(zone) ?? new Set()).add(by));
+    }
+    for (const seen of shifts.values()) expect(seen.size).toBe(1);
+  });
+
+  it('follow the shoulders when they hang from them', () => {
+    const long = make('female', { backCm: 40 });
+    expect(long.shoulderRise).toBeGreaterThan(0.04);
+    expect(Math.abs(make('female').shoulderRise)).toBeLessThan(0.001);
+    const lift = (panels: typeof garment.panels) => {
+      const seams = garment.seams.filter((s) => [s.panelA, s.panelB].every((id) => panels.some((p) => p.id === id)));
+      const [before, after] = [0, 1].map(() => buildGarmentMesh(panels, seams, DEFAULT_FABRICS, 3)) as [ReturnType<typeof mesh>, ReturnType<typeof mesh>];
+      startAround(after, panels, long);
+      return Array.from({ length: before.numVerts }, (_, i) => after.positions[i * 4 + 1]! - before.positions[i * 4 + 1]!);
     };
-
-    const shortMesh = buildFullBodyAvatarMesh('female', base);
-    const tallMesh = buildFullBodyAvatarMesh('female', tall);
-
-    expectValidAvatarMesh(shortMesh);
-    expectValidAvatarMesh(tallMesh);
-    expect(ySpan(tallMesh)).toBeGreaterThan(ySpan(shortMesh));
+    for (const by of lift(garment.panels)) expect(by).toBeCloseTo(long.shoulderRise, 4);
+    for (const by of lift(garment.panels.filter((p) => /skirt/i.test(p.name)))) expect(by).toBe(0);
   });
 });

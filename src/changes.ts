@@ -4,6 +4,10 @@ export const CHANGES: ReadonlyArray<{ date: string; items: readonly string[] }> 
   {
     date: '2026-12-24',
     items: [
+      'The mannequin now really has the sizes you type. It was smaller before, so garments can sit tighter than they did.',
+      'Shoulder width, back length, arm length and inside leg for the mannequin. They follow the height until you set them.',
+      'Changing the bust, waist or hips no longer changes the arms.',
+      'The bust and waist grow at the front and sides, and the back stays nearly as it is.',
       'The 3D background is dark in dark designs. The light on the fabric stays the same. Background in the View menu can still set another one.',
       'Print pattern at full size has a page overlap: neighbouring pages repeat a strip of the pattern, so they can be glued together.',
       'The first tap on a piece selects the piece, also on its edge. Tap an edge of a selected piece to pick the edge.',

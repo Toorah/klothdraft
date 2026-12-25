@@ -1,7 +1,8 @@
-// Changed from upstream Atelier 3D: measurements can be typed, limits follow the avatar, styles moved to panels.css.
+// Changed from upstream Atelier 3D: measurements can be typed, limits follow the avatar, styles moved to panels.css,
+// lengths that follow the height until they are set.
 // Body measurement panel. Built once, then synchronised in place so a slider drag never rebuilds DOM.
 import type { AvatarMeasurements } from '../types';
-import { getDefaultMeasurements, measurementLimits, type AvatarGender } from '../sim/avatar';
+import { getDefaultMeasurements, measurementLimits, type AvatarGender, type FullMeasurements, type MeasurementKey } from '../sim/avatar';
 
 export interface AvatarPanelCallbacks {
   /** `continued` while a slider is still being dragged. */
@@ -9,18 +10,22 @@ export interface AvatarPanelCallbacks {
   onResetMeasurements(): void;
 }
 
-type MeasurementKey = keyof AvatarMeasurements;
-
-const FIELDS: ReadonlyArray<{ key: MeasurementKey; label: string }> = [
+/** Lengths have a `hint` on where to measure them, and follow the height while they are empty. */
+const FIELDS: ReadonlyArray<{ key: MeasurementKey; label: string; hint?: string }> = [
   { key: 'bustCm', label: 'Bust' },
   { key: 'waistCm', label: 'Waist' },
   { key: 'hipCm', label: 'Hips' },
   { key: 'heightCm', label: 'Height' },
+  { key: 'shoulderCm', label: 'Shoulder width', hint: 'From tip to tip of the shoulders, straight across.' },
+  { key: 'backCm', label: 'Back length', hint: 'From the bone at the base of the neck down to the waist.' },
+  { key: 'armCm', label: 'Arm length', hint: 'From the tip of the shoulder over the elbow to the wrist.' },
+  { key: 'legCm', label: 'Inside leg', hint: 'From the crotch to the floor.' },
 ];
 
 export class AvatarPanel {
   private gender: AvatarGender = 'female';
   private measurements: AvatarMeasurements = getDefaultMeasurements('female');
+  private shown: FullMeasurements | null = null;
 
   constructor(
     private readonly container: HTMLElement,
@@ -28,11 +33,12 @@ export class AvatarPanel {
   ) {
     container.innerHTML =
       FIELDS.map(
-        ({ key, label }) => `<div class="measure" data-measure="${key}">
+        ({ key, label, hint }) => `${key === 'shoulderCm' ? '<p class="measure-group">Lengths follow the height while their field is empty.</p>' : ''}<div class="measure" data-measure="${key}">
           <div class="field">
             <label for="measure-${key}">${label} (cm)</label>
-            <input id="measure-${key}" type="number" inputmode="decimal" step="0.5" />
+            <input id="measure-${key}" type="number" inputmode="decimal" step="0.5"${hint ? ` aria-describedby="hint-${key}"` : ''} />
           </div>
+          ${hint ? `<p class="measure-hint" id="hint-${key}">${hint}</p>` : ''}
           <input type="range" step="0.5" aria-label="${label}" />
           <p class="measure-note" role="status"></p>
         </div>`,
@@ -53,15 +59,20 @@ export class AvatarPanel {
     container.querySelector('button')!.addEventListener('click', () => callbacks.onResetMeasurements());
   }
 
-  render(gender: AvatarGender, m: AvatarMeasurements): void {
+  /** `shown`: the sizes that the body really has, once it is there. */
+  render(gender: AvatarGender, m: AvatarMeasurements, shown: FullMeasurements | null): void {
     this.gender = gender;
     this.measurements = { ...m };
+    this.shown = shown;
     for (const { key } of FIELDS) this.sync(key);
   }
 
   private commit(key: MeasurementKey, value: number, continued = false): void {
     if (Number.isFinite(value) && value > 0) {
       this.measurements[key] = value;
+      this.callbacks.onChangeMeasurements({ ...this.measurements }, continued);
+    } else if (Number.isNaN(value) && isLength(key) && this.measurements[key] !== undefined) {
+      delete this.measurements[key];
       this.callbacks.onChangeMeasurements({ ...this.measurements }, continued);
     }
     this.sync(key);
@@ -80,14 +91,26 @@ export class AvatarPanel {
     const { number, range, note } = this.inputs(key);
     const { min, max } = measurementLimits(this.gender, key);
     const value = this.measurements[key];
-    number.value = String(value);
+    const real = this.shown?.[key];
+    number.value = value === undefined ? '' : String(value);
+    number.placeholder = value === undefined && real !== undefined ? real.toFixed(1) : '';
     range.min = String(min);
     range.max = String(max);
-    range.value = String(value);
-    const shown = Math.min(max, Math.max(min, value));
-    note.textContent =
-      shown === value
-        ? ''
-        : `This mannequin goes from ${min} to ${max} cm, so it is shown at ${shown} cm.`;
+    range.value = String(value ?? real ?? min);
+    note.textContent = this.note(key, value, min, max, real);
+  }
+
+  /** Says when the body does not have the size that was typed. */
+  private note(key: MeasurementKey, value: number | undefined, min: number, max: number, real: number | undefined): string {
+    if (value === undefined) return '';
+    const nearest = Math.min(max, Math.max(min, value));
+    if (nearest !== value) return `This mannequin goes from ${min} to ${max} cm, so it is shown at ${nearest} cm.`;
+    if (key === 'heightCm' && real !== undefined && Math.abs(real - value) > 0.5) {
+      return `With this back length and inside leg, the body is ${real.toFixed(1)} cm tall.`;
+    }
+    return '';
   }
 }
+
+type LengthKey = 'shoulderCm' | 'backCm' | 'armCm' | 'legCm';
+const isLength = (key: MeasurementKey): key is LengthKey => FIELDS.some((field) => field.key === key && field.hint !== undefined);

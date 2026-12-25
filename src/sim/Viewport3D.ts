@@ -2,9 +2,9 @@
 // Changed from upstream Atelier 3D: single-pointer drag tracking, two-finger pan/pinch, seam colours, body-only view,
 // pen moves cloth while fingers move the view, sideways panning, front/side/back buttons,
 // move and turn handles on the selected piece; the garment can be unbound; buttons and zippers; pictures of the garment for the library.
-import type { AvatarMeasurements } from '../types';
 import { type AvatarGender } from './avatar';
-import { deformSkinnedVertices, SKINNED_VERTEX_STRIDE, type LoadedAvatarMesh } from './avatarLoader';
+import { SKINNED_VERTEX_STRIDE } from './avatarLoader';
+import type { ShapedBody } from './bodyShape';
 import type { NedoSolver } from './NedoSolver';
 import { NO_ROTATION, type PieceMove, type Triple } from '../pattern/placement';
 import { intersectPlane, PieceGizmo, startHandleDrag, type GizmoView, type Ray, type ScreenPoint } from './gizmo';
@@ -433,12 +433,6 @@ export class Viewport3D {
     this._attachControls();
   }
 
-  private loadedMeshes: Partial<Record<AvatarGender, LoadedAvatarMesh>> = {};
-
-  setLoadedAvatarMeshes(meshes: Partial<Record<AvatarGender, LoadedAvatarMesh>>): void {
-    this.loadedMeshes = meshes;
-  }
-
   updateBoneMatrices(skinMatrices: Float32Array): void {
     this.device.queue.writeBuffer(
       this.boneMatsBuf,
@@ -449,12 +443,8 @@ export class Viewport3D {
     );
   }
 
-  rebuildAvatarMesh(gender: AvatarGender, measurements?: AvatarMeasurements): void {
+  setBody({ gender, vertexBytes: vertBytes }: ShapedBody, indices: Uint32Array): void {
     this.avatarGender = gender;
-    const loaded = this.loadedMeshes[gender];
-    if (!loaded) return;
-    const vertBytes = deformSkinnedVertices(loaded, gender, measurements);
-    const indices = loaded.indices;
 
     this.avatarVB?.destroy();
     this.avatarIB?.destroy();

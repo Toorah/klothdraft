@@ -42,8 +42,10 @@ import { openReference } from './ui/referenceSource';
 import { PatternEditor2D, type EditorTool } from './ui/PatternEditor2D';
 import { attachStaticKeys, fillShortcutList, isUsable, pressShortcut, pressTarget } from './ui/shortcuts';
 import { isDesktopLayout, isLightTheme, onThemeChange, savedLayout, setLayout, setThemeOption } from './ui/theme';
-import { getDefaultMeasurements, measurementScales, type AvatarGender } from './sim/avatar';
+import { getDefaultMeasurements, type AvatarGender } from './sim/avatar';
 import { loadAvatar, type LoadedAvatar } from './sim/avatarLoader';
+import { shapeBody, type ShapedBody } from './sim/bodyShape';
+import { startAround } from './sim/startAround';
 import { computeSkinMatrices, evaluateSkeletalClip } from './sim/skeleton';
 import { NedoSolver, type NedoShaderBundle } from './sim/NedoSolver';
 import { Viewport3D } from './sim/Viewport3D';
@@ -294,14 +296,27 @@ async function main(): Promise<void> {
     measurements = { ...(project.measurements ?? measurementsByGender[avatarGender]) };
     measurementsByGender[avatarGender] = { ...measurements };
     avatarSelect.value = avatarGender;
-    viewport?.rebuildAvatarMesh(avatarGender, measurements);
-    syncStudioFloor();
+    shapeMannequin();
+  }
+
+  /** Give the mannequin the current sizes. */
+  function shapeMannequin(): void {
+    if (!viewport || !avatars) return;
+    const sizes = JSON.stringify([avatarGender, measurements]);
+    if (body && sizes === bodySizes) return;
+    bodySizes = sizes;
+    const avatar = avatars[avatarGender];
+    body = shapeBody(avatar, measurements);
+    viewport.setBody(body, avatar.mesh.indices);
+    viewport.floorY = body.floorY;
   }
 
   let device: GPUDevice | null = null;
   let shaders: NedoShaderBundle | null = null;
   let weightsF32: Float32Array | null = null;
   let avatars: Record<AvatarGender, LoadedAvatar> | null = null;
+  let body: ShapedBody | null = null;
+  let bodySizes = '';
   let viewport: Viewport3D | null = null;
   let solver: NedoSolver | null = null;
   let simPaused = true;
@@ -353,8 +368,7 @@ async function main(): Promise<void> {
       shaders = { physics, collision, common, reduce, encode, update, scale, apply };
       avatars = { female: femaleAv, male: maleAv };
       viewport = new Viewport3D(device, canvas3d, renderCode);
-      viewport.setLoadedAvatarMeshes({ female: femaleAv.mesh, male: maleAv.mesh });
-      viewport.rebuildAvatarMesh(avatarGender, measurements);
+      shapeMannequin();
       viewport.onPanelSelect = (panelIndex) => {
         const project = getProject();
         const panel = project.panels[panelIndex];
@@ -394,19 +408,6 @@ async function main(): Promise<void> {
       autosaveFailed = !stored;
       void sendToComputer();
     }, 350);
-  }
-
-  function currentBodyScales(): [number, number, number, number] {
-    const s = measurementScales(avatarGender, measurements);
-    return [s.bust, s.waist, s.hip, s.height];
-  }
-
-  // Keep the studio floor aligned with the (scaled) avatar feet whenever the
-  // avatar gender or body measurements change.
-  function syncStudioFloor(): void {
-    if (!viewport || !avatars) return;
-    const av = avatars[avatarGender];
-    viewport.floorY = av.mesh.floorY * currentBodyScales()[3];
   }
 
   const simToggleBtn = document.getElementById('btn-sim-toggle')!;
@@ -480,7 +481,7 @@ async function main(): Promise<void> {
       remeshTimer = null;
       run ??= remeshRun;
     }
-    if (!device || !shaders || !weightsF32 || !viewport || !avatars) return;
+    if (!device || !shaders || !weightsF32 || !viewport || !avatars || !body) return;
     if (!garmentVisible()) {
       pendingRebuild = { run: run ?? pendingRebuild?.run };
       return;
@@ -498,19 +499,17 @@ async function main(): Promise<void> {
     }
     try {
       const mesh = buildGarmentMesh(project.panels, project.seams, project.fabrics, meshEdgeCm);
+      startAround(mesh, project.panels, body);
       const av = avatars[avatarGender];
       solver?.destroy();
-      solver = new NedoSolver(device, shaders, weightsF32, mesh, av.sdf);
-      const sc = currentBodyScales();
-      viewport.floorY = av.mesh.floorY * sc[3];
+      solver = new NedoSolver(device, shaders, weightsF32, mesh, body.sdf);
       const restSkin = computeSkinMatrices(av.rig, evaluateSkeletalClip('idle', 0));
       viewport.updateBoneMatrices(restSkin.skinMatrices);
       solver.updateLimbCapsules(restSkin.limbCapsules);
       solver.updateSimParams({
         dt: 1 / 140,
         animatedLimbs: false,
-        bodyScales: sc,
-        floorY: av.mesh.floorY * sc[3],
+        floorY: body.floorY,
         invPelvis: restSkin.invPelvisMat,
       });
       viewport.bindSolver(solver);
@@ -611,7 +610,7 @@ async function main(): Promise<void> {
     if (!project.reference && editor2d.activeTool === 'sheet') setTool('select');
     if (viewport) viewport.selectedPanel = project.panels.findIndex((p) => p.id === project.selectedPanelId);
     syncBodyVisible();
-    avatarPanel.render(avatarGender, measurements);
+    avatarPanel.render(avatarGender, measurements, body?.sizes ?? null);
     fabricPanel.render(library, new Set(fabricTargets().map((p) => p.fabricId)), sel?.name ?? null, project.panels.length);
     const closures = closureState(project);
     fastenBtn.hidden = closures === 'none';
@@ -885,7 +884,8 @@ async function main(): Promise<void> {
     loadBody();
     syncUI();
     scheduleAutosave();
-    rebuildSimulation();
+    // Making the collision field takes too long for every step of a slider.
+    scheduleRemesh(200);
   }
 
   // Fabric manager
@@ -1427,16 +1427,6 @@ async function main(): Promise<void> {
     viewport?.requestSnapshot(`${import.meta.env.VITE_APP_NAME.toLowerCase()}-lookbook.png`);
   });
 
-  /** The joints of one arm of the mannequin in its standing pose, at its current height. */
-  function armOf(zone: 'left-arm' | 'right-arm', { rig }: LoadedAvatar): Arm {
-    const { limbCapsules } = computeSkinMatrices(rig, evaluateSkeletalClip('idle', 0));
-    const height = currentBodyScales()[3];
-    // Upper arm and forearm of the left arm, then of the right arm; each has two ends of four values.
-    const start = zone === 'left-arm' ? 0 : 16;
-    const joint = (i: number): Triple => [limbCapsules[i]!, limbCapsules[i + 1]! * height, limbCapsules[i + 2]!];
-    return [joint(start), joint(start + 4), joint(start + 12)];
-  }
-
   // Pattern Menu actions
   function placeSelectedPanel(zone: PlacementZone): void {
     const project = getProject();
@@ -1450,8 +1440,8 @@ async function main(): Promise<void> {
       sel.placement = { zone: 'left', position: { x: 0.26, y, z: 0 }, rotationY: -Math.PI / 2, curvature: 0.14 };
     } else if (zone === 'right') {
       sel.placement = { zone: 'right', position: { x: -0.26, y, z: 0 }, rotationY: Math.PI / 2, curvature: 0.14 };
-    } else if ((zone === 'left-arm' || zone === 'right-arm') && avatars) {
-      sel.placement = armPlacement(sel, zone, armOf(zone, avatars[avatarGender]));
+    } else if ((zone === 'left-arm' || zone === 'right-arm') && body) {
+      sel.placement = armPlacement(sel, zone, body.arms[zone]);
     } else {
       sel.placement = { zone: 'front', position: { x: 0, y, z: 0.22 }, rotationY: 0, curvature: 0.18 };
     }
@@ -1827,11 +1817,9 @@ async function main(): Promise<void> {
     fpsFrames++;
     fpsAccum += dtMs;
 
-    if (fullView !== '2d' && device && viewport && avatars) {
+    if (fullView !== '2d' && device && viewport && avatars && body) {
       const shown = garmentVisible() ? solver : null;
       const av = avatars[avatarGender];
-      const sc = currentBodyScales();
-      viewport.floorY = av.mesh.floorY * sc[3];
       const skin = computeSkinMatrices(av.rig, evaluateSkeletalClip('idle', 0));
       viewport.updateBoneMatrices(skin.skinMatrices);
 
@@ -1853,8 +1841,7 @@ async function main(): Promise<void> {
           enableDressForm: true,
           enableFloor: true,
           animatedLimbs: false,
-          floorY: av.mesh.floorY * sc[3],
-          bodyScales: sc,
+          floorY: body.floorY,
           grabTarget: g.active ? [g.target[0], g.target[1], g.target[2], g.strength] : [0, 0, 0, 0],
           grabVertexIndex: g.active ? g.vertexIndex : -1,
           poseVel: [0, 0, 0, 0],

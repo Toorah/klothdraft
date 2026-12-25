@@ -164,7 +164,7 @@ export class NedoSolver {
     const S = GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC;
     const U = GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST;
 
-    this.simParamsBuf = this._emptyBuf(224, U); // 14 x vec4 (includes mat4x4 inv_pelvis)
+    this.simParamsBuf = this._emptyBuf(208, U); // 13 x vec4 (includes mat4x4 inv_pelvis)
     this.nnParamsBuf = this._buf(new Uint32Array([this.numVerts, this.numParts, 0, 0]), U);
     this.limbCapsulesBuf = this._emptyBuf(8 * 8 * 4, S); // 16 x vec4 (8 limb capsules)
 
@@ -635,13 +635,12 @@ export class NedoSolver {
     enableFloor = true,
     animatedLimbs = false,
     floorY = -0.96,
-    bodyScales = [1, 1, 1, 1] as [number, number, number, number],
     grabTarget = [0, 0, 0, 0] as [number, number, number, number],
     grabVertexIndex = -1,
     poseVel = [0, 0, 0, 0] as [number, number, number, number],
     invPelvis = null as Float32Array | null,
   } = {}): void {
-    const buf = new ArrayBuffer(224);
+    const buf = new ArrayBuffer(208);
     const u32 = new Uint32Array(buf);
     const f32 = new Float32Array(buf);
 
@@ -665,41 +664,36 @@ export class NedoSolver {
     f32[14] = 0.0001;
     f32[15] = pressure;
 
-    f32[16] = bodyScales[0];
-    f32[17] = bodyScales[1];
-    f32[18] = bodyScales[2];
-    f32[19] = bodyScales[3];
+    f32[16] = grabTarget[0];
+    f32[17] = grabTarget[1];
+    f32[18] = grabTarget[2];
+    f32[19] = grabTarget[3];
 
-    f32[20] = grabTarget[0];
-    f32[21] = grabTarget[1];
-    f32[22] = grabTarget[2];
-    f32[23] = grabTarget[3];
+    u32[20] = grabVertexIndex >= 0 ? grabVertexIndex : 0xffffffff;
+    f32[21] = 0.0;
+    f32[22] = 0.0;
+    f32[23] = 0.0;
 
-    u32[24] = grabVertexIndex >= 0 ? grabVertexIndex : 0xffffffff;
-    f32[25] = 0.0;
-    f32[26] = 0.0;
+    f32[24] = this.sdfMin[0];
+    f32[25] = this.sdfMin[1];
+    f32[26] = this.sdfMin[2];
     f32[27] = 0.0;
 
-    f32[28] = this.sdfMin[0];
-    f32[29] = this.sdfMin[1];
-    f32[30] = this.sdfMin[2];
+    f32[28] = this.sdfMax[0];
+    f32[29] = this.sdfMax[1];
+    f32[30] = this.sdfMax[2];
     f32[31] = 0.0;
 
-    f32[32] = this.sdfMax[0];
-    f32[33] = this.sdfMax[1];
-    f32[34] = this.sdfMax[2];
-    f32[35] = 0.0;
-
-    f32[36] = poseVel[0];
-    f32[37] = poseVel[1];
-    f32[38] = poseVel[2];
-    f32[39] = poseVel[3];
+    f32[32] = poseVel[0];
+    f32[33] = poseVel[1];
+    f32[34] = poseVel[2];
+    f32[35] = poseVel[3];
 
     if (invPelvis && invPelvis.length === 16) {
-      f32.set(invPelvis, 40);
+      f32.set(invPelvis, 36);
     } else {
       // Identity mat4x4
-      f32[40] = 1; f32[45] = 1; f32[50] = 1; f32[55] = 1;
+      f32[36] = 1; f32[41] = 1; f32[46] = 1; f32[51] = 1;
     }
 
     this.device.queue.writeBuffer(this.simParamsBuf, 0, buf);
