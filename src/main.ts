@@ -350,7 +350,8 @@ async function main(): Promise<void> {
         showError(`The 3D view ran into a problem: ${e.error?.message ?? String(e.error)}`);
       });
 
-      const q = '?v=0.3.4';
+      // New with every build, so that a cached shader never runs with newer code.
+      const q = `?v=${__BUILD__.commit}`;
       const [weightsBuf, physics, collision, common, reduce, encode, update, scale, apply, renderCode, femaleAv, maleAv] = await Promise.all([
         fetch(`${base}weights.bin${q}`).then((r) => r.arrayBuffer()),
         fetchText(`${base}shaders/physics.wgsl${q}`),
