@@ -5,7 +5,7 @@ import { buttonShape } from './closures';
 import { dartTips } from './holes';
 import { allEdges, allPoints, edgeEnd, placeOf } from './innerLines';
 import { curvePoint, edgeCurve, polygonCentroid } from './curve';
-import { lineAcross, pleatFolds, splitPleat, type PleatFold } from './pleats';
+import { lineAcross, pleatFolds, pleatLean, splitPleat, type PleatFold } from './pleats';
 
 export const MARK_KINDS = ['allowance', 'darts', 'pleats', 'notches', 'grain'] as const;
 export type MarkKind = (typeof MARK_KINDS)[number];
@@ -169,7 +169,7 @@ export function fromSewn(taken: Taken[], sewn: number): number {
 export function transformMarks(marks: EdgeMarks, turn: (v: Vec2) => Vec2, scale: number): EdgeMarks {
   const out = { ...marks };
   if (marks.darts) out.darts = marks.darts.map((d) => ({ ...d, width: d.width * scale, tip: turn(d.tip) }));
-  if (marks.pleats) out.pleats = marks.pleats.map((p) => ({ ...p, depth: p.depth * scale, gap: p.gap * scale }));
+  if (marks.pleats) out.pleats = marks.pleats.map((p) => ({ ...p, depth: p.depth * scale, gap: p.gap * scale, ...(p.bottom && { bottom: p.bottom * scale }) }));
   return out;
 }
 
@@ -354,9 +354,11 @@ export function innerLinePaths(panel: PatternPanel): MarkLine[] {
 
 /** Each pleat as its outer fold, the dashed line that the fold is laid on, and an arrow from one to the other. */
 function pleatLines(panel: PatternPanel, edge: number, folds: PleatFold[]): MarkLine[] {
-  return folds.flatMap(({ from, to, flip, pressed }) => {
+  const lean = pleatLean(panel, edge);
+  return folds.flatMap((own) => {
+    const { from, to, flip, pressed } = own;
     const [fold, onto] = (flip ? [to, from] : [from, to]).map((at) => {
-      const line = lineAcross(panel, edge, at);
+      const line = lineAcross(panel, edge, at, lean(at, own));
       if (!line) return null;
       const [a, b] = line.points;
       const length = Math.hypot(b.x - a.x, b.y - a.y);

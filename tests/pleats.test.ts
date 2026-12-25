@@ -38,7 +38,7 @@ const gapsOf = (m: GarmentMeshData) =>
   });
 const area = (m: GarmentMeshData) => m.faceArea.reduce((sum, a) => sum + a, 0) * 1e4;
 
-/** Mesh edges that go through a triangle they do not share a corner with. */
+/** Mesh edges that go through a triangle they do not share a corner with, not only touch its rim. */
 function cuts(m: GarmentMeshData): number {
   const { edges, numEdges, weld } = buildCollisionMesh(m);
   const sub = (a: number[], b: number[]) => a.map((x, k) => x - b[k]!);
@@ -60,7 +60,7 @@ function cuts(m: GarmentMeshData): number {
       const [du, dw] = [dot(n, sub(u, a)), dot(n, sub(w, a))];
       if (du * dw >= 0) continue;
       const p = u.map((x, k) => x + (du / (du - dw)) * (w[k]! - x));
-      if ([[a, b], [b, c], [c, a]].every(([p1, p2]) => dot(n, cross(sub(p1!, p), sub(p2!, p))) > 0)) count += 1;
+      if ([[a, b], [b, c], [c, a]].every(([p1, p2]) => dot(n, cross(sub(p1!, p), sub(p2!, p))) > 1e-4 * dot(n, n))) count += 1;
     }
   }
   return count;
@@ -91,6 +91,29 @@ describe('pleats on an edge', () => {
     expect(folds(60, pleat(2, 1, 2), pleat(2, 1, 2, { at: 0.55 }))).toHaveLength(1);
   });
 
+  it('are two folds that face apart or each other in a box pleat', () => {
+    expect(folds(60, pleat(2, 1, 4, { kind: 'box' }))).toEqual([[24, 28], [32, 36]]);
+    expect(folds(60, pleat(2, 1, 4, { kind: 'inverted' }))).toEqual([[26, 30], [30, 34]]);
+    for (const kind of ['box', 'inverted'] as const) {
+      expect(sewnLength(pleated(60, 40, pleat(2, 5, 4, { kind })).points, 2)).toBeCloseTo(20);
+      expect(folds(60, pleat(2, 9, 1, { kind }))).toHaveLength(10);
+      expect(folds(60, pleat(2, 1, 4, { kind }), pleat(2, 1, 2, { at: 0.6 }))).toHaveLength(2);
+      const path = edgePath([{ x: 0, y: 0 }, { x: 60, y: 0 }], 0);
+      const count = splitMarks({ pleats: [pleat(2, 3, 4, { kind })] }, 0.6, 60).map(({ pleats }) => pleats!.map((p) => p.count));
+      expect(count).toEqual([[2], [1]]);
+      expect(pleatFolds(path, mirrorMarks({ pleats: [pleat(2, 3, 4, { kind })] })).map(({ flip }) => flip).slice(0, 2)).toEqual([kind === 'box', kind !== 'box']);
+    }
+  });
+
+  it('get no deeper at the other end than there is room for', () => {
+    const path = edgePath([{ x: 0, y: 0 }, { x: 60, y: 0 }], 0);
+    const bottoms = (p: Pleat) => pleatFolds(path, { pleats: [p] }).map(({ bottom }) => bottom);
+    expect(bottoms(pleat(2, 1, 2, { bottom: 5 }))).toEqual([5]);
+    expect(bottoms(pleat(2, 2, 5, { bottom: 2.5 }))).toEqual([2.5, 2.5]);
+    expect(bottoms(pleat(2, 2, 5, { bottom: 9 }))).toEqual([3, 3]);
+    expect(bottoms(pleat(3, 2, 5))).toEqual([3, 3]);
+  });
+
   it('stay in place when the edge gets a point, or loses it again', () => {
     const panel = pleated(60, 40, pleat(2, 5, 4));
     const before = sewnLength(panel.points, 2);
@@ -111,7 +134,8 @@ describe('pleats on an edge', () => {
   });
 
   it('are drawn as a fold, a line to lay it on and an arrow, and are saved', () => {
-    const panel = pleated(60, 40, pleat(2, 3, 2, { flip: true }));
+    const panel = pleated(60, 40, pleat(2, 3, 2, { flip: true, kind: undefined, bottom: 1.5 }));
+    delete panel.points[2]!.edge!.pleats![0]!.kind;
     expect(markLines(panel, new Set(['pleats']))).toHaveLength(9);
     const project = { name: 'x', panels: [panel], seams: [], fabrics: DEFAULT_FABRICS, selectedPanelId: null };
     expect(parseProjectJson(serializeProject(project))!.panels[0]!.points[2]!.edge).toEqual(panel.points[2]!.edge);
@@ -141,6 +165,34 @@ describe('a pleated piece in 3D', () => {
       const xs = Array.from({ length: m.numVerts }, (__, v) => at(m, v)[0]);
       expect(Math.max(...xs) - Math.min(...xs)).toBeCloseTo(sewnLength(panel.points, 2) / 100);
       expect(Math.max(...xs) + Math.min(...xs)).toBeCloseTo(0);
+      expect(cuts(m)).toBe(0);
+    }
+  });
+
+  const more: Array<[string, PatternPanel, number]> = [
+    ['box pleats', pleated(60, 30, pleat(2, 5, 4, { kind: 'box' })), 0],
+    ['inverted box pleats', pleated(60, 30, pleat(2, 5, 4, { kind: 'inverted' })), 0],
+    ['one deep box pleat', pleated(60, 30, pleat(6, 1, 12, { kind: 'box' })), 0],
+    ['less deep below', pleated(60, 40, pleat(3, 5, 5, { bottom: 1.5 })), 15],
+    ['deeper below', pleated(60, 40, pleat(1.5, 5, 8, { bottom: 3 })), -15],
+    ['deeper below, the other way', pleated(60, 40, pleat(1.5, 5, 8, { bottom: 3, flip: true })), -15],
+    ['box pleats that are less deep below', pleated(60, 40, pleat(2, 4, 5, { kind: 'box', bottom: 1 })), 16],
+    ['inverted box pleats that are deeper below', pleated(60, 40, pleat(1.5, 3, 12, { kind: 'inverted', bottom: 3 })), -18],
+  ];
+
+  it.each(more)('starts folded: %s', (_, panel, wider) => {
+    for (const step of [1.5, 2.2, 3]) {
+      const m = mesh([panel], [], step);
+      const [width, height] = [panel.points[1]!.x * 2, panel.points[2]!.y * 2];
+      expect(area(m)).toBeCloseTo(width * height, 3);
+      expect(Math.max(...gapsOf(m).map((g) => g.across))).toBeLessThan(1e-6);
+      const widthAt = (y: number) => {
+        const row = Array.from({ length: m.numVerts }, (__, v) => at(m, v)).filter((p) => Math.abs(p[1] - y / 100) < 1e-6).map((p) => p[0]);
+        return (Math.max(...row) - Math.min(...row)) * 100;
+      };
+      const top = sewnLength(panel.points, 2);
+      expect(widthAt(height / 2)).toBeCloseTo(top);
+      expect(widthAt(-height / 2)).toBeCloseTo(top + wider);
       expect(cuts(m)).toBe(0);
     }
   });

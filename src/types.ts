@@ -23,16 +23,20 @@ export interface Dart {
   tip: Vec2;
 }
 
-/** Knife pleats side by side, folded into an edge; see pattern/pleats.ts. */
+/** Pleats side by side, folded into an edge; see pattern/pleats.ts. */
 export interface Pleat {
   /** Middle of the fabric they take, as a fraction of the edge length. */
   at: number;
-  /** From the outer fold to the fold behind it (cm). Each pleat takes twice as much fabric. */
+  /** Two knife pleats that face apart (box) or each other (inverted). Otherwise a knife pleat. */
+  kind?: 'box' | 'inverted';
+  /** From an outer fold to the fold behind it (cm). A knife pleat takes twice as much fabric, the others four times. */
   depth: number;
+  /** Depth at the other side of the piece (cm), if it is not the same there. */
+  bottom?: number;
   count: number;
-  /** Between two pleats as worn (cm); at least `depth`. */
+  /** Between two pleats as worn (cm); at least `depth`, or twice that for box pleats. */
   gap: number;
-  /** Folded towards the end of the edge instead of its start. */
+  /** Knife pleats: folded towards the end of the edge instead of its start. */
   flip?: true;
   /** Creased along its whole length, down to the other side of the piece. Otherwise only held at the edge. */
   pressed?: true;

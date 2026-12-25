@@ -41,6 +41,12 @@ const ZONES: ReadonlyArray<[PlacementZone, string]> = [
   ['right-leg', 'Right leg'],
 ];
 
+const PLEAT_KINDS: ReadonlyArray<[Parameters<PatternEditor2D['setPleatKind']>[0], label: string, title: string]> = [
+  ['knife', 'Knife', 'One fold, laid to one side'],
+  ['box', 'Box', 'Two folds that face apart'],
+  ['inverted', 'Inverted box', 'Two folds that meet in front'],
+];
+
 const POINT_TYPES: ReadonlyArray<[PointType, string, string]> = [
   ['corner', 'Corner', 'No handles (double-click the point)'],
   ['free', 'Free', 'Each handle moves on its own'],
@@ -380,18 +386,37 @@ export class ActionBar {
       const place = `${mark.distance} cm from the end`;
       if (mark.kind === 'notch') this.text(`Notch, ${place}`, true);
       else if (pleats) {
-        const { count, fits, depth, gap, sewn, pressed } = pleats;
-        this.text(`${count === 1 ? 'Pleat' : `${count} pleats`}, ${depth} cm deep${count === 1 ? '' : `, ${gap} cm apart`}. Drag to move.`, true);
+        const { kind, count, fits, depth, bottom, least, gap, sewn, pressed } = pleats;
+        const name = { knife: 'pleat', box: 'box pleat', inverted: 'inverted box pleat' }[kind];
+        const ends = bottom && bottom !== depth ? `, ${bottom} cm at the other end` : '';
+        this.text(`${count === 1 ? name[0]!.toUpperCase() + name.slice(1) : `${count} ${name}s`}, ${depth} cm deep${ends}${count === 1 ? '' : `, ${gap} cm apart`}. Drag to move.`, true);
         if (fits < count) this.text(count === 1 ? 'Not folded: no room for it here.' : `Only ${fits} fit here.`, true);
+        if (ends && least) this.text(`Only ${least} cm fits at the other end.`, true);
         this.text(`Edge ${sewn} cm once sewn.`, true);
+        const { host } = this;
+        if (this.place === 'details') {
+          this.host = document.createElement('div');
+          this.host.className = 'choices';
+          host.append(this.host);
+        }
+        for (const [value, label, title] of PLEAT_KINDS) {
+          this.button(label, () => editor.setPleatKind(value), { title, pressed: kind === value, choice: true });
+        }
+        this.host = host;
         this.button('Set depth', () => editor.editPleats('depth'), { asks: true });
+        if (bottom) {
+          this.button('Set depth at other end', () => editor.editPleats('bottom'), {
+            asks: true,
+            title: 'Make the pleats deeper or less deep towards the other side of the piece. Shows best when they are pressed',
+          });
+        }
         this.button('Set number', () => editor.editPleats('count'), { asks: true });
         if (count > 1) this.button('Set spacing', () => editor.editPleats('gap'), { asks: true });
         this.button('Pressed', () => editor.switchPleats('pressed'), {
           pressed,
           title: 'Crease the pleats from this edge to the other side of the piece. Turned off, they are only held at this edge',
         });
-        this.button('Fold other way', () => editor.switchPleats('flip'), { title: 'Fold towards the other end of the edge' });
+        if (kind === 'knife') this.button('Fold other way', () => editor.switchPleats('flip'), { title: 'Fold towards the other end of the edge' });
       }
       else {
         const [a, b] = mark.legs;

@@ -15,7 +15,7 @@ import { dartSides, openHoles, linePolygon } from './holes';
 import { allPoints, edgeEnd, placeOf } from './innerLines';
 import { aroundAxis, multiply, NO_ROTATION, placementRotation, rotate, turnBetween, type Mat3, type Triple } from './placement';
 import { curvePoint, edgeCurve, type EdgeCurve } from './curve';
-import { foldPleats, lineAcross, pleatSpacing, type PleatFold, type PleatLine } from './pleats';
+import { foldPleats, lineAcross, pleatLean, pleatSpacing, type PleatFold, type PleatLine } from './pleats';
 import { closedShapes } from './pressure';
 import { edgePath, fractionAt, grainOf, pointOn, takenOn, toSewn, type EdgePath } from './marks';
 import { separateStartLayers, type ButtonPair, type PlacedPiece } from './startLayers';
@@ -145,7 +145,7 @@ function sampleTakenEdge(
   /** The part between two pleats or other things, as fine as a pleat for a little way beside it. */
   const addStretch = (from: number, to: number, before?: PleatFold, after?: PleatFold): void => {
     const near = (pleat?: PleatFold) => (pleat ? (BESIDE_PLEAT * pleat.depth) / path.length : 0);
-    const fine = (pleat: PleatFold) => pleatSpacing(pleat.depth, step);
+    const fine = (pleat: PleatFold) => pleatSpacing(pleat, step);
     const [first, last] = [from + near(before), to - near(after)];
     if (first > last - 1e-6 && (before || after)) {
       divide(from, to, Math.min(...[before, after].flatMap((pleat) => (pleat ? [fine(pleat)] : []))), true);
@@ -161,7 +161,7 @@ function sampleTakenEdge(
     const { from, to } = part;
     if ('depth' in part) {
       const half = (to - from) / 2;
-      const spacing = pleatSpacing(part.depth, step);
+      const spacing = pleatSpacing(part, step);
       const count = Math.max(1, Math.ceil(part.depth / spacing - 1e-6));
       const cover = part.flip ? to + half : from - half;
       if (!part.flip && cover > reached + 1e-6) addStretch(reached, cover, last, part);
@@ -286,11 +286,12 @@ function linesAcross(panel: PatternPanel, step: number): Array<PleatLine & Pleat
     const path = edgePath(points, i);
     const columns: PleatColumn[] = [];
     sampleTakenEdge(path, takenOn(path, edge), step, [], [], columns);
+    const lean = pleatLean(panel, i);
     return columns.flatMap((column) => {
-      const line = lineAcross(panel, i, column.at);
+      const line = lineAcross(panel, i, column.at, lean(column.at));
       // Columns from two edges opposite each other would be in each other's way.
       if (!line || (column.kind === 'column' && line.edge < i && points[line.edge]!.edge?.pleats?.length)) return [];
-      return [{ ...column, points: line.points, edge: line.edge, at: line.at }];
+      return [{ ...column, ...line }];
     });
   });
 }
@@ -387,11 +388,11 @@ function sampleInnerLines(
     }
     edgeRanges[edgeIdx] = { edgeIdx, start: sewn[0]?.local ?? 0, count: Math.max(0, sewn.length - 1), sewn };
   }
-  const pleatLines = across.map(({ points: [a, b], kind }) => {
-    const length = Math.hypot(b.x - a.x, b.y - a.y);
+  const pleatLines = across.map(({ points: [a, b], inward, kind }) => {
+    const length = (b.x - a.x) * inward.x + (b.y - a.y) * inward.y;
     const [dx, dy] = [(b.x - a.x) / length, (b.y - a.y) / length];
     // At the same heights on every line, so that the mesh runs straight across from one to the next.
-    const from = a.x * dx + a.y * dy;
+    const from = a.x * inward.x + a.y * inward.y;
     const locals: number[] = [];
     for (let at = step * Math.ceil(from / step + 0.5); at < from + length - 0.5 * step; at += step) {
       const local = cornerAt({ x: a.x + dx * (at - from), y: a.y + dy * (at - from) });

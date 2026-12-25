@@ -96,12 +96,13 @@ export const SHORTCUTS: ReadonlyArray<{ title: string; items: readonly Shortcut[
   {
     title: 'Point, line, notch, dart and pleat',
     items: [
-      { label: 'Corner', keys: '5' },
-      { label: 'Free', keys: '6' },
-      { label: 'Smooth', keys: '7' },
+      { label: ['Corner', 'Knife'], keys: '5' },
+      { label: ['Free', 'Box'], keys: '6' },
+      { label: ['Smooth', 'Inverted box'], keys: '7' },
       { label: 'Symmetric', keys: '8' },
       { label: 'Set position', keys: 'Q' },
       { label: ['Set width', 'Set depth'], keys: 'W' },
+      { label: 'Set depth at other end', keys: ',' },
       { label: 'Set number', keys: '9' },
       { label: 'Set spacing', keys: '0' },
       { label: 'Pressed', keys: '4' },

@@ -34,7 +34,7 @@ import { closestCurve, curvesThrough, largestMiss, MISS_WARNING, replaceEdge, sa
 import type { Cubic } from '../pattern/curveFit';
 import { outlinePoints, type Outline } from '../pattern/outlines';
 import { polygonCentroid } from '../pattern/curve';
-import { MIN_PLEAT_DEPTH, pleatFolds, pleatMiddle } from '../pattern/pleats';
+import { leastGap, lineAcross, MIN_PLEAT_DEPTH, pleatFolds, pleatMiddle } from '../pattern/pleats';
 import { canRollUp, samplePanelOutline } from '../pattern/triangulate';
 import {
   allowanceOf,
@@ -113,8 +113,8 @@ export interface EditorContext {
   openLine: { problem: CutProblem | null } | null;
   /** The picked notch, dart or group of pleats. `distance` is measured from the nearer end of its edge; `legs` are the sides of a dart. */
   mark: { kind: MarkRef['kind']; distance: string; width: string; legs: [string, string] } | null;
-  /** The picked group of pleats. `fits` is how many of them there is room for, `sewn` the length of the edge once sewn. */
-  pleats: { depth: string; gap: string; count: number; fits: number; sewn: string; pressed: boolean } | null;
+  /** The picked group of pleats. `fits` is how many of them there is room for, `sewn` the length of the edge once sewn; `bottom` is the depth at the other end, null if pleats there have their own, and `least` what there is room for if that is less. */
+  pleats: { kind: NonNullable<Pleat['kind']> | 'knife'; depth: string; bottom: string | null; least: string | null; gap: string; count: number; fits: number; sewn: string; pressed: boolean } | null;
   shownMarks: MarkKind[];
   /** The picked button, buttonhole, knot or pin. `open` is null if it is not paired; `outside` if it is not on the cloth. */
   button: { kind: ButtonMark['kind']; size: string; along: boolean; open: boolean | null; outside: boolean } | null;
@@ -1238,20 +1238,21 @@ export class PatternEditor2D {
     });
   }
 
-  public editPleats(field: 'depth' | 'count' | 'gap'): void {
+  public editPleats(field: 'depth' | 'bottom' | 'count' | 'gap'): void {
     const picked = this.pickedMark();
     const pleat = picked?.mark.kind === 'pleat' && picked.panel.points[picked.mark.edge]!.edge!.pleats![picked.mark.index];
     if (!picked || !pleat) return;
     const label = {
-      depth: `Depth in cm, from fold to fold, at least ${MIN_PLEAT_DEPTH}. A pleat takes twice as much fabric`,
+      depth: `Depth in cm, from fold to fold, at least ${MIN_PLEAT_DEPTH}. A pleat takes ${pleat.kind ? 'four times' : 'twice'} as much fabric`,
+      bottom: `Depth in cm at the other end of the pleats, at least ${MIN_PLEAT_DEPTH}`,
       count: 'Number of pleats',
-      gap: 'Distance between the folds in cm, once folded. At least the depth',
+      gap: `Distance between the folds in cm, once folded. At least ${leastGap(pleat)}`,
     }[field];
     const middle = pointOn(edgePath(picked.panel.points, picked.mark.edge), picked.at).point;
-    this.openNumberInput(this.screenOfPoint(picked.panel, middle), field === 'count' ? `${pleat.count}` : pleat[field].toFixed(1), label, (value) => {
+    this.openNumberInput(this.screenOfPoint(picked.panel, middle), field === 'count' ? `${pleat.count}` : (pleat[field] ?? pleat.depth).toFixed(1), label, (value) => {
       if (field === 'count' ? value < 1 || value > MAX_PLEATS : value < MIN_PLEAT_DEPTH || value > 100) return;
       const next = { ...pleat, [field]: field === 'count' ? Math.round(value) : value };
-      this.moveMark({ [field]: next[field], gap: Math.max(next.gap, next.depth) });
+      this.moveMark({ [field]: next[field], gap: Math.max(next.gap, leastGap(next)) });
       this.emitChange(true);
       this.requestRender();
     });
@@ -1263,6 +1264,16 @@ export class PatternEditor2D {
     if (picked?.mark.kind !== 'pleat') return;
     const pleat = picked.panel.points[picked.mark.edge]!.edge!.pleats![picked.mark.index]!;
     this.moveMark({ [field]: pleat[field] ? undefined : true });
+    this.emitChange(true);
+    this.requestRender();
+  }
+
+  /** Make the picked pleats of another kind. */
+  public setPleatKind(kind: 'knife' | NonNullable<Pleat['kind']>): void {
+    const picked = this.pickedMark();
+    if (picked?.mark.kind !== 'pleat') return;
+    const pleat = { ...picked.panel.points[picked.mark.edge]!.edge!.pleats![picked.mark.index]!, kind: kind === 'knife' ? undefined : kind };
+    this.moveMark({ kind: pleat.kind, gap: Math.max(pleat.gap, leastGap(pleat)) });
     this.emitChange(true);
     this.requestRender();
   }
@@ -1440,13 +1451,19 @@ export class PatternEditor2D {
     if (picked?.mark.kind !== 'pleat') return null;
     const { panel, mark } = picked;
     const { edge } = panel.points[mark.edge]!;
-    const { depth, gap, count } = edge!.pleats![mark.index]!;
+    const { kind = 'knife', depth, bottom = depth, gap, count } = edge!.pleats![mark.index]!;
     const path = edgePath(panel.points, mark.edge);
+    const folds = pleatFolds(path, edge).filter((fold) => fold.index === mark.index);
+    const across = folds[0] && lineAcross(panel, mark.edge, folds[0].centre);
+    const least = Math.min(...folds.map((fold) => fold.bottom));
     return {
+      kind,
       depth: depth.toFixed(1),
+      bottom: across && panel.points[across.edge]!.edge?.pleats?.length ? null : bottom.toFixed(1),
+      least: least < bottom - 0.05 ? least.toFixed(1) : null,
       gap: gap.toFixed(1),
       count,
-      fits: pleatFolds(path, edge).filter((fold) => fold.index === mark.index).length,
+      fits: folds.length / (kind === 'knife' ? 1 : 2),
       sewn: sewnLength(panel.points, mark.edge).toFixed(1),
       pressed: !!edge!.pleats![mark.index]!.pressed,
     };
