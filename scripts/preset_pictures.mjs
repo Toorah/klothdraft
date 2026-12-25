@@ -66,7 +66,7 @@ try {
       select.dispatchEvent(new Event('change'));
     }, options.quality);
     await press('#mi-new-project');
-    await page.locator('#library-presets .library-open').nth(index).click();
+    await page.locator('#library-presets .library-open').nth(index + 1).click(); // after Blank pattern
     await press('#btn-sim-toggle');
     const start = await page.evaluate(() => window.frames3d);
     await page.waitForFunction((end) => window.frames3d >= end, start + Number(options.frames));
