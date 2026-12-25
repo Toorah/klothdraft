@@ -1,8 +1,8 @@
 // Starts a piece that is sewn onto inner lines, such as a pocket, on top of those lines. From anywhere else its seams
 // would drag the cloth below along.
 import type { PatternPanel, Seam, Vec2 } from '../types';
-import { allPoints, edgeEnd } from './innerLines';
 import { edgePath } from './marks';
+import { alongRun, edgeRun } from './seamRuns';
 import { startRadius } from './triangulate';
 import { bodyPiece } from './turn';
 
@@ -12,27 +12,25 @@ import { bodyPiece } from './turn';
  */
 export function placeOnLines(panels: PatternPanel[], seams: Seam[], id: string): PatternPanel[] {
   const patch = panels.find((p) => p.id === id);
-  const sewn = seams.flatMap(({ panelA, edgeA, panelB, edgeB, reversed }) => [
-    ...(panelA === id ? [{ edge: edgeA, base: panelB, baseEdge: edgeB, reversed }] : []),
-    ...(panelB === id ? [{ edge: edgeB, base: panelA, baseEdge: edgeA, reversed }] : []),
+  const sewn = seams.flatMap(({ panelA, edgeA, countA, panelB, edgeB, countB, reversed }) => [
+    ...(panelA === id ? [{ edge: edgeA, count: countA, base: panelB, baseEdge: edgeB, baseCount: countB, reversed }] : []),
+    ...(panelB === id ? [{ edge: edgeB, count: countB, base: panelA, baseEdge: edgeA, baseCount: countA, reversed }] : []),
   ]);
   const base = panels.find((p) => p.id === sewn[0]?.base);
   if (!patch || !base || base === patch) return panels;
   if (sewn.some((s) => s.base !== base.id || s.baseEdge < base.points.length || s.edge >= patch.points.length)) return panels;
 
-  // Where the ends of the sewn edges are, and where they should be.
+  // Where points on the sewn edges are, and where they should be.
   const from: Vec2[] = [];
   const to: Vec2[] = [];
   const onBody = bodyPiece(base);
-  const ends = (panel: PatternPanel, edge: number): Vec2[] => {
-    const end = edgeEnd(panel, edge);
-    const points = allPoints(panel);
-    return end === null ? [] : [points[edge]!, points[end]!];
-  };
-  for (const { edge, baseEdge, reversed } of sewn) {
-    const target = ends(onBody, baseEdge);
-    const source = ends(patch, edge);
-    if (target.length !== source.length) continue;
+  for (const { edge, count = 1, baseEdge, baseCount = 1, reversed } of sewn) {
+    const [run, baseRun] = [edgeRun(patch, edge, count), edgeRun(onBody, baseEdge, baseCount)];
+    if (run.length === 0 || baseRun.length === 0) continue;
+    // One edge on each side is placed by its ends, several also by points in between.
+    const places = Math.max(count, baseCount) === 1 ? 2 : 13;
+    const source = alongRun(patch, run, places);
+    const target = alongRun(onBody, baseRun, places);
     from.push(...source);
     to.push(...(reversed ? target.reverse() : target));
   }
@@ -53,9 +51,11 @@ export function placeOnLines(panels: PatternPanel[], seams: Seam[], id: string):
   const angle = Math.atan2(cross, dot);
   const [c, s] = [Math.cos(angle), Math.sin(angle)];
   const { placement } = base;
+  const { wrap } = placement;
   const reach = Math.max(...onBody.points.flatMap((_, i) => edgePath(onBody.points, i).points.map((p) => Math.abs(p.x))));
   patch.placement = {
     ...placement,
+    ...(wrap && { wrap: { ...wrap, whole: undefined } }),
     position: { ...placement.position },
     curvature: startRadius(onBody, seams, reach * 0.01),
     moved: true, // so that turning the piece in 2D does not turn it off the line

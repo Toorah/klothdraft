@@ -57,7 +57,9 @@ Klothdraft is free and open source. There is nothing to install and no account. 
 
 To trace a pattern, choose **File > Import Reference**. With the **Reference** tool (`R`), draw a line over a known length and enter that length. Then draw over it, or use **Make pieces** if the PDF contains lines and not a scan.
 
-To join two edges, choose **Sew** (`S`) and pick one after the other. They can belong to the same piece, such as the two sides of a sleeve. Such a piece starts as a tube; turn off **Start rolled up** in its details to let it start open.
+To join two edges, choose **Sew** (`S`) and pick one after the other. They can belong to the same piece, such as the two sides of a sleeve. With **Several edges**, a row of connected edges is sewn as one, such as both halves of a split curve to a single edge. A piece sewn to itself starts as a tube; turn off **Start rolled up** in its details to let it start open.
+
+To cut a piece in two, draw a line across it with the **Inner line** tool (`B`), from edge to edge, and choose **Cut in two** or **Cut and sew**. Seams on the piece stay sewn.
 
 ## Controls
 

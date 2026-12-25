@@ -4,6 +4,7 @@
 // is selected.
 import type { PlacementZone } from '../types';
 import type { PointType } from '../pattern/pointType';
+import type { CutProblem } from '../pattern/cutPiece';
 import type { MarkKind } from '../pattern/marks';
 import type { EditorContext, PatternEditor2D } from './PatternEditor2D';
 import { attachKeys } from './shortcuts';
@@ -44,6 +45,12 @@ const POINT_TYPES: ReadonlyArray<[PointType, string, string]> = [
   ['smooth', 'Smooth', 'Handles stay in one line, each with its own length'],
   ['symmetric', 'Symmetric', 'Handles stay in one line and equally long'],
 ];
+
+const CUT_PROBLEMS: Record<CutProblem, string> = {
+  ends: 'To cut the piece in two, both ends of the line have to be on its edge.',
+  path: 'Cannot cut the piece here: the line leaves it, crosses itself or cuts off almost nothing.',
+  blocked: 'Cannot cut the piece here: another line, a hole or a dart is in the way.',
+};
 
 const UNITS = { mm: 0.1, cm: 1, in: 2.54 } as const;
 type Unit = keyof typeof UNITS;
@@ -157,21 +164,22 @@ export class ActionBar {
 
   private renderSeam({ seam, zip }: EditorContext): void {
     const { editor } = this;
-    if (seam.picked === 0) this.text('Choose an edge, then the edge it is sewn to.');
-    else if (seam.other > 0) this.text(`${seam.picked} and ${seam.other} edges`);
-    else if (seam.picked > 1) this.text(`${seam.picked} edges, now choose the other piece`);
+    const side = (count: number, length: string) => `${count} ${count === 1 ? 'edge' : 'edges'} (${length} cm)`;
+    if (seam.picked === 0) {
+      this.text(seam.multi ? 'Choose connected edges, then those they are sewn to.' : 'Choose an edge, then the edge it is sewn to.', true);
+    } else if (seam.other > 0) this.text(`${side(seam.picked, seam.lengths[0])} to ${side(seam.other, seam.lengths[1])}`, true);
+    else if (seam.multi || seam.picked > 1) this.text(`${side(seam.picked, seam.lengths[0])}, add connected ones or choose the other side`, true);
     else this.text(seam.sewn ? 'Sewn edge' : 'Now choose the edge it is sewn to.');
 
     if (seam.other > 0) {
       this.button('Sew edges', () => editor.sewPickedEdges(), {
         primary: true,
-        disabled: seam.picked !== seam.other,
-        title: seam.picked === seam.other ? undefined : 'Choose the same number of edges on both pieces',
+        title: 'Sew all chosen edges as one seam',
       });
     }
     if (seam.sewn) {
       this.button('Reverse direction', () => editor.reversePickedSeams(), {
-        title: 'Swap which ends of the two edges meet',
+        title: 'Swap which ends of the seam meet',
       });
       this.button('Zipper', () => editor.toggleZip(), { pressed: !!zip, title: 'Make this seam a zipper that can be opened' });
       if (zip) this.zipButtons(zip);
@@ -179,7 +187,7 @@ export class ActionBar {
     }
     this.button('Several edges', () => editor.setMultiEdge(!seam.multi), {
       pressed: seam.multi,
-      title: 'Choose more than one edge per piece',
+      title: 'Sew edges that follow each other as one, such as both halves of a split curve to a single edge',
     });
     if (seam.picked > 0) this.button('Cancel', () => editor.cancel(), { title: 'Choose nothing' });
   }
@@ -196,7 +204,6 @@ export class ActionBar {
       if (curve.missed) this.text(`Warning: up to ${curve.miss} mm away from your points.`, true);
       else this.text(`Within ${curve.miss} mm of your points`);
     }
-    if (curve.losesSeam) this.text('Splitting removes the seam on this edge.', true);
     this.button('Finish curve', () => editor.finishCurve(), {
       primary: true,
       disabled: curve.samples === 0,
@@ -296,7 +303,7 @@ export class ActionBar {
     input.select();
   }
 
-  private renderSelection({ piece, point, edge, shape, mark, shownMarks, group, button, zip, editPoints }: EditorContext): void {
+  private renderSelection({ piece, point, edge, shape, openLine, mark, shownMarks, group, button, zip, editPoints }: EditorContext): void {
     const { editor, place } = this;
     const shown = (kind: MarkKind) => shownMarks.includes(kind);
     if (group !== null) {
@@ -388,6 +395,7 @@ export class ActionBar {
         if (zip) this.zipButtons(zip);
         this.edgeButtons(edge);
       }
+      if (openLine) this.cutButtons(openLine.problem);
       this.deleteLineButton();
     } else if (edge) {
       const sewn = edge.sewn ? `${edge.sewn} cm with darts closed` : '';
@@ -493,6 +501,22 @@ export class ActionBar {
       asks: true,
       title: 'Make this edge follow a curve by tapping points along it',
     });
+  }
+
+  private cutButtons(problem: CutProblem | null): void {
+    const reason = problem ? CUT_PROBLEMS[problem] : undefined;
+    this.separator();
+    // Most lines are not meant to cut, so in the bar only say what is wrong with one that goes from edge to edge.
+    if (reason && (problem !== 'ends' || this.place === 'details')) this.text(reason, true);
+    this.button('Cut in two', () => this.editor.cutAlongLine(false), {
+      disabled: !!problem,
+      title: reason ?? 'Cut the piece along this line and leave the halves loose',
+    });
+    this.button('Cut and sew', () => this.editor.cutAlongLine(true), {
+      disabled: !!problem,
+      title: reason ?? 'Cut the piece along this line and sew the halves together there',
+    });
+    this.separator();
   }
 
   private curveButton({ curved }: { curved: boolean }): void {

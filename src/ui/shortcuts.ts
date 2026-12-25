@@ -89,6 +89,8 @@ export const SHORTCUTS: ReadonlyArray<{ title: string; items: readonly Shortcut[
       { label: 'Symmetric', keys: '8' },
       { label: 'Set position', keys: 'Q' },
       { label: 'Set width', keys: 'W' },
+      { label: 'Cut in two', keys: 'Shift+D' },
+      { label: 'Cut and sew', keys: 'Shift+E' },
       { label: ['Delete point', 'Delete notch', 'Delete dart', 'Delete line', 'Delete button'], keys: 'Backspace' },
     ],
   },

@@ -4,7 +4,7 @@
 // reference sheet behind the pieces, sized with a reference line; rotating, scaling and choosing several pieces;
 // pieces made from outlines in the reference; point types that link the two curve handles;
 // edges turned into curves through sampled points; seam allowance, darts, notches and grainlines; lines, holes and darts inside pieces;
-// buttons, buttonholes and zippers; points only shown while they are edited; two edges of one piece can be sewn together, which rolls it up unless that is turned off.
+// buttons, buttonholes and zippers; points only shown while they are edited; two edges of one piece can be sewn together, which rolls it up unless that is turned off; several connected edges sewn as one; cutting a piece in two.
 import type { ButtonMark, EdgeMarks, FabricPreset, InnerLine, PatternPanel, PatternPoint, PlacementZone, Seam, SheetReference, Vec2 } from '../types';
 import { allEdges, allPoints, edgeEnd, flipPoints, mapLines, minPoints, placeOf, setLines } from '../pattern/innerLines';
 import {
@@ -20,6 +20,9 @@ import {
 } from '../pattern/closures';
 import { canSewShut, dartSize, dartTips, newDart, openHoles, resizeDart } from '../pattern/holes';
 import { placementRotation, rotate } from '../pattern/placement';
+import { alongRun, changeRun, edgeRun, mirrorRun, placeOnRun, runCorners, seamEdges } from '../pattern/seamRuns';
+import { insertPoint, remapEdges, rememberPoints } from '../pattern/editEdges';
+import { cutPiece, cutProblem, type CutProblem } from '../pattern/cutPiece';
 import { placeOnLines } from '../pattern/patch';
 import { findTwin, mirrorEdge, mirrorPoints, placeTwin, syncTwin } from '../pattern/mirrorLink';
 import { moveHandle, pointType, releaseSymmetric, setPointType, type PointType } from '../pattern/pointType';
@@ -99,6 +102,8 @@ export interface EditorContext {
   edge: { inner: boolean; curved: boolean; length: string; level: boolean; sewn: string | null; canMatch: boolean } | null;
   /** The picked edge is on this closed line. `blocked` if it should be cut out but is not clear of an edge or hole. */
   shape: { cut: InnerLine['cut'] | null; canSew: boolean; blocked: boolean; width: string; length: string } | null;
+  /** The picked edge is on this open line, and why that cannot cut the piece in two, if it cannot. */
+  openLine: { problem: CutProblem | null } | null;
   /** The picked notch or dart. `distance` is measured from the nearer end of its edge; `legs` are the sides of a dart. */
   mark: { kind: MarkRef['kind']; distance: string; width: string; legs: [string, string] } | null;
   shownMarks: MarkKind[];
@@ -108,7 +113,7 @@ export interface EditorContext {
   buttonStart: ButtonMark['kind'] | null;
   /** The seam on the picked edge, if it is a zipper; `opening` is how much is undone when it is open. */
   zip: { open: boolean; opening: string } | null;
-  seam: { picked: number; other: number; sewn: boolean; multi: boolean };
+  seam: { picked: number; other: number; sewn: boolean; lengths: [string, string]; multi: boolean };
   /** The edge being turned into a curve, or null while it is still to be chosen. */
   curve: {
     length: string;
@@ -121,8 +126,6 @@ export interface EditorContext {
     /** Curves it takes to pass all samples closely; `split` if the user chose that. */
     parts: number;
     split: boolean;
-    /** Finishing removes the seam, because the edge is split. */
-    losesSeam: boolean;
   } | null;
   sheet: {
     size: string;
@@ -316,6 +319,8 @@ const RULER_TOP = 24;
 const RULER_LEFT = 40;
 const HANDLE_HIT_RADIUS = 8;
 const VERTEX_HIT_RADIUS = 8;
+/** An end of an inner line this close to the outline goes onto it. */
+const LINE_STICK_RADIUS = 8;
 const EDGE_HIT_RADIUS = 12;
 /** Pens and fingers hide or miss small targets, so hit areas grow with the pointer. */
 const HIT_SCALE: Record<string, number> = { pen: 1.6, touch: 2.5 };
@@ -851,14 +856,14 @@ export class PatternEditor2D {
     for (const id of [panel.id, findTwin(this.panels, panel)?.id]) {
       for (const seam of this.seams) {
         if (seam.panelA === id) {
-          seam.edgeA = mirrorEdge(seam.edgeA, count);
+          seam.edgeA = mirrorRun(seam.edgeA, seam.countA, count);
           if (seam.edgeA < count) {
             seam.reversed = !seam.reversed;
             if (seam.zip) seam.zip = { ...seam.zip, from: seam.zip.from === 'start' ? 'end' : 'start' };
           }
         }
         if (seam.panelB === id) {
-          seam.edgeB = mirrorEdge(seam.edgeB, count);
+          seam.edgeB = mirrorRun(seam.edgeB, seam.countB, count);
           if (seam.edgeB < count) seam.reversed = !seam.reversed;
         }
       }
@@ -1000,6 +1005,8 @@ export class PatternEditor2D {
       panel.canvasOffset = { x: pivot.x + offset!.x, y: pivot.y + offset!.y };
       setGrain(panel, start.grain + angle);
       if (panel.placement.moved) panel.placement.turn = start.bodyTurn + angle;
+      // It no longer lies where it was in the piece it was cut from.
+      if (scale !== 1 || !panel.placement.moved) delete panel.placement.wrap;
 
       const twin = findTwin(this.panels, panel);
       if (!twin) continue;
@@ -1008,6 +1015,7 @@ export class PatternEditor2D {
       panel.mirrorTurn = start.mirrorTurn + (both ? 2 * angle : angle);
       twin.mirrorTurn = panel.mirrorTurn;
       if (both) continue;
+      if (scale !== 1) delete twin.placement.wrap;
       syncTwin(panel, twin);
       setButtons(twin, mapButtons(start.twinButtons, (points) => turnPoints(points, 0, scale)));
     }
@@ -1201,32 +1209,44 @@ export class PatternEditor2D {
     );
   }
 
-  /** The edge sewn to `edge`, and whether the two run in opposite directions. */
-  private sewnTo(panel: PatternPanel, edge: number): { panel: PatternPanel; edge: number; reversed: boolean } | null {
-    for (const { panelA, edgeA, panelB, edgeB, reversed } of this.seams) {
-      const isA = panelA === panel.id && edgeA === edge;
-      if (!isA && !(panelB === panel.id && edgeB === edge)) continue;
-      const other = this.findPanel(isA ? panelB : panelA);
-      if (other) return { panel: other, edge: isA ? edgeB : edgeA, reversed };
+  /** What `edge` is sewn to: the rows of edges on its own side and on the other, and whether they run in opposite directions. */
+  private sewnTo(panel: PatternPanel, edge: number): { own: number[]; panel: PatternPanel; edges: number[]; reversed: boolean } | null {
+    for (const { panelA, edgeA, countA, panelB, edgeB, countB, reversed } of this.seams) {
+      const [a, b] = [this.findPanel(panelA), this.findPanel(panelB)];
+      if (!a || !b) continue;
+      const [runA, runB] = [edgeRun(a, edgeA, countA), edgeRun(b, edgeB, countB)];
+      if (a === panel && runA.includes(edge)) return { own: runA, panel: b, edges: runB, reversed };
+      if (b === panel && runB.includes(edge)) return { own: runB, panel: a, edges: runA, reversed };
     }
     return null;
   }
 
-  /** Give the edge sewn to the selected one the same notches, so that they meet when the seam is sewn. */
+  /** Give what is sewn to the selected edge the same notches, so that they meet when the seam is sewn. */
   public matchNotches(): void {
     const panel = this.getSelectedPanel();
     const edge = this.pickedEdge()?.edgeIndex;
     const other = panel && edge !== undefined && this.sewnTo(panel, edge);
     if (!other) return;
     const dartsOf = (p: PatternPanel, e: number) => sewnDarts(edgePath(p.points, e), p.points[e]!.edge);
-    const here = dartsOf(panel, edge);
-    const there = dartsOf(other.panel, other.edge);
-    const notches = (panel.points[edge]!.edge?.notches ?? []).map((at) => {
-      const sewn = toSewn(here, at);
-      return fromSewn(there, other.reversed ? 1 - sewn : sewn);
+    const turned = (share: number) => (other.reversed ? 1 - share : share);
+    const corners = runCorners(panel, other.own);
+    const [from, to] = [corners[other.own.indexOf(edge)]!, corners[other.own.indexOf(edge) + 1]!];
+    const there = runCorners(other.panel, other.edges);
+    const kept = other.edges.map((e, i) => {
+      const darts = dartsOf(other.panel, e);
+      return (other.panel.points[e]!.edge?.notches ?? []).filter((at) => {
+        const share = turned(there[i]! + (there[i + 1]! - there[i]!) * toSewn(darts, at));
+        return share < from - 1e-6 || share > to + 1e-6; // opposite another edge than the selected one
+      });
     });
-    const point = other.panel.points[other.edge]!;
-    point.edge = { ...point.edge, notches };
+    for (const at of panel.points[edge]!.edge?.notches ?? []) {
+      const place = placeOnRun(other.panel, other.edges, turned(from + (to - from) * toSewn(dartsOf(panel, edge), at)));
+      kept[other.edges.indexOf(place.edge)]!.push(place.at);
+    }
+    other.edges.forEach((e, i) => {
+      const point = other.panel.points[e]!;
+      if (point.edge?.notches?.length || kept[i]!.length) point.edge = { ...point.edge, notches: kept[i]! };
+    });
     const twin = findTwin(this.panels, other.panel);
     if (twin) syncTwin(other.panel, twin);
     this.emitChange(false);
@@ -1638,10 +1658,11 @@ export class PatternEditor2D {
               sewn: marks?.darts?.length
                 ? sewnLength(panel.points, edge.edgeIndex).toFixed(1)
                 : null,
-              canMatch: !!marks?.notches?.length && !!sewnTo && sewnTo.edge < sewnTo.panel.points.length,
+              canMatch: !!marks?.notches?.length && !!sewnTo && sewnTo.edges[0]! < sewnTo.panel.points.length,
             }
           : null,
       shape: this.shapeContext(),
+      openLine: this.openLineContext(),
       mark: this.markContext(),
       shownMarks: [...this.shownMarks],
       button: this.buttonContext(),
@@ -1651,6 +1672,7 @@ export class PatternEditor2D {
         picked: this.pendingSeam?.edges.length ?? 0,
         other: this.pendingSeamB?.edges.length ?? 0,
         sewn: this.pickedSeams().length > 0,
+        lengths: [this.pendingSeam, this.pendingSeamB].map((side) => this.pickedLength(side).toFixed(1)) as [string, string],
         multi: this.multiEdge,
       },
       curve: this.curveContext(),
@@ -2489,11 +2511,12 @@ export class PatternEditor2D {
       if (panelA.points.length < 2 || panelB.points.length < 2) continue;
 
       const color = seamColor(index);
-      const { edgeA, edgeB } = seam;
+      const [runA, runB] = [edgeRun(panelA, seam.edgeA, seam.countA), edgeRun(panelB, seam.edgeB, seam.countB)];
+      if (runA.length === 0 || runB.length === 0) continue;
 
-      // Faint dashed tie between the paired edges.
-      const midA = this.screenOf(cubicPoint(this.segment(panelA, edgeA), 0.5));
-      const midB = this.screenOf(cubicPoint(this.segment(panelB, edgeB), 0.5));
+      // Faint dashed tie between the two sides.
+      const midA = this.screenOf(this.worldOfPoint(panelA, alongRun(panelA, runA, 3)[1]!));
+      const midB = this.screenOf(this.worldOfPoint(panelB, alongRun(panelB, runB, 3)[1]!));
       ctx.save();
       ctx.setLineDash([2, 5]);
       ctx.strokeStyle = color;
@@ -2505,11 +2528,11 @@ export class PatternEditor2D {
       ctx.stroke();
       ctx.restore();
 
-      this.drawSeamEdge(ctx, panelA, edgeA, color, 1);
-      this.drawSeamEdge(ctx, panelB, edgeB, color, seam.reversed ? -1 : 1);
+      for (const edge of runA) this.drawSeamEdge(ctx, panelA, edge, color, 1);
+      for (const edge of runB) this.drawSeamEdge(ctx, panelB, edge, color, seam.reversed ? -1 : 1);
       if (seam.zip) {
-        this.drawZip(ctx, panelA, edgeA, seam, false);
-        this.drawZip(ctx, panelB, edgeB, seam, seam.reversed);
+        this.drawZip(ctx, panelA, runA, seam, false);
+        this.drawZip(ctx, panelB, runB, seam, seam.reversed);
       }
     }
   }
@@ -3128,23 +3151,19 @@ export class PatternEditor2D {
 
     const axisX = this.panelSymmetryAxisX(panel);
     const mirrorEdge = this.symmetryMode ? this.findMirrorEdgeIndex(panel, curve.edgeIndex) : null;
-    const put = (edge: number, shapes: Cubic[]): ((edge: number) => number | null) => {
-      const count = panel.points.length;
+    const put = (edge: number, shapes: Cubic[]): ((edge: number) => number[]) => {
+      const old = rememberPoints(panel);
       const place = placeOf(panel, edge)!;
       const { points, edgeMap } = replaceEdge(place.points, place.index, shapes);
       if (place.line) place.line.points = points;
       else panel.points = points;
-      const map = (e: number): number | null => {
-        if (e < place.start) return e;
-        const mapped = edgeMap(e - place.start);
-        return mapped === null ? null : mapped + place.start;
-      };
-      this.remapEdges(panel, count, map);
+      const map = (e: number): number[] => (e < place.start ? [e] : edgeMap(e - place.start).map((mapped) => mapped + place.start));
+      this.seams = remapEdges({ panels: this.panels, seams: this.seams }, panel, old, map);
       return map;
     };
     const edgeMap = put(curve.edgeIndex, curves);
-    const other = mirrorEdge === null ? null : edgeMap(mirrorEdge);
-    if (other !== null) {
+    const [other, ...parts] = mirrorEdge === null ? [] : edgeMap(mirrorEdge);
+    if (other !== undefined && parts.length === 0) {
       const flip = (p: Vec2): Vec2 => ({ x: 2 * axisX - p.x, y: p.y });
       put(other, curves.map(([a, b, c, d]): Cubic => [flip(d), flip(c), flip(b), flip(a)]).reverse());
     }
@@ -3190,12 +3209,6 @@ export class PatternEditor2D {
       missed,
       parts,
       split,
-      losesSeam:
-        curveShape.length > 1 &&
-        this.seams.some(
-          (seam) =>
-            (seam.panelA === panelId && seam.edgeA === edgeIndex) || (seam.panelB === panelId && seam.edgeB === edgeIndex),
-        ),
     };
   }
 
@@ -4148,7 +4161,8 @@ export class PatternEditor2D {
   /** The first point chooses the piece; points beside it end up on its outline. */
   private handleLineClick(position: ScreenPoint): void {
     if (this.draftPoints.length === 0) {
-      const hit = this.hitPanelAt(position.x, position.y);
+      const { x, y } = position;
+      const hit = this.hitPanelAt(x, y) ?? this.findPanel(this.nearestEdgeAt(x, y, this.reach(EDGE_HIT_RADIUS))?.panelId ?? '');
       if (!hit) return;
       this.selectPanel(hit.id);
     }
@@ -4163,19 +4177,25 @@ export class PatternEditor2D {
     const snap = this.snapDraft(position);
     let point: Vec2 = snap ?? this.screenToWorld(position.x, position.y);
     if (!snap?.onPoint) point = { x: roundCm(point.x), y: roundCm(point.y) };
-    if (!pointInPolygon(point, this.flattenPanel(panel))) {
-      const { x, y } = this.screenOf(point);
-      const edge = this.nearestEdgeInPanel({ ...panel, lines: undefined }, x, y, Infinity);
-      if (edge) point = cubicPoint(this.segment(panel, edge.edgeIndex), edge.t);
-    }
+    if (!pointInPolygon(point, this.flattenPanel(panel))) point = this.onOutline(panel, point) ?? point;
     if (this.draftPoints.some((p) => distance(p, point) < 0.05)) return;
     this.draftPoints.push({ x: point.x, y: point.y });
     this.requestRender();
   }
 
+  /** The nearest place on the outline of a piece, on the table, if there is one within `reach` pixels. */
+  private onOutline(panel: PatternPanel, point: Vec2, reach = Infinity): Vec2 | null {
+    const { x, y } = this.screenOf(point);
+    const edge = this.nearestEdgeInPanel({ ...panel, lines: undefined }, x, y, reach);
+    return edge && cubicPoint(this.segment(panel, edge.edgeIndex), edge.t);
+  }
+
   private finishInnerLine(closed: boolean): void {
     const panel = this.getSelectedPanel();
     if (!panel) return;
+    // An end close to the edge goes onto it, so that the line can cut the piece in two.
+    const last = this.draftPoints.length - 1;
+    if (!closed) this.draftPoints = this.draftPoints.map((p, i) => (0 < i && i < last ? p : this.onOutline(panel, p, this.reach(LINE_STICK_RADIUS)) ?? p));
     const { x, y } = panel.canvasOffset;
     const line: InnerLine = { points: this.draftPoints.map((p) => ({ x: p.x - x, y: p.y - y })) };
     if (closed) line.closed = true;
@@ -4211,15 +4231,43 @@ export class PatternEditor2D {
     return placeOf(panel, point)?.line?.cut !== 'dart';
   }
 
-  /** The closed line that the selected edge is on, and with symmetry on its mirror image. */
-  private pickedShapes(): InnerLine[] {
+  /** The line that the selected edge is on, and with symmetry on its mirror image. */
+  private pickedLines(): InnerLine[] {
     const panel = this.getSelectedPanel();
     const edge = this.pickedEdge();
     const place = panel && edge && placeOf(panel, edge.edgeIndex);
-    if (!panel || !place?.line?.closed) return [];
+    if (!panel || !place?.line) return [];
     const mirror = this.symmetryMode ? this.findMirrorEdgeIndex(panel, edge!.edgeIndex) : null;
     const other = mirror === null ? undefined : placeOf(panel, mirror)?.line;
     return other && other !== place.line && other.points.length === place.points.length ? [place.line, other] : [place.line];
+  }
+
+  /** The same, if it is closed. */
+  private pickedShapes(): InnerLine[] {
+    return this.pickedLines().filter((line) => line.closed);
+  }
+
+  private openLineContext(): EditorContext['openLine'] {
+    const [line] = this.pickedLines();
+    return line && !line.closed ? { problem: cutProblem(this.getSelectedPanel()!, line) } : null;
+  }
+
+  /** Cut the selected piece in two along the selected line, and with symmetry on along its mirror image too. */
+  public cutAlongLine(sew: boolean): void {
+    const id = this.selectedPanelId;
+    for (const line of this.pickedLines()) {
+      const panel = this.panels.find((p) => p.lines?.includes(line));
+      const cut = panel && cutPiece({ panels: this.panels, seams: this.seams }, panel, line, sew, makeId);
+      if (!cut) continue;
+      this.panels = cut.panels;
+      this.seams = cut.seams;
+    }
+    this.selectedPanelId = id;
+    this.selectedPointIndex = null;
+    this.selectedEdge = null;
+    this.hoverEdge = null;
+    this.emitChange(true);
+    this.requestRender();
   }
 
   private shapeContext(): EditorContext['shape'] {
@@ -4287,10 +4335,9 @@ export class PatternEditor2D {
       const first = line && allPoints(panel).indexOf(line.points[0]!);
       if (first === undefined) continue;
       const count = line!.points.length;
+      const old = rememberPoints(panel);
       setLines(panel, panel.lines!.filter((l) => l !== line));
-      this.remapEdges(panel, panel.points.length, (edge) =>
-        edge < first ? edge : edge < first + count ? null : edge - count,
-      );
+      this.seams = remapEdges({ panels: this.panels, seams: this.seams }, panel, old, (edge) => (edge < first ? [edge] : edge < first + count ? [] : [edge - count]));
     }
     this.selectedPointIndex = null;
     this.selectedEdge = null;
@@ -4490,10 +4537,14 @@ export class PatternEditor2D {
     if (this.tool === 'seam') return this.pickedSeams();
     const edge = this.pickedEdge();
     if (!edge) return [];
-    return this.seams.filter(
-      (s) =>
-        (s.panelA === edge.panelId && s.edgeA === edge.edgeIndex) || (s.panelB === edge.panelId && s.edgeB === edge.edgeIndex),
-    );
+    return this.seamsOn(edge.panelId, [edge.edgeIndex]);
+  }
+
+  /** The seams that cover any of these edges of a piece. */
+  private seamsOn(panelId: string, edges: number[]): Seam[] {
+    const panel = this.findPanel(panelId);
+    if (!panel) return [];
+    return this.seams.filter((seam) => seamEdges(seam, panel).some((edge) => edges.includes(edge)));
   }
 
   private pickedZips(): Seam[] {
@@ -4502,7 +4553,7 @@ export class PatternEditor2D {
 
   private zipLength(seam: Seam): number {
     const panel = this.findPanel(seam.panelA);
-    return panel ? this.edgeLength(panel, seam.edgeA) : 0;
+    return panel ? edgeRun(panel, seam.edgeA, seam.countA).reduce((sum, edge) => sum + this.edgeLength(panel, edge), 0) : 0;
   }
 
   private zipContext(): EditorContext['zip'] {
@@ -4524,9 +4575,9 @@ export class PatternEditor2D {
       setOpen(seam, false);
       delete seam.zip;
       const panel = this.findPanel(seam.panelA);
-      const ends = panel && this.edgeEnds(bodyPiece(panel), seam.edgeA);
-      if (!on || !panel || !ends) continue;
-      const [a, b] = ends.map((p) => this.mapPoint3D(panel, p).y) as [number, number];
+      const run = panel ? edgeRun(panel, seam.edgeA, seam.countA) : [];
+      if (!on || !panel || run.length === 0) continue;
+      const [a, b] = alongRun(bodyPiece(panel), run, 2).map((p) => this.mapPoint3D(panel, p).y) as [number, number];
       seam.zip = { from: a > b ? 'start' : 'end', opening: 1 };
     }
     this.emitSeamChange(true);
@@ -4677,8 +4728,22 @@ export class PatternEditor2D {
     ctx.setLineDash([]);
   }
 
-  /** Teeth along one edge of a zipper, faint where it is open, and its slider. */
-  private drawZip(ctx: CanvasRenderingContext2D, panel: PatternPanel, edge: number, seam: Seam, backwards: boolean): void {
+  /** Teeth along one side of a zipper, faint where it is open, and its slider. */
+  private drawZip(ctx: CanvasRenderingContext2D, panel: PatternPanel, run: number[], seam: Seam, backwards: boolean): void {
+    const corners = runCorners(panel, run);
+    run.forEach((edge, i) => this.drawZipEdge(ctx, panel, edge, seam, backwards, corners[i]!, corners[i + 1]!));
+  }
+
+  /** The part of a zipper from share `from` to share `to` of its side, which is on this edge. */
+  private drawZipEdge(
+    ctx: CanvasRenderingContext2D,
+    panel: PatternPanel,
+    edge: number,
+    seam: Seam,
+    backwards: boolean,
+    from: number,
+    to: number,
+  ): void {
     const segment = this.segment(panel, edge);
     const count = Math.max(2, Math.floor((this.segmentLength(segment) * this.scale) / 5));
     const across = (t: number, reach: number): [ScreenPoint, ScreenPoint] => {
@@ -4693,15 +4758,18 @@ export class PatternEditor2D {
     ctx.lineWidth = 1.5;
     for (let i = 0; i <= count; i += 1) {
       const t = i / count;
-      ctx.globalAlpha = isJoinedAt(seam, backwards ? 1 - t : t) ? 1 : 0.3;
+      const share = from + (to - from) * t;
+      ctx.globalAlpha = isJoinedAt(seam, backwards ? 1 - share : share) ? 1 : 0.3;
       tracePolyline(ctx, across(t, 3.5), false);
       ctx.stroke();
     }
     ctx.globalAlpha = 1;
     ctx.lineWidth = 5;
-    const slider = sliderAt(seam);
-    tracePolyline(ctx, across(backwards ? 1 - slider : slider, 6), false);
-    ctx.stroke();
+    const slider = backwards ? 1 - sliderAt(seam) : sliderAt(seam);
+    if (slider >= from && slider <= to) {
+      tracePolyline(ctx, across((slider - from) / (to - from || 1), 6), false);
+      ctx.stroke();
+    }
     ctx.restore();
   }
 
@@ -4785,22 +4853,16 @@ export class PatternEditor2D {
     return this.seams.flatMap((s) => (ids.includes(s.panelA) ? [s.panelB] : ids.includes(s.panelB) ? [s.panelA] : []));
   }
 
-  private findSeamForEdgePair(
-    panelAId: string,
-    edgeA: number,
-    panelBId: string,
-    edgeB: number,
-  ): Seam | undefined {
+  /** The seam between exactly these two rows of edges. */
+  private findSeam(panelAId: string, runA: number[], panelBId: string, runB: number[]): Seam | undefined {
+    const [a, b] = [this.findPanel(panelAId), this.findPanel(panelBId)];
+    if (!a || !b) return undefined;
+    const is = (id: string, first: number, count: number | undefined, panel: PatternPanel, run: number[]) =>
+      id === panel.id && first === run[0] && (count ?? 1) === run.length;
     return this.seams.find(
-      (seam) =>
-        (seam.panelA === panelAId &&
-          seam.edgeA === edgeA &&
-          seam.panelB === panelBId &&
-          seam.edgeB === edgeB) ||
-        (seam.panelA === panelBId &&
-          seam.edgeA === edgeB &&
-          seam.panelB === panelAId &&
-          seam.edgeB === edgeA),
+      (s) =>
+        (is(s.panelA, s.edgeA, s.countA, a, runA) && is(s.panelB, s.edgeB, s.countB, b, runB)) ||
+        (is(s.panelA, s.edgeA, s.countA, b, runB) && is(s.panelB, s.edgeB, s.countB, a, runA)),
     );
   }
 
@@ -4820,58 +4882,47 @@ export class PatternEditor2D {
     return { x: p.position.x + r[0], y: p.position.y + r[1], z: p.position.z + r[2] };
   }
 
-  private autoSeamReversed(
-    panelA: PatternPanel,
-    edgeA: number,
-    panelB: PatternPanel,
-    edgeB: number,
-  ): boolean {
+  /** Whether the two rows of edges are closer together on the body when they run in opposite directions. */
+  private autoSeamReversed(panelA: PatternPanel, runA: number[], panelB: PatternPanel, runB: number[]): boolean {
     // Two outline edges of one piece always run in opposite directions; otherwise the tube they form is twisted.
-    if (panelA === panelB && Math.max(edgeA, edgeB) < panelA.points.length) return true;
-    const [a0, a1] = this.edgeEnds(bodyPiece(panelA), edgeA) ?? [];
-    const [b0, b1] = this.edgeEnds(bodyPiece(panelB), edgeB) ?? [];
-    if (!a0 || !a1 || !b0 || !b1) return true;
-    const A0 = this.mapPoint3D(panelA, a0);
-    const A1 = this.mapPoint3D(panelA, a1);
-    const B0 = this.mapPoint3D(panelB, b0);
-    const B1 = this.mapPoint3D(panelB, b1);
-    const d3 = (u: { x: number; y: number; z: number }, v: { x: number; y: number; z: number }) =>
-      Math.hypot(u.x - v.x, u.y - v.y, u.z - v.z);
-    const dDirect = d3(A0, B0) + d3(A1, B1);
-    const dReversed = d3(A0, B1) + d3(A1, B0);
-    return dReversed <= dDirect;
+    if (panelA === panelB && Math.max(...runA, ...runB) < panelA.points.length) return true;
+    // Points in between count too, because the ends of a long row can be close together, as around an armhole.
+    const onBody = (panel: PatternPanel, run: number[]) => alongRun(bodyPiece(panel), run).map((p) => this.mapPoint3D(panel, p));
+    const [a, b] = [onBody(panelA, runA), onBody(panelB, runB)];
+    const apart = (from: typeof a, to: typeof b) =>
+      from.reduce((sum, p, i) => sum + Math.hypot(p.x - to[i]!.x, p.y - to[i]!.y, p.z - to[i]!.z), 0);
+    return apart(a, [...b].reverse()) <= apart(a, b);
   }
 
-  private commitPendingSeams(
-    panelAId: string,
-    edgesA: number[],
-    panelBId: string,
-    edgesB: number[],
-  ): void {
+  /** Sew two rows of edges together as one seam, or undo that seam if they are already sewn. */
+  private commitPendingSeams(panelAId: string, runA: number[], panelBId: string, runB: number[]): void {
     const panelA = this.findPanel(panelAId);
     const panelB = this.findPanel(panelBId);
-    if (!panelA || !panelB || edgesA.length === 0 || edgesB.length === 0) return;
+    if (!panelA || !panelB || runA.length === 0 || runB.length === 0) return;
 
-    // Pair 1-to-1 up to the shorter list so mismatched counts never double-stitch a single edge
-    const count = Math.min(edgesA.length, edgesB.length);
-    const pairs = Array.from({ length: count }, (_, k) => {
-      const edgeA = edgesA[k]!;
-      const edgeB = edgesB[k]!;
-      return { edgeA, edgeB, existing: this.findSeamForEdgePair(panelAId, edgeA, panelBId, edgeB) };
-    });
-    for (const { edgeA, edgeB, existing } of pairs) {
-      if (existing) {
-        this.seams = this.seams.filter((seam) => seam !== existing);
-      } else if (!this.findSeamForEdgePair(panelAId, edgeA, panelBId, edgeB)) {
-        this.seams.push({
-          id: makeId('seam'),
-          panelA: panelAId,
-          edgeA,
-          panelB: panelBId,
-          edgeB,
-          reversed: this.autoSeamReversed(panelA, edgeA, panelB, edgeB),
-        });
-      }
+    const existing = this.findSeam(panelAId, runA, panelBId, runB);
+    if (existing) {
+      this.seams = this.seams.filter((seam) => seam !== existing);
+    } else {
+      // The new seam takes the place of seams between parts of the same rows.
+      const within = (id: string, first: number, count: number | undefined, panel: PatternPanel, run: number[]) =>
+        id === panel.id && edgeRun(panel, first, count).every((edge) => run.includes(edge));
+      this.seams = this.seams.filter(
+        (s) =>
+          !(within(s.panelA, s.edgeA, s.countA, panelA, runA) && within(s.panelB, s.edgeB, s.countB, panelB, runB)) &&
+          !(within(s.panelA, s.edgeA, s.countA, panelB, runB) && within(s.panelB, s.edgeB, s.countB, panelA, runA)),
+      );
+      const seam: Seam = {
+        id: makeId('seam'),
+        panelA: panelAId,
+        edgeA: runA[0]!,
+        panelB: panelBId,
+        edgeB: runB[0]!,
+        reversed: this.autoSeamReversed(panelA, runA, panelB, runB),
+      };
+      if (runA.length > 1) seam.countA = runA.length;
+      if (runB.length > 1) seam.countB = runB.length;
+      this.seams.push(seam);
     }
 
     // A piece that is now sewn to itself starts rolled up, so what lies on it has to follow.
@@ -4881,6 +4932,11 @@ export class PatternEditor2D {
     this.pendingSeamB = null;
     this.emitChange(true);
     this.requestRender();
+  }
+
+  private pickedLength(side: { panelId: string; edges: number[] } | null): number {
+    const panel = side && this.findPanel(side.panelId);
+    return panel ? side.edges.reduce((sum, edge) => sum + this.edgeLength(panel, edge), 0) : 0;
   }
 
   /** Whether the selected piece starts as a tube, where its sides are sewn together. */
@@ -4898,11 +4954,7 @@ export class PatternEditor2D {
   private pickedSeams(): Seam[] {
     const picked = this.pendingSeam;
     if (this.tool !== 'seam' || !picked || this.pendingSeamB) return [];
-    return this.seams.filter(
-      (seam) =>
-        (seam.panelA === picked.panelId && picked.edges.includes(seam.edgeA)) ||
-        (seam.panelB === picked.panelId && picked.edges.includes(seam.edgeB)),
-    );
+    return this.seamsOn(picked.panelId, picked.edges);
   }
 
   public reversePickedSeams(): void {
@@ -4923,9 +4975,7 @@ export class PatternEditor2D {
   private canSewWithin(panelId: string, edge: number): boolean {
     const [picked, ...more] = this.pendingSeam?.edges ?? [];
     if (picked === undefined || more.length > 0) return false;
-    const isSewn = (e: number) =>
-      this.seams.some((s) => (s.panelA === panelId && s.edgeA === e) || (s.panelB === panelId && s.edgeB === e));
-    return !!this.findSeamForEdgePair(panelId, picked, panelId, edge) || (!isSewn(picked) && !isSewn(edge));
+    return !!this.findSeam(panelId, [picked], panelId, [edge]) || this.seamsOn(panelId, [picked, edge]).length === 0;
   }
 
   private handleSeamClick(position: ScreenPoint, shiftKey: boolean): void {
@@ -4948,67 +4998,48 @@ export class PatternEditor2D {
       return;
     }
 
-    // Clicking on Panel A
-    if (this.pendingSeam.panelId === hit.panelId) {
-      if (multi) {
-        const idx = this.pendingSeam.edges.indexOf(hit.edgeIndex);
-        if (idx >= 0) {
-          this.pendingSeam.edges.splice(idx, 1);
-          if (this.pendingSeam.edges.length === 0) {
-            this.pendingSeam = null;
-            this.pendingSeamB = null;
-          }
-        } else {
-          this.pendingSeam.edges.push(hit.edgeIndex);
-        }
-      } else if (
-        this.pendingSeam.edges.length === 1 &&
-        this.pendingSeam.edges[0] === hit.edgeIndex
-      ) {
-        this.pendingSeam = null;
-        this.pendingSeamB = null;
-      } else if (this.canSewWithin(hit.panelId, hit.edgeIndex)) {
-        this.commitPendingSeams(hit.panelId, this.pendingSeam.edges, hit.panelId, [hit.edgeIndex]);
-        return;
-      } else {
-        this.pendingSeam = { panelId: hit.panelId, edges: [hit.edgeIndex] };
-        this.pendingSeamB = null;
-      }
-      this.requestRender();
-      return;
-    }
-
-    // Clicking on Panel B
     if (multi) {
-      if (!this.pendingSeamB || this.pendingSeamB.panelId !== hit.panelId) {
-        this.pendingSeamB = { panelId: hit.panelId, edges: [hit.edgeIndex] };
-      } else {
-        const idx = this.pendingSeamB.edges.indexOf(hit.edgeIndex);
-        if (idx >= 0) {
-          this.pendingSeamB.edges.splice(idx, 1);
-          if (this.pendingSeamB.edges.length === 0) this.pendingSeamB = null;
-        } else {
-          this.pendingSeamB.edges.push(hit.edgeIndex);
-        }
-      }
+      this.pickAnother(hit.panelId, hit.edgeIndex);
       this.requestRender();
       return;
     }
 
-    // Non-shift click on Panel B commits all selected A edges to B edges (including any Shift-selected B edges)
-    const edgesB =
-      this.pendingSeamB && this.pendingSeamB.panelId === hit.panelId
-        ? this.pendingSeamB.edges.includes(hit.edgeIndex)
-          ? [...this.pendingSeamB.edges]
-          : [...this.pendingSeamB.edges, hit.edgeIndex]
-        : [hit.edgeIndex];
+    const [a, b] = [this.pendingSeam, this.pendingSeamB];
+    const panel = this.findPanel(hit.panelId)!;
+    // A tap that is not for choosing several edges finishes the seam.
+    if (b?.panelId === hit.panelId && !(a.panelId === hit.panelId && a.edges.includes(hit.edgeIndex))) {
+      const runB = b.edges.includes(hit.edgeIndex) ? b.edges : (changeRun(panel, b.edges, hit.edgeIndex) ?? [hit.edgeIndex]);
+      this.commitPendingSeams(a.panelId, a.edges, b.panelId, runB);
+      return;
+    }
+    if (a.panelId !== hit.panelId || this.canSewWithin(hit.panelId, hit.edgeIndex)) {
+      this.commitPendingSeams(a.panelId, a.edges, hit.panelId, [hit.edgeIndex]);
+      return;
+    }
+    const again = a.edges.length === 1 && a.edges[0] === hit.edgeIndex;
+    this.pendingSeam = again ? null : { panelId: hit.panelId, edges: [hit.edgeIndex] };
+    this.pendingSeamB = null;
+    this.requestRender();
+  }
 
-    this.commitPendingSeams(
-      this.pendingSeam.panelId,
-      this.pendingSeam.edges,
-      hit.panelId,
-      edgesB,
-    );
+  /**
+   * Choose one more edge, or no longer choose it. Each side is a row of connected edges, so an edge that is not
+   * connected to the first side starts the second one, also on the same piece.
+   */
+  private pickAnother(panelId: string, edge: number): void {
+    const panel = this.findPanel(panelId);
+    const [a, b] = [this.pendingSeam, this.pendingSeamB];
+    if (!panel || !a) return;
+    const onA = a.panelId === panelId;
+    const onB = b?.panelId === panelId;
+    const inA = onA && a.edges.includes(edge);
+    const runB = onB && !inA ? changeRun(panel, b.edges, edge) : null;
+    const runA = onA && !runB ? changeRun(panel, a.edges, edge) : null;
+    if (runB) this.pendingSeamB = runB.length > 0 ? { panelId, edges: runB } : null;
+    else if (runA && !(onB && b.edges.includes(edge))) {
+      this.pendingSeam = runA.length > 0 ? { panelId, edges: runA } : b;
+      if (runA.length === 0) this.pendingSeamB = null;
+    } else if (!inA && !(onB && b.edges.includes(edge))) this.pendingSeamB = { panelId, edges: [edge] };
   }
 
   private handlePointerMove = (event: PointerEvent): void => {
@@ -5510,40 +5541,11 @@ export class PatternEditor2D {
     b.inHandle = { x: roundCm(-dx / 3 + nx * bow), y: roundCm(-dy / 3 + ny * bow) };
   }
 
-  /**
-   * Renumber seams and pins after points were added to or removed from `panel`, which had `oldCount`
-   * points. A linked twin has the same edges in mirrored order, so its seams follow along.
-   */
-  private remapEdges(
-    panel: PatternPanel,
-    oldCount: number,
-    map: (edge: number) => number | null,
-  ): void {
-    const twinId = findTwin(this.panels, panel)?.id;
-    const remap = (panelId: string, edge: number): number | null => {
-      if (panelId === panel.id) return map(edge);
-      if (panelId !== twinId) return edge;
-      const mapped = map(mirrorEdge(edge, oldCount));
-      return mapped === null ? null : mirrorEdge(mapped, panel.points.length);
-    };
-    this.seams = this.seams.filter((seam) => {
-      const edgeA = remap(seam.panelA, seam.edgeA);
-      const edgeB = remap(seam.panelB, seam.edgeB);
-      if (edgeA === null || edgeB === null) return false;
-      seam.edgeA = edgeA;
-      seam.edgeB = edgeB;
-      return true;
-    });
-    if (panel.pinnedEdges) {
-      panel.pinnedEdges = panel.pinnedEdges.map(map).filter((edge) => edge !== null);
-    }
-  }
-
   private deletePoint(panel: PatternPanel, pointIndex: number): boolean {
     const place = placeOf(panel, pointIndex);
     if (!place || place.points.length <= minPoints(place) || !this.canChangePoints(panel, pointIndex)) return false;
     const { points, index } = place;
-    const count = panel.points.length;
+    const old = rememberPoints(panel);
     // The edge from this point goes, or the one to it if this is the end of an open line.
     const removed = edgeEnd(panel, pointIndex) === null ? pointIndex - 1 : pointIndex;
     const before = modIndex(index - 1, points.length);
@@ -5557,73 +5559,21 @@ export class PatternEditor2D {
       delete points.at(-1)!.outHandle;
     }
 
-    // Drop seams on the removed edge, shift higher edge indices down
-    this.remapEdges(panel, count, (edge) => (edge === removed ? null : edge > pointIndex ? edge - 1 : edge));
+    // Take the removed edge out of its seams, shift higher edge indices down
+    this.seams = remapEdges({ panels: this.panels, seams: this.seams }, panel, old, (edge) => (edge === removed ? [] : [edge > pointIndex ? edge - 1 : edge]));
     if (this.pendingSeam && this.pendingSeam.panelId === panel.id) {
       this.pendingSeam = null;
     }
     return true;
   }
 
-  private insertPointOnEdge(
-    panel: PatternPanel,
-    edgeIndex: number,
-    t: number,
-  ): boolean {
-    const count = panel.points.length;
-    const place = placeOf(panel, edgeIndex);
-    const clampedT = clamp(t, 0.001, 0.999);
-    const segment = this.segment(panel, edgeIndex);
-    const [a, b] = this.edgeEnds(panel, edgeIndex) ?? [];
-    if (!place || !a || !b || !this.canChangePoints(panel, edgeIndex)) return false;
-
-    const split = cubicPoint(segment, clampedT);
-    const newPoint: PatternPoint = {
-      x: split.x - panel.canvasOffset.x,
-      y: split.y - panel.canvasOffset.y,
-    };
-
-    if (a.edge) {
-      [a.edge, newPoint.edge] = splitMarks(a.edge, fractionAt(edgePath(panel.points, edgeIndex), clampedT));
-    }
-
-    if (segment.curved) {
-      const q0 = lerpVec(segment.p0, segment.p1, clampedT);
-      const q1 = lerpVec(segment.p1, segment.p2, clampedT);
-      const q2 = lerpVec(segment.p2, segment.p3, clampedT);
-      const r0 = lerpVec(q0, q1, clampedT);
-      const r1 = lerpVec(q1, q2, clampedT);
-      const middle = lerpVec(r0, r1, clampedT);
-
-      newPoint.x = middle.x - panel.canvasOffset.x;
-      newPoint.y = middle.y - panel.canvasOffset.y;
-      a.outHandle = {
-        x: q0.x - segment.p0.x,
-        y: q0.y - segment.p0.y,
-      };
-      b.inHandle = {
-        x: q2.x - segment.p3.x,
-        y: q2.y - segment.p3.y,
-      };
-      newPoint.inHandle = {
-        x: r0.x - middle.x,
-        y: r0.y - middle.y,
-      };
-      newPoint.outHandle = {
-        x: r1.x - middle.x,
-        y: r1.y - middle.y,
-      };
-      newPoint.handleType = 'smooth';
-      releaseSymmetric(a);
-      releaseSymmetric(b);
-    }
-
-    const insertAt = edgeIndex + 1;
-    place.points.splice(place.index + 1, 0, newPoint);
-
-    this.remapEdges(panel, count, (edge) => (edge >= insertAt ? edge + 1 : edge));
-    if (this.pendingSeam && this.pendingSeam.panelId === panel.id) {
+  private insertPointOnEdge(panel: PatternPanel, edgeIndex: number, t: number): boolean {
+    const seams = this.canChangePoints(panel, edgeIndex) ? insertPoint({ panels: this.panels, seams: this.seams }, panel, edgeIndex, t) : null;
+    if (!seams) return false;
+    this.seams = seams;
+    if (this.pendingSeam?.panelId === panel.id || this.pendingSeamB?.panelId === panel.id) {
       this.pendingSeam = null;
+      this.pendingSeamB = null;
     }
     return true;
   }

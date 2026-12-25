@@ -1,4 +1,4 @@
-// Changed from upstream Atelier 3D: pillow; the list of presets.
+// Changed from upstream Atelier 3D: pillow, top with sleeves, shirt and skirt; the list of presets.
 // Built-in 2D pattern presets for Atelier 3D.
 //
 // All pattern coordinates are centimetres in a y-up drafting space.  The
@@ -13,6 +13,9 @@ import type {
   Seam,
   Vec2,
 } from '../types';
+import { BUTTON_SIZE, HOLE_EXTRA } from './closures';
+import type { MarkKind } from './marks';
+import { armPlacement, type Arm } from './onArm';
 
 const DEFAULT_FABRIC_ID = 'cotton-poplin';
 const DRESS_FORM_CURVATURE = 0.16;
@@ -300,6 +303,184 @@ export function createPillow(): { panels: PatternPanel[]; seams: Seam[] } {
   return { panels, seams };
 }
 
+/** The left arm of the standard female body, which the sleeves are placed around. */
+export const STANDARD_ARM: Arm = [[0.1637, 0.3059, -0.0321], [0.3298, 0.1246, -0.028], [0.4454, -0.0022, 0.1142]];
+
+/**
+ * A sleeve, sewn to itself under the arm. Edges: 0 hem, 1 underarm seam, 2 cap up to the shoulder, 3 cap down from it,
+ * 4 underarm seam.
+ */
+function sleeve(side: 'left' | 'right', length: number, hemHalfWidth: number, tableX: number): PatternPanel {
+  const panel: PatternPanel = {
+    id: `${side}-sleeve`,
+    name: side === 'left' ? 'Left Sleeve' : 'Right Sleeve',
+    points: [
+      pt(-hemHalfWidth, 10 - length),
+      pt(hemHalfWidth, 10 - length),
+      pt(16, 0, v(-6, 1)),
+      pt(0, 10, v(-7, 0), v(7, 0)),
+      pt(-16, 0, undefined, v(6, 1)),
+    ],
+    fabricId: DEFAULT_FABRIC_ID,
+    canvasOffset: { x: tableX, y: 20 },
+    placement: makePlacement('front', 0, 0),
+  };
+  const arm = STANDARD_ARM.map(([x, y, z]) => [side === 'left' ? x : -x, y, z]) as unknown as Arm;
+  panel.placement = armPlacement(panel, `${side}-arm`, arm);
+  return panel;
+}
+
+/** Joins edge `edgeA` of one piece to `edgeB` of another that runs the other way, as edges side by side on a body do. */
+function sew(panelA: string, edgeA: number, panelB: string, edgeB: number): Seam {
+  return { id: `seam-${panelA}-${edgeA}`, panelA, edgeA, panelB, edgeB, reversed: true };
+}
+
+/** The back of a garment with sleeves, for a bust of 88 cm with 10 cm of ease. Edges are numbered as in the dress. */
+function sleevedBack(tableX: number): PatternPanel {
+  return {
+    id: 'back',
+    name: 'Back',
+    points: [
+      pt(-25.5, -15),
+      pt(25.5, -15),
+      pt(24.5, 20, v(-5, 0.5)),
+      pt(18, 36, undefined, v(-1.5, -8)),
+      pt(8, 39.5, v(-2, -2)),
+      pt(0, 37, v(-4, 0), v(4, 0)),
+      pt(-8, 39.5, undefined, v(2, -2)),
+      pt(-18, 36, v(1.5, -8)),
+      pt(-24.5, 20, undefined, v(5, 0.5)),
+    ],
+    fabricId: DEFAULT_FABRIC_ID,
+    canvasOffset: { x: tableX, y: 0 },
+    placement: makePlacement('back', -0.145, Math.PI),
+  };
+}
+
+/** A top with long sleeves. Each sleeve is one piece that is sewn to itself and placed around an arm. */
+export function createSleevedTop(): { panels: PatternPanel[]; seams: Seam[] } {
+  const back = sleevedBack(60);
+  const front: PatternPanel = {
+    ...back,
+    id: 'front',
+    name: 'Front',
+    points: back.points.map((p, i) => {
+      if (i === 4) return { ...p, outHandle: v(-1, -5) };
+      if (i === 5) return { ...p, y: 31 };
+      return i === 6 ? { ...p, inHandle: v(1, -5) } : p;
+    }),
+    canvasOffset: { x: 0, y: 0 },
+    placement: makePlacement('front', 0.145, 0),
+  };
+  return {
+    panels: [front, back, sleeve('left', 51, 11, 115), sleeve('right', 51, 11, -55)],
+    seams: [
+      sew('front', 1, 'back', 8),
+      sew('front', 8, 'back', 1),
+      sew('front', 3, 'back', 6),
+      sew('front', 6, 'back', 3),
+      sew('left-sleeve', 1, 'left-sleeve', 4),
+      sew('left-sleeve', 2, 'back', 7),
+      sew('left-sleeve', 3, 'front', 2),
+      sew('right-sleeve', 1, 'right-sleeve', 4),
+      sew('right-sleeve', 2, 'front', 7),
+      sew('right-sleeve', 3, 'back', 2),
+    ],
+  };
+}
+
+/** A shirt with short sleeves. Its fronts overlap at the centre, where the right one buttons over the left one. */
+export function createButtonShirt(): { panels: PatternPanel[]; seams: Seam[] } {
+  /** How far each front reaches past the centre. */
+  const overlap = 2;
+  const buttonHeights = [30.5, 22, 13.5, 5, -3.5];
+  const left: PatternPanel = {
+    id: 'left-front',
+    name: 'Left Front',
+    // Edges: 0 hem, 1 side, 2 armhole, 3 shoulder, 4 neckline, 5 front edge.
+    points: [
+      pt(-overlap, -15),
+      pt(25.5, -15),
+      pt(24.5, 20, v(-5, 0.5)),
+      pt(18, 36, undefined, v(-1.5, -8)),
+      pt(8, 39.5, v(-1, -5)),
+      pt(-overlap, 32, undefined, v(5, 0)),
+    ],
+    buttons: buttonHeights.map((y, i) => ({ id: `button-${i}`, kind: 'button', at: pt(0, y), size: BUTTON_SIZE, hole: `hole-${i}` })),
+    fabricId: DEFAULT_FABRIC_ID,
+    canvasOffset: { x: 14, y: 0 },
+    placement: makePlacement('front', 0.145, 0),
+  };
+  const right: PatternPanel = {
+    ...left,
+    id: 'right-front',
+    name: 'Right Front',
+    // Edges: 0 hem, 1 front edge, 2 neckline, 3 shoulder, 4 armhole, 5 side.
+    points: [
+      pt(-25.5, -15),
+      pt(overlap, -15),
+      pt(overlap, 32, v(-5, 0)),
+      pt(-8, 39.5, undefined, v(1, -5)),
+      pt(-18, 36, v(1.5, -8)),
+      pt(-24.5, 20, undefined, v(5, 0.5)),
+    ],
+    buttons: buttonHeights.map((y, i) => ({ id: `hole-${i}`, kind: 'hole', at: pt(0, y), size: BUTTON_SIZE + HOLE_EXTRA })),
+    canvasOffset: { x: 0, y: 0 },
+  };
+  return {
+    panels: [left, right, sleevedBack(80), sleeve('left', 26, 15, 135), sleeve('right', 26, 15, -55)],
+    seams: [
+      sew('left-front', 1, 'back', 8),
+      sew('left-front', 3, 'back', 6),
+      sew('right-front', 5, 'back', 1),
+      sew('right-front', 3, 'back', 3),
+      sew('left-sleeve', 1, 'left-sleeve', 4),
+      sew('left-sleeve', 2, 'back', 7),
+      sew('left-sleeve', 3, 'left-front', 2),
+      sew('right-sleeve', 1, 'right-sleeve', 4),
+      sew('right-sleeve', 2, 'right-front', 4),
+      sew('right-sleeve', 3, 'back', 2),
+    ],
+  };
+}
+
+/** A skirt for a waist of 68 cm and hips of 96 cm, with two darts in each piece and a zipper in the left side. */
+export function createDartedSkirt(): { panels: PatternPanel[]; seams: Seam[] } {
+  const skirt = (id: string, name: string, dartLength: number, tableX: number, placement: PanelPlacement): PatternPanel => {
+    const dart = (at: number) => ({ at, width: 3, tip: v(0, -dartLength) });
+    const waist = pt(20.5, 6);
+    waist.edge = { darts: [dart(0.28), dart(0.72)] };
+    return {
+      id,
+      name,
+      // Edges: 0 hem, 1 side below the hip, 2 side above it, 3 waist, 4 and 5 the other side.
+      points: [
+        pt(-28, -50),
+        pt(28, -50),
+        pt(25, -14, v(0, 6)),
+        { ...waist, inHandle: v(1.5, -8) },
+        pt(-20.5, 6, v(-1.5, -8)),
+        pt(-25, -14, undefined, v(0, 6)),
+      ],
+      fabricId: DEFAULT_FABRIC_ID,
+      canvasOffset: { x: tableX, y: 0 },
+      placement,
+    };
+  };
+  return {
+    panels: [
+      skirt('front-skirt', 'Skirt Front', 9, 0, makePlacement('front', 0.145, 0)),
+      skirt('back-skirt', 'Skirt Back', 12, 65, makePlacement('back', -0.145, Math.PI)),
+    ],
+    seams: [
+      sew('front-skirt', 1, 'back-skirt', 5),
+      { ...sew('front-skirt', 2, 'back-skirt', 4), zip: { from: 'end', opening: 1 } },
+      sew('front-skirt', 4, 'back-skirt', 2),
+      sew('front-skirt', 5, 'back-skirt', 1),
+    ],
+  };
+}
+
 export interface Preset {
   /** Also the name of its 3D picture, public/presets/<id>.webp, which scripts/preset_pictures.mjs makes. */
   id: string;
@@ -309,11 +490,16 @@ export interface Preset {
   pressure?: number;
   /** Start without the mannequin, for things that are not worn. */
   hideBody?: boolean;
+  /** Marks to switch on when it is opened, because they are what it shows. */
+  marks?: readonly MarkKind[];
 }
 
 /** The presets of the library, in the order it shows them. A first visit opens the first one. */
 export const PRESETS: readonly Preset[] = [
   { id: 'dress', name: 'Bodice + A-Line Dress', create: createBodiceALineDress },
   { id: 'top', name: 'Classic Top', create: createSimpleTop },
+  { id: 'sleeved-top', name: 'Long-Sleeved Top', create: createSleevedTop },
+  { id: 'shirt', name: 'Shirt with Buttons', create: createButtonShirt },
+  { id: 'skirt', name: 'Skirt with Zipper and Darts', create: createDartedSkirt, marks: ['darts'] },
   { id: 'pillow', name: 'Pillow', create: createPillow, pressure: 10, hideBody: true },
 ];

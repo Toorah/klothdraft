@@ -1,5 +1,5 @@
 // Changed from upstream Atelier 3D: handleType in PatternPoint; seamLines in GarmentMeshData; mirrorId and mirrorTurn in PatternPanel; rotationX, rotationZ, moved, turn and shift in PanelPlacement; SheetReference with joined pages;
-// sewing marks (Dart, EdgeMarks) and grain; InnerLine; closures (ButtonMark, zip and open in Seam, buttons and closureLines in GarmentMeshData); pressure; unrolled in PatternPanel.
+// sewing marks (Dart, EdgeMarks) and grain; InnerLine; closures (ButtonMark, zip and open in Seam, buttons and closureLines in GarmentMeshData); pressure; countA and countB in Seam; unrolled in PatternPanel; wrap in PanelPlacement.
 // Shared domain contracts for Atelier 3D (OSS CLO 3D alternative powered by NeDO WebGPU)
 
 export interface Vec2 {
@@ -88,6 +88,20 @@ export interface PanelPlacement {
   shift?: Vec2;
   /** Where a piece around an arm follows its joints, from the top down. */
   bends?: ArmBend[];
+  /** On the halves of a cut piece: how the whole piece was wrapped, so that they start where it was. */
+  wrap?: Wrap;
+}
+
+/** How a piece is wrapped around the body; all in the outline as put on the body. */
+export interface Wrap {
+  /** Radius of the tube (m), 0 for a flat piece. */
+  radius: number;
+  /** Highest point (m). */
+  top: number;
+  /** The sides that are sewn together if the piece is rolled up (cm), else empty. */
+  sides: Vec2[][];
+  /** Id of the piece that was cut. */
+  whole?: string;
 }
 
 /** From height `at` on the body (m, before the piece is moved) a piece runs along `down`, at least `radius` (m) wide. */
@@ -120,7 +134,7 @@ export interface PatternPanel {
   grain?: number;
 }
 
-/** A seam connecting edge `edgeA` of `panelA` to edge `edgeB` of `panelB`. */
+/** A seam connecting edge `edgeA` of `panelA`, or several from there on, to edge `edgeB` of `panelB`. */
 export interface Seam {
   id: string;
   panelA: string;
@@ -128,7 +142,10 @@ export interface Seam {
   edgeA: number;
   panelB: string;
   edgeB: number;
-  /** Reverse direction along edgeB so seams don't twist. */
+  /** How many connected edges each side covers, starting with edgeA or edgeB; undefined is 1. See pattern/seamRuns.ts. */
+  countA?: number;
+  countB?: number;
+  /** Reverse direction along side B so seams don't twist. */
   reversed: boolean;
   /** The seam is a zipper: the end of edge A it opens from, and how much of it is undone when open (0 to 1). */
   zip?: { from: 'start' | 'end'; opening: number };
