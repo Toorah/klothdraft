@@ -4,6 +4,7 @@
 // is selected.
 import type { PlacementZone } from '../types';
 import type { PointType } from '../pattern/pointType';
+import type { CutProblem } from '../pattern/cutPiece';
 import type { MarkKind } from '../pattern/marks';
 import type { EditorContext, PatternEditor2D } from './PatternEditor2D';
 import { attachKeys } from './shortcuts';
@@ -44,6 +45,12 @@ const POINT_TYPES: ReadonlyArray<[PointType, string, string]> = [
   ['smooth', 'Smooth', 'Handles stay in one line, each with its own length'],
   ['symmetric', 'Symmetric', 'Handles stay in one line and equally long'],
 ];
+
+const CUT_PROBLEMS: Record<CutProblem, string> = {
+  ends: 'To cut the piece in two, both ends of the line have to be on its edge.',
+  path: 'Cannot cut the piece here: the line leaves it, crosses itself or cuts off almost nothing.',
+  blocked: 'Cannot cut the piece here: another line, a hole or a dart is in the way.',
+};
 
 const UNITS = { mm: 0.1, cm: 1, in: 2.54 } as const;
 type Unit = keyof typeof UNITS;
@@ -296,7 +303,7 @@ export class ActionBar {
     input.select();
   }
 
-  private renderSelection({ piece, point, edge, shape, mark, shownMarks, group, button, zip, editPoints }: EditorContext): void {
+  private renderSelection({ piece, point, edge, shape, openLine, mark, shownMarks, group, button, zip, editPoints }: EditorContext): void {
     const { editor, place } = this;
     const shown = (kind: MarkKind) => shownMarks.includes(kind);
     if (group !== null) {
@@ -388,6 +395,7 @@ export class ActionBar {
         if (zip) this.zipButtons(zip);
         this.edgeButtons(edge);
       }
+      if (openLine) this.cutButtons(openLine.problem);
       this.deleteLineButton();
     } else if (edge) {
       const sewn = edge.sewn ? `${edge.sewn} cm with darts closed` : '';
@@ -493,6 +501,22 @@ export class ActionBar {
       asks: true,
       title: 'Make this edge follow a curve by tapping points along it',
     });
+  }
+
+  private cutButtons(problem: CutProblem | null): void {
+    const reason = problem ? CUT_PROBLEMS[problem] : undefined;
+    this.separator();
+    // Most lines are not meant to cut, so in the bar only say what is wrong with one that goes from edge to edge.
+    if (reason && (problem !== 'ends' || this.place === 'details')) this.text(reason, true);
+    this.button('Cut in two', () => this.editor.cutAlongLine(false), {
+      disabled: !!problem,
+      title: reason ?? 'Cut the piece along this line and leave the halves loose',
+    });
+    this.button('Cut and sew', () => this.editor.cutAlongLine(true), {
+      disabled: !!problem,
+      title: reason ?? 'Cut the piece along this line and sew the halves together there',
+    });
+    this.separator();
   }
 
   private curveButton({ curved }: { curved: boolean }): void {

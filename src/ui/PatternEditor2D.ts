@@ -4,7 +4,7 @@
 // reference sheet behind the pieces, sized with a reference line; rotating, scaling and choosing several pieces;
 // pieces made from outlines in the reference; point types that link the two curve handles;
 // edges turned into curves through sampled points; seam allowance, darts, notches and grainlines; lines, holes and darts inside pieces;
-// buttons, buttonholes and zippers; points only shown while they are edited; two edges of one piece can be sewn together, which rolls it up unless that is turned off; several connected edges sewn as one.
+// buttons, buttonholes and zippers; points only shown while they are edited; two edges of one piece can be sewn together, which rolls it up unless that is turned off; several connected edges sewn as one; cutting a piece in two.
 import type { ButtonMark, EdgeMarks, FabricPreset, InnerLine, PatternPanel, PatternPoint, PlacementZone, Seam, SheetReference, Vec2 } from '../types';
 import { allEdges, allPoints, edgeEnd, flipPoints, mapLines, minPoints, placeOf, setLines } from '../pattern/innerLines';
 import {
@@ -22,6 +22,7 @@ import { canSewShut, dartSize, dartTips, newDart, openHoles, resizeDart } from '
 import { placementRotation, rotate } from '../pattern/placement';
 import { alongRun, changeRun, edgeRun, mirrorRun, placeOnRun, runCorners, seamEdges } from '../pattern/seamRuns';
 import { insertPoint, remapEdges, rememberPoints } from '../pattern/editEdges';
+import { cutPiece, cutProblem, type CutProblem } from '../pattern/cutPiece';
 import { placeOnLines } from '../pattern/patch';
 import { findTwin, mirrorEdge, mirrorPoints, placeTwin, syncTwin } from '../pattern/mirrorLink';
 import { moveHandle, pointType, releaseSymmetric, setPointType, type PointType } from '../pattern/pointType';
@@ -101,6 +102,8 @@ export interface EditorContext {
   edge: { inner: boolean; curved: boolean; length: string; level: boolean; sewn: string | null; canMatch: boolean } | null;
   /** The picked edge is on this closed line. `blocked` if it should be cut out but is not clear of an edge or hole. */
   shape: { cut: InnerLine['cut'] | null; canSew: boolean; blocked: boolean; width: string; length: string } | null;
+  /** The picked edge is on this open line, and why that cannot cut the piece in two, if it cannot. */
+  openLine: { problem: CutProblem | null } | null;
   /** The picked notch or dart. `distance` is measured from the nearer end of its edge; `legs` are the sides of a dart. */
   mark: { kind: MarkRef['kind']; distance: string; width: string; legs: [string, string] } | null;
   shownMarks: MarkKind[];
@@ -316,6 +319,8 @@ const RULER_TOP = 24;
 const RULER_LEFT = 40;
 const HANDLE_HIT_RADIUS = 8;
 const VERTEX_HIT_RADIUS = 8;
+/** An end of an inner line this close to the outline goes onto it. */
+const LINE_STICK_RADIUS = 8;
 const EDGE_HIT_RADIUS = 12;
 /** Pens and fingers hide or miss small targets, so hit areas grow with the pointer. */
 const HIT_SCALE: Record<string, number> = { pen: 1.6, touch: 2.5 };
@@ -1000,6 +1005,8 @@ export class PatternEditor2D {
       panel.canvasOffset = { x: pivot.x + offset!.x, y: pivot.y + offset!.y };
       setGrain(panel, start.grain + angle);
       if (panel.placement.moved) panel.placement.turn = start.bodyTurn + angle;
+      // It no longer lies where it was in the piece it was cut from.
+      if (scale !== 1 || !panel.placement.moved) delete panel.placement.wrap;
 
       const twin = findTwin(this.panels, panel);
       if (!twin) continue;
@@ -1008,6 +1015,7 @@ export class PatternEditor2D {
       panel.mirrorTurn = start.mirrorTurn + (both ? 2 * angle : angle);
       twin.mirrorTurn = panel.mirrorTurn;
       if (both) continue;
+      if (scale !== 1) delete twin.placement.wrap;
       syncTwin(panel, twin);
       setButtons(twin, mapButtons(start.twinButtons, (points) => turnPoints(points, 0, scale)));
     }
@@ -1654,6 +1662,7 @@ export class PatternEditor2D {
             }
           : null,
       shape: this.shapeContext(),
+      openLine: this.openLineContext(),
       mark: this.markContext(),
       shownMarks: [...this.shownMarks],
       button: this.buttonContext(),
@@ -4152,7 +4161,8 @@ export class PatternEditor2D {
   /** The first point chooses the piece; points beside it end up on its outline. */
   private handleLineClick(position: ScreenPoint): void {
     if (this.draftPoints.length === 0) {
-      const hit = this.hitPanelAt(position.x, position.y);
+      const { x, y } = position;
+      const hit = this.hitPanelAt(x, y) ?? this.findPanel(this.nearestEdgeAt(x, y, this.reach(EDGE_HIT_RADIUS))?.panelId ?? '');
       if (!hit) return;
       this.selectPanel(hit.id);
     }
@@ -4167,19 +4177,25 @@ export class PatternEditor2D {
     const snap = this.snapDraft(position);
     let point: Vec2 = snap ?? this.screenToWorld(position.x, position.y);
     if (!snap?.onPoint) point = { x: roundCm(point.x), y: roundCm(point.y) };
-    if (!pointInPolygon(point, this.flattenPanel(panel))) {
-      const { x, y } = this.screenOf(point);
-      const edge = this.nearestEdgeInPanel({ ...panel, lines: undefined }, x, y, Infinity);
-      if (edge) point = cubicPoint(this.segment(panel, edge.edgeIndex), edge.t);
-    }
+    if (!pointInPolygon(point, this.flattenPanel(panel))) point = this.onOutline(panel, point) ?? point;
     if (this.draftPoints.some((p) => distance(p, point) < 0.05)) return;
     this.draftPoints.push({ x: point.x, y: point.y });
     this.requestRender();
   }
 
+  /** The nearest place on the outline of a piece, on the table, if there is one within `reach` pixels. */
+  private onOutline(panel: PatternPanel, point: Vec2, reach = Infinity): Vec2 | null {
+    const { x, y } = this.screenOf(point);
+    const edge = this.nearestEdgeInPanel({ ...panel, lines: undefined }, x, y, reach);
+    return edge && cubicPoint(this.segment(panel, edge.edgeIndex), edge.t);
+  }
+
   private finishInnerLine(closed: boolean): void {
     const panel = this.getSelectedPanel();
     if (!panel) return;
+    // An end close to the edge goes onto it, so that the line can cut the piece in two.
+    const last = this.draftPoints.length - 1;
+    if (!closed) this.draftPoints = this.draftPoints.map((p, i) => (0 < i && i < last ? p : this.onOutline(panel, p, this.reach(LINE_STICK_RADIUS)) ?? p));
     const { x, y } = panel.canvasOffset;
     const line: InnerLine = { points: this.draftPoints.map((p) => ({ x: p.x - x, y: p.y - y })) };
     if (closed) line.closed = true;
@@ -4215,15 +4231,43 @@ export class PatternEditor2D {
     return placeOf(panel, point)?.line?.cut !== 'dart';
   }
 
-  /** The closed line that the selected edge is on, and with symmetry on its mirror image. */
-  private pickedShapes(): InnerLine[] {
+  /** The line that the selected edge is on, and with symmetry on its mirror image. */
+  private pickedLines(): InnerLine[] {
     const panel = this.getSelectedPanel();
     const edge = this.pickedEdge();
     const place = panel && edge && placeOf(panel, edge.edgeIndex);
-    if (!panel || !place?.line?.closed) return [];
+    if (!panel || !place?.line) return [];
     const mirror = this.symmetryMode ? this.findMirrorEdgeIndex(panel, edge!.edgeIndex) : null;
     const other = mirror === null ? undefined : placeOf(panel, mirror)?.line;
     return other && other !== place.line && other.points.length === place.points.length ? [place.line, other] : [place.line];
+  }
+
+  /** The same, if it is closed. */
+  private pickedShapes(): InnerLine[] {
+    return this.pickedLines().filter((line) => line.closed);
+  }
+
+  private openLineContext(): EditorContext['openLine'] {
+    const [line] = this.pickedLines();
+    return line && !line.closed ? { problem: cutProblem(this.getSelectedPanel()!, line) } : null;
+  }
+
+  /** Cut the selected piece in two along the selected line, and with symmetry on along its mirror image too. */
+  public cutAlongLine(sew: boolean): void {
+    const id = this.selectedPanelId;
+    for (const line of this.pickedLines()) {
+      const panel = this.panels.find((p) => p.lines?.includes(line));
+      const cut = panel && cutPiece({ panels: this.panels, seams: this.seams }, panel, line, sew, makeId);
+      if (!cut) continue;
+      this.panels = cut.panels;
+      this.seams = cut.seams;
+    }
+    this.selectedPanelId = id;
+    this.selectedPointIndex = null;
+    this.selectedEdge = null;
+    this.hoverEdge = null;
+    this.emitChange(true);
+    this.requestRender();
   }
 
   private shapeContext(): EditorContext['shape'] {

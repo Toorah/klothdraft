@@ -5,7 +5,7 @@ import { edgePath } from './marks';
 /** Fabric that has to be left between a hole and the outline or another hole (cm). */
 export const HOLE_MARGIN = 0.5;
 
-export function linePolygon({ points }: InnerLine): Vec2[] {
+export function linePolygon({ points }: Pick<InnerLine, 'points'>): Vec2[] {
   return points.flatMap((_, i) => edgePath(points, i).points.slice(0, -1));
 }
 
@@ -18,7 +18,8 @@ export function inPolygon(p: Vec2, polygon: Vec2[]): boolean {
   return inside;
 }
 
-const side = (a: Vec2, b: Vec2, p: Vec2): number => (b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x);
+/** Above zero if `p` is on the left of the line from `a` to `b`. */
+export const side = (a: Vec2, b: Vec2, p: Vec2): number => (b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x);
 
 function gap(p: Vec2, a: Vec2, b: Vec2): number {
   const [dx, dy] = [b.x - a.x, b.y - a.y];
@@ -26,15 +27,16 @@ function gap(p: Vec2, a: Vec2, b: Vec2): number {
   return Math.hypot(p.x - a.x - t * dx, p.y - a.y - t * dy);
 }
 
-/** Whether the lines of two polygons cross or come closer than HOLE_MARGIN. */
-function touches(one: Vec2[], two: Vec2[]): boolean {
+/** Whether the lines of two polygons cross or come closer than `margin`. `open` if the first is a line with two ends. */
+export function touches(one: Vec2[], two: Vec2[], open = false, margin = HOLE_MARGIN): boolean {
   return one.some((a, i) => {
+    if (open && i === one.length - 1) return false;
     const b = one[(i + 1) % one.length]!;
     return two.some((c, j) => {
       const d = two[(j + 1) % two.length]!;
       return (
         (side(a, b, c) * side(a, b, d) < 0 && side(c, d, a) * side(c, d, b) < 0) ||
-        Math.min(gap(a, c, d), gap(c, a, b)) < HOLE_MARGIN
+        Math.min(gap(a, c, d), gap(c, a, b)) < margin
       );
     });
   });

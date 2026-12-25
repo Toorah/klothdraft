@@ -1,5 +1,5 @@
 // Changed from upstream Atelier 3D: reads the mirrorId and mirrorTurn of linked mirrored pieces; saves only the added fabrics a project uses;
-// reads the reference sheet and its joined pages, tilted placements and point types; sewing marks and grain; inner lines; closures; the autosave holds every open tab; pressure; unrolled pieces.
+// reads the reference sheet and its joined pages, tilted placements and point types; sewing marks and grain; inner lines; closures; the autosave holds every open tab; pressure; unrolled pieces; halves of a cut piece.
 // Local autosave persistence for Atelier 3D garment projects.
 //
 // The on-disk format is a plain GarmentProject with a top-level `version`
@@ -29,6 +29,7 @@ import type {
   Vec3,
   Dart,
   EdgeMarks,
+  Wrap,
 } from '../types';
 import { isBuiltInFabric } from '../fabric/presets';
 
@@ -163,6 +164,15 @@ function parseBend(value: unknown): ArmBend[] {
   return at === null || !down || radius === null ? [] : [{ at, down, radius }];
 }
 
+function parseWrap(value: unknown): Wrap | null {
+  if (!isRecord(value) || !Array.isArray(value.sides)) return null;
+  const radius = asFiniteNumber(value.radius);
+  const top = asFiniteNumber(value.top);
+  const sides = value.sides.map((side) => (Array.isArray(side) ? side.map(parseVec2) : []));
+  if (radius === null || top === null || !sides.every((side): side is Vec2[] => side.length > 1 && !side.includes(null))) return null;
+  return { radius, top, sides, ...(typeof value.whole === 'string' && { whole: value.whole }) };
+}
+
 function parsePlacement(value: unknown): PanelPlacement | null {
   if (!isRecord(value)) return null;
 
@@ -189,6 +199,8 @@ function parsePlacement(value: unknown): PanelPlacement | null {
   const shift = parseVec2(value.shift);
   if (shift) placement.shift = shift;
   if (Array.isArray(value.bends)) placement.bends = value.bends.flatMap(parseBend);
+  const wrap = parseWrap(value.wrap);
+  if (wrap) placement.wrap = wrap;
   return placement;
 }
 

@@ -1,5 +1,5 @@
 // Changed from upstream Atelier 3D: emits coloured seam lines and connectors; tilted placements;
-// darts are cut out and sewn shut; the mesh follows inner lines and leaves out holes; the print follows the grainline; stacked start layers; buttons and zippers; a piece sewn to itself starts rolled up, unless that is turned off; seams of several edges;
+// darts are cut out and sewn shut; the mesh follows inner lines and leaves out holes; the print follows the grainline; stacked start layers; buttons and zippers; a piece sewn to itself starts rolled up, unless that is turned off; seams of several edges; halves of a cut piece start where it was;
 // which way is out of a closed shape.
 // Pattern outline sampling, constrained Delaunay triangulation and garment
 // mesh assembly for the Atelier 3D solver.
@@ -11,7 +11,7 @@
 //     as [dm00, dm10, dm01, dm11] (matching ModelBuilder._build_geometry).
 
 import { fastenings, isJoinedAt, sliderAt } from './closures';
-import { dartSides, openHoles } from './holes';
+import { dartSides, openHoles, linePolygon } from './holes';
 import { allPoints, edgeEnd, placeOf } from './innerLines';
 import { aroundAxis, multiply, NO_ROTATION, placementRotation, rotate, turnBetween, type Mat3, type Triple } from './placement';
 import { curvePoint, edgeCurve, type EdgeCurve } from './curve';
@@ -28,6 +28,7 @@ import type {
   Seam,
   Vec2,
   Vec3,
+  Wrap,
 } from '../types';
 import { seamColorRgba8 } from './seamColors';
 
@@ -648,6 +649,7 @@ function halfWidthAt(sides: Vec2[][], y: number): number {
 
 /** Radius (m) that a piece starts wrapped with. `panel` is as put on the body, and reaches `maxAbsXm` to the side. */
 export function startRadius(panel: PatternPanel, seams: Seam[], maxAbsXm: number): number {
+  if (panel.placement.wrap && !panel.unrolled) return panel.placement.wrap.radius;
   if (tubeSides(panel, seams).length > 0) return tubeRadius(maxAbsXm);
   return wrappingRadius(panel.placement.curvature, maxAbsXm);
 }
@@ -689,11 +691,20 @@ function wrapAxis({ bends = [] }: PanelPlacement, radius: number, top: number): 
   };
 }
 
+/** How a piece, as put on the body, is wrapped at the start. */
+export function wrapOf(panel: PatternPanel, seams: Seam[], boundary = linePolygon(panel)): Wrap {
+  if (panel.placement.wrap && !panel.unrolled) return panel.placement.wrap;
+  return {
+    radius: startRadius(panel, seams, Math.max(...boundary.map((p) => Math.abs(p.x))) * 0.01),
+    top: Math.max(...boundary.map((p) => p.y)) * 0.01,
+    sides: tubeSides(panel, seams),
+  };
+}
+
 function make3DMapper(panel: PatternPanel, seams: Seam[], boundary: Vec2[]): (p: Vec2) => Vec3 {
   const { placement } = panel;
-  const radius = startRadius(panel, seams, Math.max(...boundary.map((p) => Math.abs(p.x))) * 0.01);
-  const sides = tubeSides(panel, seams);
-  const axisAt = wrapAxis(placement, radius, Math.max(...boundary.map((p) => p.y)) * 0.01);
+  const { radius, top, sides } = wrapOf(panel, seams, boundary);
+  const axisAt = wrapAxis(placement, radius, top);
   const rotation = placementRotation(placement);
 
   return (p: Vec2): Vec3 => {

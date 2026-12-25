@@ -2,7 +2,7 @@
 // two edges can be sewn to one.
 import type { PatternPanel, Seam, Vec2 } from '../types';
 import { allPoints, edgeEnd } from './innerLines';
-import { edgePath, fromSewn, pointOn, sewnDarts, sewnLength, type EdgePath } from './marks';
+import { edgePath, fromSewn, paramAt, pointOn, sewnDarts, sewnLength, type EdgePath } from './marks';
 import { mirrorEdge } from './mirrorLink';
 
 /** The edges of a row of `count` that starts with `first`. It goes on past the last point of a closed line, once around at most. */
@@ -68,10 +68,7 @@ export function placeOnRun(panel: PatternPanel, run: number[], share: number): {
   const path = pathOf(panel, edge);
   const darts = edge < panel.points.length ? sewnDarts(path, panel.points[edge]!.edge) : [];
   const at = fromSewn(darts, (share - corners[i]!) / (corners[i + 1]! - corners[i]! || 1));
-  const next = Math.max(1, path.at.findIndex((d) => d >= at * path.length - 1e-9));
-  const [before, after] = [path.at[next - 1]!, path.at[next]!];
-  const t = (next - 1 + (at * path.length - before) / (after - before || 1)) / (path.at.length - 1);
-  return { edge, at, t: Math.min(1, Math.max(0, t)) };
+  return { edge, at, t: paramAt(path, at) };
 }
 
 /** Points spread evenly along a row, its two ends included. */

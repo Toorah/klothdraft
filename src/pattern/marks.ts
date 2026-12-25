@@ -66,6 +66,14 @@ export function fractionAt({ at, length }: EdgePath, t: number): number {
   return length > 0 ? (at[i]! + (at[i + 1]! - at[i]!) * (position - i)) / length : 0;
 }
 
+/** The curve parameter at a fraction of the length; the opposite of `fractionAt`. */
+export function paramAt({ at, length }: EdgePath, fraction: number): number {
+  const target = clamp(fraction, 0, 1) * length;
+  const next = Math.max(1, at.findIndex((d) => d >= target - 1e-9));
+  const [before, after] = [at[next - 1]!, at[next]!];
+  return clamp((next - 1 + (target - before) / (after - before || 1)) / (at.length - 1), 0, 1);
+}
+
 export function nearestFraction({ points, at, length }: EdgePath, p: Vec2): number {
   let best = 0;
   let bestDistance = Infinity;

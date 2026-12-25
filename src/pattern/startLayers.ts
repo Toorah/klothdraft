@@ -1,6 +1,6 @@
 // Stacks pieces that lie on top of each other at their start positions, so that they start as separate layers.
 import { rotate, placementRotation, type Triple } from './placement';
-import type { PatternPanel } from '../types';
+import type { PanelPlacement, PatternPanel } from '../types';
 
 /** Gap between stacked pieces (m); a little more than the simulation keeps between layers. */
 const LAYER_GAP = 0.006;
@@ -63,6 +63,12 @@ export interface ButtonPair {
   hole: number;
 }
 
+/** Whether two pieces are parts of one that was cut, still where it was. They lie side by side, also when rolled up. */
+function isOneWhole({ placement: a }: PatternPanel, { placement: b }: PatternPanel): boolean {
+  const where = ({ position: { x, y, z }, rotationX = 0, rotationY, rotationZ = 0 }: PanelPlacement) => [x, y, z, rotationX, rotationY, rotationZ].join();
+  return !!a.wrap?.whole && a.wrap.whole === b.wrap?.whole && where(a) === where(b);
+}
+
 const holds = ({ start, end }: PlacedPiece, corner: number): boolean => corner >= start && corner < end;
 
 /** The pieces with each buttonhole after its button, so that it is stacked on top. */
@@ -87,6 +93,7 @@ export function separateStartLayers(positions: number[], placed: PlacedPiece[], 
   pieces.forEach((piece, i) => {
     const out = outward[i]!;
     const earlier = pieces.slice(0, i).filter((_, j) => {
+      if (isOneWhole(piece.panel, pieces[j]!.panel)) return false;
       const other = outward[j]!;
       return out[0] * other[0] + out[1] * other[1] + out[2] * other[2] > 0.5;
     });

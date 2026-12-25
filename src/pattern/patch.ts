@@ -51,9 +51,11 @@ export function placeOnLines(panels: PatternPanel[], seams: Seam[], id: string):
   const angle = Math.atan2(cross, dot);
   const [c, s] = [Math.cos(angle), Math.sin(angle)];
   const { placement } = base;
+  const { wrap } = placement;
   const reach = Math.max(...onBody.points.flatMap((_, i) => edgePath(onBody.points, i).points.map((p) => Math.abs(p.x))));
   patch.placement = {
     ...placement,
+    ...(wrap && { wrap: { ...wrap, whole: undefined } }),
     position: { ...placement.position },
     curvature: startRadius(onBody, seams, reach * 0.01),
     moved: true, // so that turning the piece in 2D does not turn it off the line
