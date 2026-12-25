@@ -4,6 +4,7 @@ export const CHANGES: ReadonlyArray<{ date: string; items: readonly string[] }> 
   {
     date: '2026-12-25',
     items: [
+      'Place on body has Left leg and Right leg, for trousers. A front and a back piece go in front of and behind the leg, and a leg cut in one piece goes around it.',
       'Cut a piece in two: draw a line across it from edge to edge with the Inner line tool, then choose Cut in two or Cut and sew. Existing seams stay sewn.',
       'Sew several connected edges as one seam, also to a different number of edges: turn on Several edges in the Sew tool. It works within one piece too.',
       'An edge that is split keeps its whole seam. Before, only the first part stayed sewn.',

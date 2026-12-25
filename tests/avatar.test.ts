@@ -125,6 +125,17 @@ describe.each(GENDERS)('%s body', (gender) => {
     const [shoulder] = wide.arms['left-arm'];
     for (let x = 0; x <= shoulder[0]; x += 0.01) expect(distanceAt(wide, [x, 0.2, 0])).toBeLessThan(0);
   });
+
+  it.each(['legCm', 'hipCm', 'heightCm'] as const)('has leg joints inside its legs with any %s', (key) => {
+    const { min, max } = measurementLimits(gender, key);
+    for (const value of [min, max]) {
+      const body = make(gender, { [key]: value });
+      const [thigh, knee, ankle] = body.legs['left-leg'];
+      expect(thigh[1] - body.floorY).toBeCloseTo(body.sizes.legCm / 100, 3);
+      for (const joint of [thigh, knee, ankle]) expect(distanceAt(body, joint)).toBeLessThan(-0.01);
+      expect(body.legs['right-leg'][1][0]).toBeCloseTo(-knee[0], 6);
+    }
+  });
 });
 
 it('has no small points on the chest that come through cloth', () => {

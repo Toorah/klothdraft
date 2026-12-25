@@ -18,6 +18,7 @@ import { MARK_KINDS, type MarkKind } from './pattern/marks';
 import { CM_PER_POINT } from './pattern/reference';
 import { closedShapes, MAX_PRESSURE } from './pattern/pressure';
 import { armPlacement, type Arm } from './pattern/onArm';
+import { legPlacement } from './pattern/onLeg';
 import { movePlacement, type Triple } from './pattern/placement';
 import { useLightSeamColors } from './pattern/seamColors';
 import { buildGarmentMesh } from './pattern/triangulate';
@@ -1447,10 +1448,12 @@ async function main(): Promise<void> {
       sel.placement = { zone: 'right', position: { x: -0.26, y, z: 0 }, rotationY: Math.PI / 2, curvature: 0.14 };
     } else if ((zone === 'left-arm' || zone === 'right-arm') && body) {
       sel.placement = armPlacement(sel, zone, body.arms[zone]);
+    } else if ((zone === 'left-leg' || zone === 'right-leg') && body) {
+      sel.placement = legPlacement(sel, zone, body.legs[zone], project);
     } else {
       sel.placement = { zone: 'front', position: { x: 0, y, z: 0.22 }, rotationY: 0, curvature: 0.18 };
     }
-    if (shift) sel.placement.shift = shift;
+    if (shift) sel.placement.shift ??= shift;
     syncUI();
     scheduleAutosave();
     rebuildSimulation(false);

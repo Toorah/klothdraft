@@ -1,5 +1,5 @@
-// Puts a piece around an arm of the mannequin, for sleeves.
-import type { ArmBend, PanelPlacement, PatternPanel } from '../types';
+// Puts a piece around an arm of the mannequin, for sleeves; onLeg.ts uses the same for legs.
+import type { ArmBend, PanelPlacement, PatternPanel, PlacementZone, Vec2 } from '../types';
 import { edgePath } from './marks';
 import { movePlacement, type Mat3, type Triple } from './placement';
 import { tubeRadius } from './triangulate';
@@ -17,19 +17,38 @@ const unit = (a: Triple): Triple => along([0, 0, 0], a, 1 / (Math.hypot(...a) ||
 const HAND: Triple = [0.03, -0.095, 0.115];
 const HAND_RADIUS = 0.085;
 
+/** The outline of a piece as it is put on the body, as points along its edges (cm). */
+export function outlinePoints(panel: PatternPanel): Vec2[] {
+  const outline = bodyOutline(panel);
+  return outline.flatMap((_, i) => edgePath(outline, i).points);
+}
+
 /**
  * The placement of a piece with its top at the shoulder and its middle on the outside, so that its sides meet under the
  * arm. It follows the elbow and the wrist; a straight sleeve would leave the forearm and the hand outside.
  */
 export function armPlacement(panel: PatternPanel, zone: 'left-arm' | 'right-arm', arm: Arm): PanelPlacement {
-  const outline = bodyOutline(panel);
-  const points = outline.flatMap((_, i) => edgePath(outline, i).points);
-  const top = Math.max(...points.map((p) => p.y)) * 0.01;
+  const outward = zone === 'left-arm' ? 1 : -1;
+  const top = Math.max(...outlinePoints(panel).map((p) => p.y)) * 0.01;
+  return aroundLimb(panel, zone, arm, top, { towards: [outward * HAND[0], HAND[1], HAND[2]], radius: HAND_RADIUS });
+}
+
+/**
+ * Puts height `level` (m) of a piece at the first joint of an arm or a leg, with its middle on the outside. It follows
+ * the second joint, and from the third one it goes along `end`, if given.
+ */
+export function aroundLimb(
+  panel: PatternPanel,
+  zone: PlacementZone,
+  [first, second, third]: readonly [Triple, Triple, Triple],
+  level: number,
+  end?: { towards: Triple; radius: number },
+): PanelPlacement {
+  const points = outlinePoints(panel);
   const radius = tubeRadius(Math.max(...points.map((p) => Math.abs(p.x))) * 0.01);
 
-  const [shoulder, elbow, wrist] = arm;
-  const outward = zone === 'left-arm' ? 1 : -1;
-  const up = unit(sub(shoulder, elbow));
+  const outward = zone.startsWith('left') ? 1 : -1;
+  const up = unit(sub(first, second));
   const side: Triple = [outward, 0, 0];
   const out = unit(along(side, up, -dot(side, up)));
   const across: Triple = [up[1] * out[2] - up[2] * out[1], up[2] * out[0] - up[0] * out[2], up[0] * out[1] - up[1] * out[0]];
@@ -39,15 +58,13 @@ export function armPlacement(panel: PatternPanel, zone: 'left-arm' | 'right-arm'
     const d = unit(towards);
     return { at, down: { x: dot(d, across), y: dot(d, up), z: dot(d, out) }, radius: least };
   };
-  const elbowAt = top - Math.hypot(...sub(shoulder, elbow));
-  const wristAt = elbowAt - Math.hypot(...sub(elbow, wrist));
-  const bends = [
-    bend(elbowAt, sub(wrist, elbow), 0),
-    bend(wristAt, [outward * HAND[0], HAND[1], HAND[2]], HAND_RADIUS),
-  ];
+  const secondAt = level - Math.hypot(...sub(first, second));
+  const thirdAt = secondAt - Math.hypot(...sub(second, third));
+  const bends = [bend(secondAt, sub(third, second), 0)];
+  if (end) bends.push(bend(thirdAt, end.towards, end.radius));
 
   const { shift } = panel.placement;
   const flat: PanelPlacement = { zone, position: { x: 0, y: 0, z: 0 }, rotationY: 0, curvature: radius, bends, ...(shift && { shift }) };
-  const offset = along(along(shoulder, out, radius), up, -top);
+  const offset = along(along(first, out, radius), up, -level);
   return movePlacement(flat, { rotation, pivot: [0, 0, 0], offset });
 }
