@@ -1,5 +1,5 @@
 // Changed from upstream Atelier 3D: handleType in PatternPoint; seamLines in GarmentMeshData; mirrorId and mirrorTurn in PatternPanel; rotationX, rotationZ, moved, turn and shift in PanelPlacement; SheetReference with joined pages;
-// sewing marks (Dart, EdgeMarks) and grain; InnerLine; closures (ButtonMark, zip and open in Seam, buttons and closureLines in GarmentMeshData); pressure.
+// sewing marks (Dart, EdgeMarks) and grain; InnerLine; closures (ButtonMark, zip and open in Seam, buttons and closureLines in GarmentMeshData); pressure; unrolled in PatternPanel.
 // Shared domain contracts for Atelier 3D (OSS CLO 3D alternative powered by NeDO WebGPU)
 
 export interface Vec2 {
@@ -108,6 +108,8 @@ export interface PatternPanel {
   /** 2D canvas offset (cm) so panels don't overlap on the 2D drafting table. */
   canvasOffset: Vec2;
   placement: PanelPlacement;
+  /** Starts open although its left and right sides are sewn together, which otherwise rolls it up. */
+  unrolled?: true;
   /** Optional indices of boundary edges pinned during simulation (e.g. shoulder/waist tack). */
   pinnedEdges?: number[];
   /** Id of the linked mirrored piece, which names this one back (see pattern/mirrorLink.ts). */
