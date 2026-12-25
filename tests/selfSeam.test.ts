@@ -3,7 +3,8 @@ import { describe, expect, it } from 'vitest';
 import { DEFAULT_FABRICS } from '../src/fabric/presets';
 import { mirrorPlacement } from '../src/pattern/mirrorLink';
 import { armPlacement, type Arm } from '../src/pattern/onArm';
-import { buildGarmentMesh } from '../src/pattern/triangulate';
+import { buildGarmentMesh, canRollUp } from '../src/pattern/triangulate';
+import { parseProjectJson, serializeProject } from '../src/project/storage';
 import type { PanelPlacement, PatternPanel, Seam } from '../src/types';
 
 const ARM: Arm = [[0.15, 0.3, -0.03], [0.31, 0.12, -0.03], [0.42, 0, 0.1]];
@@ -33,6 +34,17 @@ describe('a piece sewn to itself', () => {
   it('is not rolled up by a seam between its top and bottom', () => {
     const lengthwise: Seam = { ...underarm, edgeA: 0, edgeB: 2 };
     expect(mesh(sleeve(), [lengthwise]).positions).toEqual(mesh(sleeve(), []).positions);
+  });
+
+  it.each([front, armPlacement(sleeve(), 'left-arm', ARM)])('starts as if unsewn when rolling up is turned off', (placement) => {
+    const open: PatternPanel = { ...sleeve(placement), unrolled: true };
+    const sewn = mesh(open, [underarm]);
+    expect(sewn.numStitches).toBeGreaterThan(5);
+    expect(sewn.positions).toEqual(mesh(sleeve(placement), []).positions);
+    expect(canRollUp(open, [underarm])).toBe(true);
+    expect(canRollUp(open, [])).toBe(false);
+    const saved = serializeProject({ name: 'x', panels: [open], seams: [underarm], fabrics: DEFAULT_FABRICS, selectedPanelId: null });
+    expect(parseProjectJson(saved)!.panels[0]!.unrolled).toBe(true);
   });
 
   it.each(['left-arm', 'right-arm'] as const)('goes around the %s', (zone) => {
