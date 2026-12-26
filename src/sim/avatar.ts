@@ -1,10 +1,11 @@
 // Changed from upstream Atelier 3D: lengths besides the four sizes, readable limits, unused procedural body removed.
 // Sizes and limits of the two mannequins. bodyShape.ts gives the body these sizes.
-import type { AvatarMeasurements } from '../types';
+import type { AvatarMeasurements, BodyFigure } from '../types';
 
 export type AvatarGender = 'female' | 'male';
-export type MeasurementKey = keyof AvatarMeasurements;
-export type FullMeasurements = Required<AvatarMeasurements>;
+export type MeasurementKey = Exclude<keyof AvatarMeasurements, 'figure'>;
+export type FullMeasurements = Record<MeasurementKey, number>;
+export const FIGURE_KEYS = ['upperBack', 'lowerBack', 'shoulders', 'tummy', 'seat'] as const satisfies ReadonlyArray<keyof BodyFigure>;
 
 /** Sizes of the standard bodies. The lengths and the last three girths are those that the bodies have at their standard height. */
 const STANDARD: Record<AvatarGender, FullMeasurements> = {

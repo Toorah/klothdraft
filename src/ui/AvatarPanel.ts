@@ -1,7 +1,7 @@
 // Changed from upstream Atelier 3D: measurements can be typed, limits follow the avatar, styles moved to panels.css,
-// lengths and girths that go with the rest of the body until they are set.
+// posture and shape sliders, lengths and girths that go with the rest of the body until they are set.
 // Body measurement panel. Built once, then synchronised in place so a slider drag never rebuilds DOM.
-import type { AvatarMeasurements } from '../types';
+import type { AvatarMeasurements, BodyFigure } from '../types';
 import { getDefaultMeasurements, measurementLimits, type AvatarGender, type FullMeasurements, type MeasurementKey } from '../sim/avatar';
 
 export interface AvatarPanelCallbacks {
@@ -25,6 +25,15 @@ const FIELDS: ReadonlyArray<{ key: MeasurementKey; label: string; hint?: string;
   { key: 'thighCm', label: 'Thigh', hint: 'Around one leg, just below the crotch.' },
 ];
 
+/** Sliders from one shape to the other, with the standard body in the middle. */
+const FIGURE_FIELDS: ReadonlyArray<{ key: keyof BodyFigure; label: string; ends: [string, string] }> = [
+  { key: 'upperBack', label: 'Upper back', ends: ['Upright', 'Rounded'] },
+  { key: 'lowerBack', label: 'Lower back', ends: ['Flat', 'Hollow'] },
+  { key: 'shoulders', label: 'Shoulders', ends: ['Square', 'Sloping'] },
+  { key: 'tummy', label: 'Tummy', ends: ['Flat', 'Full'] },
+  { key: 'seat', label: 'Seat', ends: ['Flat', 'Full'] },
+];
+
 export class AvatarPanel {
   private gender: AvatarGender = 'female';
   private measurements: AvatarMeasurements = getDefaultMeasurements('female');
@@ -45,20 +54,23 @@ export class AvatarPanel {
           <input type="range" step="0.5" aria-label="${label}" />
           <p class="measure-note" role="status"></p>
         </div>`,
-      ).join('') + '<button class="btn" type="button">Reset to standard size</button>';
+      ).join('') +
+      '<p class="measure-group">Posture and shape. The sizes above stay the same.</p>' +
+      FIGURE_FIELDS.map(
+        ({ key, label, ends }) => `<div class="measure" data-figure="${key}">
+          <label for="figure-${key}">${label}</label>
+          <input id="figure-${key}" type="range" min="-100" max="100" step="10" />
+          <div class="figure-ends" aria-hidden="true"><span>${ends[0]}</span><span>${ends[1]}</span></div>
+        </div>`,
+      ).join('') +
+      '<button class="btn" type="button">Reset to standard size</button>';
 
     for (const { key } of FIELDS) {
       const { number, range } = this.inputs(key);
       number.addEventListener('change', () => this.commit(key, Number.parseFloat(number.value)));
-      let dragging = false;
-      range.addEventListener('input', () => {
-        this.commit(key, Number(range.value), dragging);
-        dragging = true;
-      });
-      range.addEventListener('change', () => {
-        dragging = false;
-      });
+      onDrag(range, (value, continued) => this.commit(key, value, continued));
     }
+    for (const { key } of FIGURE_FIELDS) onDrag(this.figureRange(key), (value, continued) => this.commitFigure(key, value, continued));
     container.querySelector('button')!.addEventListener('click', () => callbacks.onResetMeasurements());
   }
 
@@ -68,6 +80,28 @@ export class AvatarPanel {
     this.measurements = { ...m };
     this.shown = shown;
     for (const { key } of FIELDS) this.sync(key);
+    for (const { key } of FIGURE_FIELDS) this.syncFigure(key);
+  }
+
+  private commitFigure(key: keyof BodyFigure, value: number, continued: boolean): void {
+    const { [key]: _, ...others } = this.measurements.figure ?? {};
+    const figure: BodyFigure = value === 0 ? others : { ...others, [key]: value };
+    const { figure: __, ...sizes } = this.measurements;
+    this.measurements = Object.keys(figure).length > 0 ? { ...sizes, figure } : sizes;
+    this.callbacks.onChangeMeasurements({ ...this.measurements }, continued);
+    this.syncFigure(key);
+  }
+
+  private figureRange(key: keyof BodyFigure): HTMLInputElement {
+    return this.container.querySelector<HTMLInputElement>(`#figure-${key}`)!;
+  }
+
+  private syncFigure(key: keyof BodyFigure): void {
+    const range = this.figureRange(key);
+    const value = this.measurements.figure?.[key] ?? 0;
+    const [less, more] = FIGURE_FIELDS.find((field) => field.key === key)!.ends;
+    range.value = String(value);
+    range.setAttribute('aria-valuetext', value === 0 ? 'Standard' : `${value < 0 ? less : more}, ${Math.abs(value)}%`);
   }
 
   private commit(key: MeasurementKey, value: number, continued = false): void {
@@ -113,6 +147,17 @@ export class AvatarPanel {
     }
     return '';
   }
+}
+
+function onDrag(range: HTMLInputElement, change: (value: number, continued: boolean) => void): void {
+  let dragging = false;
+  range.addEventListener('input', () => {
+    change(Number(range.value), dragging);
+    dragging = true;
+  });
+  range.addEventListener('change', () => {
+    dragging = false;
+  });
 }
 
 type OptionalKey = Exclude<MeasurementKey, 'bustCm' | 'waistCm' | 'hipCm' | 'heightCm'>;
