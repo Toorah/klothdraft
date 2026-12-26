@@ -287,15 +287,17 @@ export class NedoSolver {
     );
     this.bgVertGrad1 = this._bodyGroup(this.pVertGrad);
     this.bgFinish1 = this._bodyGroup(this.pFinish);
+    this.bgSmoothNorm1 = this._bodyGroup(this.pSmoothNormals, [{ binding: 4, resource: { buffer: this.elemGradBuf } }]);
   }
 
-  private _bodyGroup(pipeline: GPUComputePipeline): GPUBindGroup {
+  private _bodyGroup(pipeline: GPUComputePipeline, more: GPUBindGroupEntry[] = []): GPUBindGroup {
     return this.device.createBindGroup({
       layout: pipeline.getBindGroupLayout(1),
       entries: [
         { binding: 5, resource: this.sdfTex!.createView() },
         { binding: 6, resource: this.sdfSampler },
         { binding: 7, resource: { buffer: this.limbCapsulesBuf } },
+        ...more,
       ],
     });
   }
@@ -454,9 +456,9 @@ export class NedoSolver {
     ]);
     this.bgSmoothNorm0 = this._bg(this.pSmoothNormals, 0, [
       [0, this.simParamsBuf],
+      [1, this.posBuf],
       [3, this.inertialBuf],
     ]);
-    this.bgSmoothNorm1 = this._bg(this.pSmoothNormals, 1, [[4, this.elemGradBuf]]);
     this.bgSmoothNorm2 = this._bg(this.pSmoothNormals, 2, [
       [3, this.vertElemPtrBuf],
       [4, this.vertElemSlotsBuf],
