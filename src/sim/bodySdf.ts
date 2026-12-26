@@ -5,7 +5,7 @@ import type { LoadedAvatarSdf } from './avatarLoader';
 // IEEE 754 float32 -> float16 encoder
 const f32View = new Float32Array(1);
 const u32View = new Uint32Array(f32View.buffer);
-function f32ToF16(val: number): number {
+export function f32ToF16(val: number): number {
   f32View[0] = val;
   const x = u32View[0]!;
   const sign = (x >> 16) & 0x8000;
