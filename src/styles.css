@@ -230,6 +230,23 @@ kbd { color: var(--muted); font: inherit; white-space: nowrap; }
 .action-label { max-width: 14em; margin-right: 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .action-label:only-child { max-width: none; }
 .action-label.hint { max-width: none; }
+.fit-legend {
+  position: absolute;
+  left: 12px;
+  bottom: calc(var(--control) + 24px);
+  z-index: 5;
+  width: min(320px, 100% - 24px);
+  margin: 0;
+  padding: 10px;
+  border-radius: var(--radius);
+  background: var(--surface);
+  pointer-events: none;
+}
+.fit-legend-bar { height: 14px; border: 1px solid var(--border-strong); border-radius: 3px; background: linear-gradient(to right, var(--fit-colors)); }
+.fit-legend figcaption { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 6px; color: var(--muted); font-size: var(--text-s); }
+.fit-legend span:nth-child(2) { text-align: center; }
+.fit-legend span:last-child { text-align: right; }
+.fit-legend b { display: block; color: var(--text); font-size: var(--text-m); }
 .view-controls { position: absolute; right: 12px; bottom: 12px; z-index: 5; display: flex; gap: 4px; }
 
 .pane-toolbar {

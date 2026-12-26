@@ -2,6 +2,12 @@
 // Every pull request that people using the app will notice adds a line at the top, in plain words.
 export const CHANGES: ReadonlyArray<{ date: string; items: readonly string[] }> = [
   {
+    date: '2026-12-26',
+    items: [
+      'Tight and loose areas has a legend and clearer colours. Loose now means how far the fabric is from the body. Before, loose areas looked the same as a close fit.',
+    ],
+  },
+  {
     date: '2026-12-25',
     items: [
       'New project has thirteen more presets: six skirts with pleats, a skirt cut in one piece, trousers with one piece per leg, a top with short sleeves, and a wrap jacket: plain, with a belt, with ties or with buttons.',

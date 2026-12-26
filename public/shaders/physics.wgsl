@@ -42,7 +42,7 @@ struct SimParams {
 @group(0) @binding(0) var<uniform> params: SimParams;
 @group(0) @binding(1) var<storage, read_write> pos: array<vec4<f32>>;
 @group(0) @binding(2) var<storage, read_write> vel: array<vec4<f32>>;
-@group(0) @binding(3) var<storage, read_write> inertial: array<vec4<f32>>; // post-step: (nx, ny, nz, strain)
+@group(0) @binding(3) var<storage, read_write> inertial: array<vec4<f32>>; // post-step: (nx, ny, nz, fit from -1, loose, to 1, tight)
 @group(0) @binding(4) var<storage, read_write> candidate: array<vec4<f32>>;
 @group(0) @binding(5) var<storage, read> pin_targets: array<vec4<f32>>; // .w > 0.5 means pinned; up to 0.5: half the pull weight, with the place the pull started from
 @group(0) @binding(6) var<storage, read> vertex_mass: array<f32>;
@@ -423,5 +423,9 @@ fn gather_smooth_normals(@builtin(global_invocation_id) gid: vec3<u32>) {
     let len = length(acc);
     let n = select(vec3<f32>(0.0, 0.0, 1.0), acc / len, len > 1e-10);
     let avg_strain = select(1.0, strain_sum / face_cnt, face_cnt > 0.0);
-    inertial[i] = vec4<f32>(n, avg_strain);
+    // The legend in index.html repeats these limits: 2 to 10 % stretch, and 1.5 to 6 cm away from the body.
+    // Cloth doesn't get shorter where it is loose, it folds, so only the distance shows that.
+    let tight = clamp((avg_strain - 1.02) / 0.08, 0.0, 1.0);
+    let loose = clamp((avatar_sdf(pos[i].xyz) - 0.015) / 0.045, 0.0, 1.0);
+    inertial[i] = vec4<f32>(n, tight - loose * (1.0 - min(tight * 3.0, 1.0)));
 }
