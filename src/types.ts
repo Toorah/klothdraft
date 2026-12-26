@@ -253,6 +253,14 @@ export interface GarmentMeshData {
   vertexColors: Float32Array;    // numVerts * 4 (r, g, b, surface), see clothLook in fabric/surface.ts
 }
 
+export interface BodyFigure {
+  upperBack?: number; // upright to rounded
+  lowerBack?: number; // flat to hollow
+  shoulders?: number; // square to sloping
+  tummy?: number;     // flat to full
+  seat?: number;      // flat to full
+}
+
 export interface AvatarMeasurements {
   bustCm: number;   // default 88 (F) / 100 (M)
   waistCm: number;  // default 68 (F) / 84 (M)
@@ -267,6 +275,8 @@ export interface AvatarMeasurements {
   neckCm?: number;
   upperArmCm?: number;
   thighCm?: number;    // just below the crotch
+  /** Posture and shape, which do not change the sizes. Each goes from -100 to 100, and one that is left out is 0. */
+  figure?: BodyFigure;
 }
 
 /** The part of a page inside its cut lines, in points from the top-left corner of the page. */

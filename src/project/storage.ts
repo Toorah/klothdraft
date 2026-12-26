@@ -16,6 +16,7 @@ import { MAX_PRESSURE } from '../pattern/pressure';
 import type {
   ArmBend,
   AvatarMeasurements,
+  BodyFigure,
   ButtonMark,
   FabricPreset,
   GarmentProject,
@@ -36,6 +37,7 @@ import type {
   LayerGroup,
   Wrap,
 } from '../types';
+import { FIGURE_KEYS } from '../sim/avatar';
 import { isBuiltInFabric } from '../fabric/presets';
 
 export const STORAGE_KEY = 'atelier3d.autosave.v2';
@@ -395,6 +397,14 @@ export function parseMeasurements(value: unknown): AvatarMeasurements | null {
   for (const key of ['shoulderCm', 'backCm', 'armCm', 'legCm', 'neckCm', 'upperArmCm', 'thighCm'] as const) {
     const size = asFiniteNumber(value[key]);
     if (size !== null && size > 0) measurements[key] = size;
+  }
+  if (isRecord(value.figure)) {
+    const figure: BodyFigure = {};
+    for (const key of FIGURE_KEYS) {
+      const amount = asFiniteNumber(value.figure[key]);
+      if (amount) figure[key] = Math.max(-100, Math.min(100, amount));
+    }
+    if (Object.keys(figure).length > 0) measurements.figure = figure;
   }
   return measurements;
 }
