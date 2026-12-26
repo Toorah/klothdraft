@@ -1,7 +1,7 @@
 // Atelier 3D — Analytical cloth incremental potential + stitch energy
 // + Skeletal Animated MakeHuman 3D SDF (torso) + 8 World-Space Limb Capsules
 // Changed from upstream Atelier 3D: hard body projection moved to collision.wgsl, which is appended to this file; pressure inside closed shapes;
-// pressed folds; the collision field already has the size of the body; pulling moves a patch of cloth and loosens its grip on the body.
+// pressed folds; the collision field already has the size of the body; pulling moves a patch of cloth and loosens its grip on the body; the whole garment can be wiggled.
 // + Bounded 3D Pull + Hard SDF Projection + Velocity Clamp + Smooth Normals & Fit Strain
 
 struct SimParams {
@@ -27,8 +27,8 @@ struct SimParams {
     pressure: f32,     // inside closed shapes (Pa)
     // vec4 4: pulled cloth (xyz = how far the pointer moved, w = spring stiffness; 0 = inactive)
     pull: vec4<f32>,
-    // vec4 5: x = part of the body friction left while pulling
-    pull_grip: vec4<f32>,
+    // vec4 5: xyz = sideways push while wiggling (m/s²), w = part of the body friction left while pulling or wiggling
+    wiggle: vec4<f32>,
     // vec4 6: 3D SDF AABB min (xyz, 0)
     sdf_min: vec4<f32>,
     // vec4 7: 3D SDF AABB max (xyz, 0)
@@ -42,7 +42,7 @@ struct SimParams {
 @group(0) @binding(0) var<uniform> params: SimParams;
 @group(0) @binding(1) var<storage, read_write> pos: array<vec4<f32>>;
 @group(0) @binding(2) var<storage, read_write> vel: array<vec4<f32>>;
-@group(0) @binding(3) var<storage, read_write> inertial: array<vec4<f32>>; // post-step: (nx, ny, nz, strain)
+@group(0) @binding(3) var<storage, read_write> inertial: array<vec4<f32>>; // post-step: (nx, ny, nz, fit from -1, loose, to 1, tight)
 @group(0) @binding(4) var<storage, read_write> candidate: array<vec4<f32>>;
 @group(0) @binding(5) var<storage, read> pin_targets: array<vec4<f32>>; // .w > 0.5 means pinned; up to 0.5: half the pull weight, with the place the pull started from
 @group(0) @binding(6) var<storage, read> vertex_mass: array<f32>;
@@ -156,15 +156,17 @@ fn vertex_gradient(@builtin(global_invocation_id) gid: vec3<u32>) {
 
     var g = m * (x_i - x_in) * inv_dt2;
     g.y += params.gravity * m;
+    g -= params.wiggle.xyz * m;
 
     var pull = vec3<f32>(0.0);
     var friction = params.friction;
+    if (any(params.wiggle.xyz != vec3<f32>(0.0))) { friction *= params.wiggle.w; }
     if (params.pull.w > 0.0) {
         let pt = pin_targets[i];
         let weight = select(2.0 * pt.w, 0.0, pt.w > 0.5);
         let diff = pt.xyz + params.pull.xyz - x_i;
         pull = params.pull.w * weight * weight * diff * min(1.0, 0.06 / max(length(diff), 1e-6));
-        friction *= params.pull_grip.x * (1.0 - weight);
+        friction = params.friction * params.wiggle.w * (1.0 - weight);
     }
 
     if ((params.flags & 1u) != 0u) {
@@ -423,5 +425,9 @@ fn gather_smooth_normals(@builtin(global_invocation_id) gid: vec3<u32>) {
     let len = length(acc);
     let n = select(vec3<f32>(0.0, 0.0, 1.0), acc / len, len > 1e-10);
     let avg_strain = select(1.0, strain_sum / face_cnt, face_cnt > 0.0);
-    inertial[i] = vec4<f32>(n, avg_strain);
+    // The legend in index.html repeats these limits: 2 to 10 % stretch, and 1.5 to 6 cm away from the body.
+    // Cloth doesn't get shorter where it is loose, it folds, so only the distance shows that.
+    let tight = clamp((avg_strain - 1.02) / 0.08, 0.0, 1.0);
+    let loose = clamp((avatar_sdf(pos[i].xyz) - 0.015) / 0.045, 0.0, 1.0);
+    inertial[i] = vec4<f32>(n, tight - loose * (1.0 - min(tight * 3.0, 1.0)));
 }

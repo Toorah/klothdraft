@@ -3,6 +3,7 @@
 // pen moves cloth while fingers move the view, sideways panning, front/side/back buttons,
 // move and turn handles on the selected piece; the garment can be unbound; buttons, zippers and pins; pictures of the garment for the library;
 // a press takes the cloth that is seen under the pointer; pieces can be hidden.
+import { fitColorUniforms } from './fitColors';
 import { type AvatarGender } from './avatar';
 import { SKINNED_VERTEX_STRIDE } from './avatarLoader';
 import type { ShapedBody } from './bodyShape';
@@ -358,7 +359,7 @@ export class Viewport3D {
     });
 
     this.camBuf = device.createBuffer({
-      size: 96, // mat4 (64) + eye_pos (16) + color/heatmap (16)
+      size: 176, // mat4 (64) + eye_pos (16) + color/heatmap (16) + colours for tight and loose areas (80)
       usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
     });
     this.studioBuf = device.createBuffer({
@@ -868,13 +869,14 @@ export class Viewport3D {
     const vp = mat4Mul(proj, view);
 
     const figureColor = getFigureColor(this.figureFinish);
-    const camData = new Float32Array(24);
+    const camData = new Float32Array(44);
     camData.set(vp, 0);
     camData.set([eye[0], eye[1], eye[2], 1.0], 16);
     camData.set(
       [figureColor[0], figureColor[1], figureColor[2], this.heatmapMode ? 1.0 : 0.0],
       20,
     );
+    camData.set(fitColorUniforms(), 24);
     this.device.queue.writeBuffer(this.camBuf, 0, camData);
 
     const studioData = packStudioUniforms(this.sceneId, this.figureFinish, this.floorY);
