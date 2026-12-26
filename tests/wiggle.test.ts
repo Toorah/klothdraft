@@ -5,5 +5,6 @@ it('starts and ends gently and pushes to all sides alike', () => {
   const pushes = Array.from({ length: WIGGLE_STEPS }, (_, step) => wigglePush(step));
   expect(Math.hypot(...pushes[0]!)).toBeCloseTo(0);
   expect(Math.hypot(...pushes.at(-1)!)).toBeLessThan(0.2);
-  for (const axis of [0, 1, 2] as const) expect(Math.abs(pushes.reduce((sum, p) => sum + p[axis], 0))).toBeLessThan(1);
+  const total = pushes.reduce((sum, p) => sum + Math.hypot(...p), 0);
+  for (const axis of [0, 1, 2] as const) expect(Math.abs(pushes.reduce((sum, p) => sum + p[axis], 0))).toBeLessThan(0.05 * total);
 });
