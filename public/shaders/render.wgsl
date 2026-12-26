@@ -1,4 +1,4 @@
-// Changed from upstream Atelier 3D: seam line pass; buttons, zippers, knots and pins; sharp folds are shaded with the normal of the face; tight and loose areas in the colours of the legend; wind arrows on the floor.
+// Changed from upstream Atelier 3D: seam line pass; buttons, zippers, knots and pins; sharp folds are shaded with the normal of the face; tight and loose areas in the colours of the legend; wind arrows on the floor; weaves, roughness, see-through fabrics, darker folds and the thickness of the fabric.
 // Atelier 3D — Studio PBR: Smooth-Shaded Cloth + Tight and Loose Areas
 // + GPU Linear-Blend-Skinned MakeHuman Avatar (soft shadowed studio lighting)
 
@@ -32,8 +32,8 @@ struct StudioUniforms {
 @group(0) @binding(3) var shadow_sampler: sampler_comparison;
 @group(0) @binding(4) var<storage, read> positions: array<vec4<f32>>;
 @group(0) @binding(5) var<storage, read> uvs: array<vec2<f32>>;
-@group(0) @binding(6) var<storage, read> vert_colors: array<vec4<f32>>; // (r, g, b, sheen)
-@group(0) @binding(7) var<storage, read> vert_normals: array<vec4<f32>>; // (nx, ny, nz, fit from -1, loose, to 1, tight)
+@group(0) @binding(6) var<storage, read> vert_colors: array<vec4<f32>>; // (r, g, b, packed Surface, see fabric/surface.ts)
+@group(0) @binding(7) var<storage, read> vert_normals: array<vec4<f32>>; // (nx, ny, nz, longer than 1 in hollows and shorter on ridges; fit from -1, loose, to 1, tight)
 
 // Skeletal skinning matrices (24 bones, column-major mat4x4) for the avatar pipeline
 @group(1) @binding(0) var<storage, read> bone_mats: array<mat4x4<f32>>;
@@ -248,74 +248,233 @@ fn shadow_cloth_vs(@builtin(vertex_index) vid: u32) -> @builtin(position) vec4<f
 }
 
 // ---------------------------------------------------------------------------
+// Weaves
+// ---------------------------------------------------------------------------
+
+// WEAVES in fabric/surface.ts.
+const SMOOTH: u32 = 0u;
+const PLAIN: u32 = 1u;
+const SLUB: u32 = 2u;
+const TWILL: u32 = 3u;
+const SATIN: u32 = 4u;
+const KNIT: u32 = 5u;
+const CREPE: u32 = 6u;
+const SHEER: u32 = 7u;
+
+/// Threads are drawn this much wider than they are. At true size they would only show closer than the view goes.
+const THREAD_ENLARGED: f32 = 3.0;
+
+struct Surface {
+    weave: u32,
+    sheen: f32,
+    roughness: f32,
+    threads: f32, // drawn per cm
+};
+
+fn unpack_surface(packed: f32) -> Surface {
+    let bits = u32(packed + 0.5);
+    return Surface(
+        bits & 7u,
+        f32((bits >> 3u) & 127u) / 127.0,
+        f32((bits >> 10u) & 127u) / 127.0,
+        max(f32((bits >> 17u) & 63u), 1.0) / THREAD_ENLARGED,
+    );
+}
+
+fn hash(p: vec2<f32>) -> f32 {
+    var q = fract(vec3<f32>(p.xyx) * 0.1031);
+    q += dot(q, q.yzx + 33.33);
+    return fract((q.x + q.y) * q.z);
+}
+
+/// Smooth noise from -1 to 1 with one bump per unit.
+fn noise(p: vec2<f32>) -> f32 {
+    let i = floor(p);
+    let f = fract(p);
+    let u = f * f * (3.0 - 2.0 * f);
+    let low = mix(hash(i), hash(i + vec2<f32>(1.0, 0.0)), u.x);
+    let high = mix(hash(i + vec2<f32>(0.0, 1.0)), hash(i + vec2<f32>(1.0, 1.0)), u.x);
+    return mix(low, high, u.y) * 2.0 - 1.0;
+}
+
+/// 1 for a pattern that repeats `per_cm` times and is large enough to see, 0 for one that would only flicker.
+fn visible(per_cm: f32, cm_per_px: f32) -> f32 {
+    return 1.0 - smoothstep(0.15, 0.45, per_cm * cm_per_px);
+}
+
+/// The threads at a place on the fabric (cm, y along the grain): x, y = how the surface leans that way, z = lighter or darker, w = share of undyed thread.
+fn weave_at(s: Surface, at: vec2<f32>, cm_per_px: f32) -> vec4<f32> {
+    let turn = at * s.threads * PI;
+    let fine = visible(s.threads, cm_per_px);
+    switch s.weave {
+        case PLAIN, SLUB, SHEER: {
+            let c = cos(turn);
+            let n = sin(turn);
+            var out = vec4<f32>(vec2<f32>(c.x * n.y, n.x * c.y) * 0.18, abs(n.x * n.y) * 0.16 - 0.065, 0.0) * fine;
+            if (s.weave == SLUB) {
+                // Threads that are thicker in places, both ways.
+                let across = noise(vec2<f32>(at.x * 0.7, at.y * 7.0));
+                let along = noise(vec2<f32>(at.x * 7.0 + 40.0, at.y * 0.7));
+                let thick = visible(7.0, cm_per_px);
+                out += vec4<f32>(along * 0.10, across * 0.10, (across * abs(across) + along * abs(along)) * 0.30, 0.0) * thick;
+                out.z += noise(at * vec2<f32>(0.5, 2.5)) * 0.05;
+            }
+            return out;
+        }
+        case TWILL: {
+            // Steep diagonal ribs, with some of the undyed cross threads between them, and uneven warp threads.
+            let steep = vec2<f32>(0.87, -0.5);
+            let rib = dot(at, steep) * s.threads * PI * 1.3;
+            let streak = noise(vec2<f32>(at.x * 9.0, at.y * 0.35)) * visible(9.0, cm_per_px);
+            let gap = max(-sin(rib), 0.0) * fine;
+            return vec4<f32>(steep * cos(rib) * 0.30 * fine, streak * 0.16, 0.012 * (1.0 - fine) + gap * (0.06 + 0.04 * streak));
+        }
+        case KNIT: {
+            // Columns of stitches shaped like a V.
+            let column = fract(at.x * s.threads * 0.7) - 0.5;
+            let stitch = (at.y * s.threads * 0.9 - abs(column) * 1.1) * 2.0 * PI;
+            let groove = abs(abs(column) * 2.0 - 0.5) * 2.0;
+            return vec4<f32>(sign(column) * (0.5 - abs(column) * 2.0) * 0.5, cos(stitch) * 0.22, 0.05 - 0.16 * groove * groove + 0.06 * sin(stitch), 0.0) * fine;
+        }
+        case CREPE: {
+            // Pebbles: how the surface leans is the difference between two places beside each other.
+            let p = at * s.threads * 1.2;
+            let here = noise(p);
+            let lean = vec2<f32>(noise(p + vec2<f32>(0.35, 0.0)) - here, noise(p + vec2<f32>(0.0, 0.35)) - here);
+            return vec4<f32>(lean * 0.55, here * 0.10, 0.0) * visible(s.threads * 0.8, cm_per_px);
+        }
+        case SATIN: {
+            return vec4<f32>(noise(vec2<f32>(at.x * 12.0, at.y * 0.8)) * 0.03 * visible(12.0, cm_per_px), 0.0, 0.0, 0.0);
+        }
+        default: {
+            return vec4<f32>(0.0);
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
 // Cloth main pass
 // ---------------------------------------------------------------------------
 
+// Centroid: at the outline the middle of a pixel can lie outside the triangle, where the normal would point away.
+// Not for the first two, whose differences between pixels are used.
 struct ClothVSOut {
     @builtin(position) clip_pos: vec4<f32>,
     @location(0) world_pos: vec3<f32>,
     @location(1) uv: vec2<f32>,
-    @location(2) color_sheen: vec4<f32>,
-    @location(3) world_norm: vec3<f32>,
-    @location(4) fit: f32,
+    @location(2) @interpolate(perspective, centroid) color: vec3<f32>,
+    @location(3) @interpolate(perspective, centroid) world_norm: vec3<f32>,
+    @location(4) @interpolate(perspective, centroid) fit: f32,
+    @location(5) @interpolate(perspective, centroid) hollow: f32, // seen from the front: up to 1 in a fold, down to -1 on a ridge
+    @location(6) @interpolate(flat) surface: f32,
 };
 
-@vertex
-fn cloth_vs(@builtin(vertex_index) vid: u32) -> ClothVSOut {
+fn cloth_corner(vid: u32) -> ClothVSOut {
     var out: ClothVSOut;
     let p = positions[vid].xyz;
     let ns = vert_normals[vid];
+    let look = vert_colors[vid];
+    let len = length(ns.xyz);
     out.world_pos = p;
     out.uv = uvs[vid];
-    out.color_sheen = vert_colors[vid];
-    out.world_norm = ns.xyz;
+    out.color = look.rgb;
+    out.surface = look.w;
+    out.world_norm = ns.xyz / max(len, 1e-6);
+    out.hollow = (len - 1.0) * 2.0;
     out.fit = ns.w;
     out.clip_pos = cam.view_proj * vec4<f32>(p, 1.0);
     return out;
 }
 
-@fragment
-fn cloth_fs(in: ClothVSOut, @builtin(front_facing) is_front: bool) -> @location(0) vec4<f32> {
+@vertex
+fn cloth_vs(@builtin(vertex_index) vid: u32) -> ClothVSOut {
+    return cloth_corner(vid);
+}
+
+/// Along an open edge, a strip from the front of the cloth to behind it, which shows how thick the fabric is.
+/// Along a sewn edge, where the width is negative, a strip that carries on the cloth to cover the gap in the seam.
+@vertex
+fn edge_strip_vs(
+    @builtin(vertex_index) vid: u32,
+    @location(0) ends: vec2<u32>,
+    @location(1) width: f32,
+) -> ClothVSOut {
+    var out = cloth_corner(select(ends.x, ends.y, vid >= 2u));
+    let n = out.world_norm;
+    let along = positions[ends.y].xyz - positions[ends.x].xyz;
+    let outward = cross(along, n);
+    let outward_n = outward / max(length(outward), 1e-9);
+    let far_side = f32(vid & 1u);
+    if (width > 0.0) {
+        out.world_pos -= n * width * far_side;
+        out.world_norm = outward_n;
+        out.hollow = 0.0;
+    } else {
+        out.world_pos += outward_n * -width * far_side - n * 0.0004; // just below the other piece
+    }
+    out.clip_pos = cam.view_proj * vec4<f32>(out.world_pos, 1.0);
+    return out;
+}
+
+/// `is_edge`: the strip along an edge, which is too narrow for anything that compares neighbouring pixels.
+fn shade_cloth(in: ClothVSOut, front_facing: bool, is_edge: bool) -> vec3<f32> {
     let nl = length(in.world_norm);
     let safe_n = select(vec3<f32>(0.0, 0.0, 1.0), in.world_norm / max(nl, 1e-6), nl > 1e-6);
 
-    let across = cross(dpdx(in.world_pos), dpdy(in.world_pos));
+    let pos_x = dpdx(in.world_pos);
+    let pos_y = dpdy(in.world_pos);
+    let uv_x = dpdx(in.uv);
+    let uv_y = dpdy(in.uv);
+    let across = cross(pos_x, pos_y);
     let face = across / max(length(across), 1e-20);
     // Sample shadows before any non-uniform control flow (front_facing branch).
     let shadow = sample_shadow(in.world_pos, safe_n);
     let sh = mix(1.0, shadow, clamp(studio.key_dir.w, 0.0, 1.0));
 
+    let v = normalize(cam.eye_pos.xyz - in.world_pos);
+    // At the outline, single samples of the far side come through. They count as the front, or it gets a dark dotted line.
+    let is_outline = !front_facing && dot(safe_n, v) > -0.12;
+    let is_front = front_facing || is_outline || is_edge;
     var n = safe_n;
-    if (!is_front) {
+    var hollow = in.hollow;
+    if (!is_front || (is_edge && dot(n, v) < 0.0)) {
         n = -n;
+        hollow = -hollow;
     }
 
-    let v = normalize(cam.eye_pos.xyz - in.world_pos);
     // At a sharp fold the smooth normal is halfway between the two sides, so use that of the face there.
     let face_n = select(-face, face, dot(face, v) >= 0.0);
-    n = normalize(mix(face_n, n, smoothstep(0.4, 0.8, dot(n, face_n))));
+    n = select(normalize(mix(face_n, n, smoothstep(0.4, 0.8, dot(n, face_n)))), n, is_edge || is_outline);
     let key = normalize(studio.key_dir.xyz);
     let fill = normalize(studio.fill_dir.xyz);
     let rim = normalize(studio.rim_dir.xyz);
 
-    // Subtle procedural micro-weave: albedo cells + normal bump.
-    let cell = abs(fract(in.uv * 128.0) - 0.5);
-    let weave = 0.93 + 0.07 * smoothstep(0.30, 0.50, max(cell.x, cell.y));
-    let thread = vec2<f32>(sin(in.uv.x * 640.0), sin(in.uv.y * 640.0)) * 0.006;
-
-    var up = vec3<f32>(0.0, 1.0, 0.0);
-    if (abs(n.y) > 0.9) {
-        up = vec3<f32>(1.0, 0.0, 0.0);
+    if (cam.color.w > 0.5) {
+        // Shaded only a little and not tone mapped, so that the colours stay those of the legend.
+        let light = 0.45 * max(dot(n, key), 0.0) * sh + 0.35 * max(dot(n, v), 0.0) + 0.2 * (n.y * 0.5 + 0.5);
+        return fit_color(in.fit) * mix(0.55, 1.0, smoothstep(0.0, 0.75, light));
     }
-    let tan_x = normalize(cross(up, n));
-    let tan_y = cross(n, tan_x);
-    let n_bump = normalize(n + tan_x * thread.x + tan_y * thread.y);
 
-    let sheen_amt = clamp(in.color_sheen.w, 0.0, 1.0);
+    // Which way the threads run in 3D.
+    let s = unpack_surface(in.surface);
+    let turned = select(-1.0, 1.0, uv_x.x * uv_y.y - uv_y.x * uv_x.y >= 0.0);
+    let weft_raw = (pos_x * uv_y.y - pos_y * uv_x.y) * turned;
+    let weft_flat = weft_raw - n * dot(n, weft_raw);
+    let has_weft = dot(weft_flat, weft_flat) > 1e-20;
+    let weft = select(normalize(cross(n, vec3<f32>(0.31, 0.89, 0.33))), weft_flat / max(length(weft_flat), 1e-10), has_weft);
+    let warp_raw = (pos_y * uv_x.x - pos_x * uv_y.x) * turned;
+    let warp_side = cross(n, weft);
+    let warp = select(-warp_side, warp_side, dot(warp_side, warp_raw) >= 0.0);
 
-    let base = pow(max(in.color_sheen.rgb, vec3<f32>(0.0)), vec3<f32>(2.2)) * weave * select(0.80, 1.0, is_front);
+    let threads = weave_at(s, in.uv, select(max(length(uv_x), length(uv_y)), 1.0, is_edge));
+    let n_bump = normalize(n - weft * threads.x - warp * threads.y);
 
-    let hemi = mix(studio.hemi_ground.rgb, studio.hemi_sky.rgb, n_bump.y * 0.5 + 0.5);
+    let dyed = pow(max(in.color, vec3<f32>(0.0)), vec3<f32>(2.2));
+    let base = mix(dyed, vec3<f32>(0.62, 0.60, 0.55), threads.w) * (1.0 + threads.z) * select(0.80, 1.0, is_front);
+
+    // Light from all around reaches less far into folds and inside the garment.
+    let open = (1.0 - 0.62 * max(hollow, 0.0) + 0.12 * max(-hollow, 0.0)) * select(0.62, 1.0, is_front);
+    let hemi = mix(studio.hemi_ground.rgb, studio.hemi_sky.rgb, n_bump.y * 0.5 + 0.5) * open;
 
     // GGX key specular.
     let n_dot_v = max(dot(n_bump, v), 1e-4);
@@ -323,48 +482,83 @@ fn cloth_fs(in: ClothVSOut, @builtin(front_facing) is_front: bool) -> @location(
     let n_dot_h = max(dot(n_bump, h), 0.0);
     let v_dot_h = max(dot(v, h), 0.0);
     let ndl = max(dot(n_bump, key), 0.0);
-    let cloth_rough = mix(0.62, 0.34, sheen_amt);
-    let alpha_g = max(cloth_rough * cloth_rough, 0.002);
-    let d_ggx = distribution_ggx(n_dot_h, alpha_g);
+    let alpha_g = max(s.roughness * s.roughness, 0.03);
+    var d_ggx = distribution_ggx(n_dot_h, alpha_g);
+    if (s.weave == SATIN) {
+        // The long threads on top spread the shine across them.
+        let along_a = alpha_g * 1.6;
+        let across_a = alpha_g * 3.2;
+        let hv = vec3<f32>(dot(h, warp) / along_a, dot(h, weft) / across_a, n_dot_h);
+        let d = dot(hv, hv);
+        d_ggx = 1.0 / max(PI * along_a * across_a * d * d, 1e-7);
+    }
     let vis = visibility_smith(ndl, n_dot_v, alpha_g);
-    let f = fresnel_schlick(v_dot_h, 0.04);
+    let f = fresnel_schlick(v_dot_h, select(0.04, 0.10, s.weave == SATIN));
     let spec = d_ggx * vis * f * ndl * sh;
     let kd = 1.0 - f;
 
     // Charlie velvet sheen, strongest at grazing angles.
-    let charlie = distribution_charlie(n_dot_h, mix(0.55, 0.30, sheen_amt));
+    let charlie = distribution_charlie(n_dot_h, mix(0.55, 0.30, s.sheen));
     let charlie_vis = visibility_charlie(ndl, n_dot_v, v_dot_h);
-    let sheen_lobe = charlie * charlie_vis * ndl * sheen_amt;
+    let sheen_lobe = charlie * charlie_vis * ndl * s.sheen * sh;
     let sheen_color = mix(vec3<f32>(1.0), base, 0.55);
-    let sheen_grazing = pow(1.0 - n_dot_v, 4.0) * sheen_amt * 0.35;
+    let sheen_grazing = pow(1.0 - n_dot_v, 4.0) * s.sheen * 0.35;
+    // Loose fibres catch light at the outline of knits and wool.
+    let fuzz = pow(1.0 - n_dot_v, 3.0) * select(0.0, 0.30, s.weave == KNIT || s.weave == CREPE);
 
-    let fill_ndl = max(dot(n_bump, fill), 0.0);
-    let rim_ndl = max(dot(n_bump, rim), 0.0);
+    let fill_ndl = max(dot(n_bump, fill), 0.0) * open;
+    let rim_ndl = max(dot(n_bump, rim), 0.0) * open;
 
     // Subtle translucent backlight (thin fabric glow when backlit).
     let back_ndl = max(dot(-n_bump, key), 0.0);
-    if (cam.color.w > 0.5) {
-        // Shaded only a little and not tone mapped, so that the colours stay those of the legend.
-        let light = 0.45 * ndl * sh + 0.35 * n_dot_v + 0.2 * (n_bump.y * 0.5 + 0.5);
-        return vec4<f32>(fit_color(in.fit) * mix(0.55, 1.0, smoothstep(0.0, 0.75, light)), 1.0);
-    }
-
     let trans = back_ndl * pow(max(dot(v, -key), 0.0), 2.0) * 0.30;
 
     var col = base * 0.55 * (
         hemi * 0.85 * kd
-        + studio.key_color.rgb * ndl * kd * sh
+        + studio.key_color.rgb * ndl * kd * sh * mix(1.0, open, 0.35)
         + studio.fill_color.rgb * fill_ndl * kd * 0.38
         + studio.rim_color.rgb * rim_ndl * 0.22
     );
     col = col + sheen_color * studio.key_color.rgb * sheen_lobe * 0.9;
     col = col + sheen_color * hemi * sheen_grazing;
+    col = col + mix(base, vec3<f32>(0.5), 0.35) * hemi * fuzz;
     col = col + base * studio.key_color.rgb * trans;
     col = col + studio.key_color.rgb * spec;
-    col = col + studio.rim_color.rgb * f * sheen_amt * 0.25;
+    col = col + studio.rim_color.rgb * f * s.sheen * 0.25 * open;
 
-    col = tonemap_gamma(col, studio.bg_top.w);
-    return vec4<f32>(col, 1.0);
+    return tonemap_gamma(col, studio.bg_top.w);
+}
+
+@fragment
+fn cloth_fs(in: ClothVSOut, @builtin(front_facing) is_front: bool) -> @location(0) vec4<f32> {
+    return vec4<f32>(shade_cloth(in, is_front, false), 1.0);
+}
+
+@fragment
+fn edge_strip_fs(in: ClothVSOut) -> @location(0) vec4<f32> {
+    return vec4<f32>(shade_cloth(in, true, true), 1.0);
+}
+
+struct SheerOut {
+    @location(0) color: vec4<f32>,
+    @builtin(sample_mask) samples: u32,
+};
+
+/// See-through fabrics leave out some of the four samples of a pixel, so that layers need no sorting.
+@fragment
+fn cloth_sheer_fs(in: ClothVSOut, @builtin(front_facing) is_front: bool) -> SheerOut {
+    let color = vec4<f32>(shade_cloth(in, is_front, false), 1.0);
+    if (cam.color.w > 0.5 || unpack_surface(in.surface).weave != SHEER) { return SheerOut(color, 15u); }
+    // Denser where the cloth is seen from the side.
+    let facing = abs(dot(normalize(in.world_norm), normalize(cam.eye_pos.xyz - in.world_pos)));
+    let cover = 0.5 + 0.5 * smoothstep(0.75, 0.1, facing);
+    // A pattern too fine to see gives the steps between a quarter and a quarter.
+    let step = fract(52.9829189 * fract(dot(floor(in.clip_pos.xy), vec2<f32>(0.06711056, 0.00583715))));
+    let count = u32(clamp(floor(cover * 4.0 + step * 0.999), 0.0, 4.0));
+    // The front and the back start from opposite samples, so that two layers hide more than one.
+    var from_one = array<u32, 5>(0u, 1u, 9u, 11u, 15u);
+    var from_other = array<u32, 5>(0u, 4u, 6u, 14u, 15u);
+    return SheerOut(color, select(from_other[count], from_one[count], is_front));
 }
 
 // ---------------------------------------------------------------------------

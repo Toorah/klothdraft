@@ -1,5 +1,5 @@
 // Changed from upstream Atelier 3D: reads the mirrorId and mirrorTurn of linked mirrored pieces; saves only the added fabrics a project uses;
-// reads the reference sheet and its joined pages, tilted placements and point types; sewing marks and grain; inner lines; closures; the autosave holds every open tab; pressure; unrolled pieces; halves of a cut piece; pieces that start flat; layer groups and their switches.
+// reads the reference sheet and its joined pages, tilted placements and point types; sewing marks and grain; inner lines; closures; the autosave holds every open tab; pressure; unrolled pieces; halves of a cut piece; pieces that start flat; layer groups and their switches; weave of a fabric.
 // Local autosave persistence for Atelier 3D garment projects.
 //
 // The on-disk format is a plain GarmentProject with a top-level `version`
@@ -8,6 +8,8 @@
 // Parsing is intentionally defensive: autosave data can be corrupted
 // by quota errors, older builds or manual edits, and a malformed document must
 // never crash the editor.
+import { DEFAULT_FABRICS } from '../fabric/presets';
+import { isWeave } from '../fabric/surface';
 import { canSewShut } from '../pattern/holes';
 import { tidyLayers } from '../pattern/layers';
 import { MAX_PRESSURE } from '../pattern/pressure';
@@ -364,6 +366,8 @@ export function parseFabric(value: unknown): FabricPreset | null {
     sheen,
     roughness,
     weaveScale,
+    // Copies made before there was a weave still have the thread count of the fabric they were copied from.
+    weave: isWeave(value.weave) ? value.weave : (DEFAULT_FABRICS.find((f) => f.weaveScale === weaveScale)?.weave ?? 'plain'),
   };
 
   if (value.textureUrl !== undefined) {

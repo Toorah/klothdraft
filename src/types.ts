@@ -1,5 +1,6 @@
 // Changed from upstream Atelier 3D: handleType in PatternPoint; seamLines in GarmentMeshData; mirrorId and mirrorTurn in PatternPanel; rotationX, rotationZ, moved, turn and shift in PanelPlacement; SheetReference with joined pages;
-// sewing marks (Dart, Pleat, EdgeMarks with stay tape) and grain; InnerLine; closures (ButtonMark, zip and open in Seam, buttons and closureLines in GarmentMeshData); pressure; countA and countB in Seam; unrolled in PatternPanel; flat in PanelPlacement; wrap in PanelPlacement; layer groups, hidden, off and locked pieces.
+// sewing marks (Dart, Pleat, EdgeMarks with stay tape) and grain; InnerLine; closures (ButtonMark, zip and open in Seam, buttons and closureLines in GarmentMeshData); pressure; countA and countB in Seam; unrolled in PatternPanel; flat in PanelPlacement; wrap in PanelPlacement; layer groups, hidden, off and locked pieces; weave in FabricPreset; edgeStrips in GarmentMeshData.
+import type { Weave } from './fabric/surface';
 // Shared domain contracts for Atelier 3D (OSS CLO 3D alternative powered by NeDO WebGPU)
 
 export interface Vec2 {
@@ -201,7 +202,8 @@ export interface FabricPreset {
   color: [number, number, number]; // linear-ish sRGB 0..1
   sheen: number;       // 0..1 rim/silk luster
   roughness: number;   // 0..1
-  weaveScale: number;  // UV tile density for subtle fabric weave
+  weaveScale: number;  // threads per cm; the 3D view draws them larger (render.wgsl)
+  weave: Weave;        // pattern of the threads in the 3D view
   textureUrl?: string; // optional user-uploaded print data URL
 }
 
@@ -214,7 +216,7 @@ export interface GarmentMeshData {
   positions: Float32Array;       // numVerts * 4 (xyz, 1)
   velocities: Float32Array;      // numVerts * 4 (0, 0, 0, 0)
   pinTargets: Float32Array;      // numVerts * 4 (xyz, pinned ? 1 : 0)
-  uvs: Float32Array;             // numVerts * 2
+  uvs: Float32Array;             // numVerts * 2, in cm on the fabric; v runs along the grainline
   panelIds: Uint32Array;         // numVerts (which panel index each vertex belongs to)
   facesU32: Uint32Array;         // numFaces * 4 (i, j, k, 0)
   indexBuffer: Uint32Array;      // numFaces * 3
@@ -232,6 +234,9 @@ export interface GarmentMeshData {
   /** The two corners at each point of a slit, which start in the same place, one after the other. */
   slitPairs: Uint32Array;
   seamLines: Uint32Array;        // (sewn edge segments + edge-to-edge connectors) * 3 (vA, vB, seamColorRgba8)
+  /** Strips to draw along the edges of the pieces: two corners, width in m as float bits. Those of open edges show the thickness
+   * of the fabric; those of sewn edges have a negative width and cover the gap in the seam. */
+  edgeStrips: Uint32Array;
   /** Zipper edges, and dashed lines from where closed buttons are sewn on to their buttonholes; packed as seamLines. */
   closureLines: Uint32Array;
   /** Buttons, buttonholes, knots, zipper sliders and pins to draw: vertex, kind and more (see button_vs in render.wgsl), size in m as float bits. */
@@ -245,7 +250,7 @@ export interface GarmentMeshData {
   /** How far the order of the layers moved each piece from its placement (m), by id. */
   layerShifts: Map<string, [number, number, number]>;
   // Per-vertex color (from panel fabric)
-  vertexColors: Float32Array;    // numVerts * 4 (r, g, b, sheen)
+  vertexColors: Float32Array;    // numVerts * 4 (r, g, b, surface), see clothLook in fabric/surface.ts
 }
 
 export interface AvatarMeasurements {

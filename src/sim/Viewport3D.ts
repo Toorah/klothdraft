@@ -2,7 +2,8 @@
 // Changed from upstream Atelier 3D: single-pointer drag tracking, two-finger pan/pinch, seam colours, body-only view,
 // pen moves cloth while fingers move the view, sideways panning, front/side/back buttons,
 // move and turn handles on the selected piece; the garment can be unbound; buttons, zippers and pins; pictures of the garment for the library;
-// a press takes the cloth that is seen under the pointer; pieces can be hidden; wind arrows on the floor.
+// a press takes the cloth that is seen under the pointer; pieces can be hidden; wind arrows on the floor;
+// smooth edges (multisampling), see-through fabrics and strips along the edges of the pieces.
 import { fitColorUniforms } from './fitColors';
 import { type AvatarGender } from './avatar';
 import { SKINNED_VERTEX_STRIDE } from './avatarLoader';
@@ -23,6 +24,14 @@ import {
 
 /** In pixels. The width is a multiple of 64, because rows of 256 bytes can be read back without padding. */
 const PICTURE_SIZE = [384, 480] as const;
+
+/** Samples per pixel, which smooth the edges. WebGPU allows 1 or 4. */
+const SAMPLES = 4;
+
+interface DrawTargets {
+  color: GPUTexture;
+  depth: GPUTexture;
+}
 
 export type Viewport3DTool = 'orbit' | 'grab';
 
@@ -89,6 +98,8 @@ export class Viewport3D {
 
   // Pipelines
   private clothPipeline: GPURenderPipeline;
+  private sheerClothPipeline: GPURenderPipeline;
+  private edgeStripPipeline: GPURenderPipeline;
   private seamLinePipeline: GPURenderPipeline;
   private buttonPipeline: GPURenderPipeline;
   private staticPipeline: GPURenderPipeline;
@@ -112,7 +123,7 @@ export class Viewport3D {
   private shadowTex: GPUTexture;
   private shadowSampler: GPUSampler;
 
-  private depthTex: GPUTexture | null = null;
+  private targets: DrawTargets | null = null;
   private boundSolver: NedoSolver | null = null;
 
   yaw = 0.36;
@@ -240,6 +251,7 @@ export class Viewport3D {
       fragment: { module: mod, entryPoint: 'backdrop_fs', targets: [{ format }] },
       primitive: { topology: 'triangle-list', cullMode: 'none' },
       depthStencil: { format: 'depth24plus', depthWriteEnabled: false, depthCompare: 'always' },
+      multisample: { count: SAMPLES },
     });
 
     // --- Floor (6 verts, alpha blended, no depth write) ---
@@ -260,6 +272,7 @@ export class Viewport3D {
       },
       primitive: { topology: 'triangle-list', cullMode: 'none' },
       depthStencil: { format: 'depth24plus', depthWriteEnabled: false, depthCompare: 'less' },
+      multisample: { count: SAMPLES },
     });
 
     // --- Avatar (skinned, depth-writing) ---
@@ -274,16 +287,42 @@ export class Viewport3D {
       fragment: { module: mod, entryPoint: 'static_fs', targets: [{ format }] },
       primitive: { topology: 'triangle-list', cullMode: 'back' },
       depthStencil: { format: 'depth24plus', depthWriteEnabled: true, depthCompare: 'less' },
+      multisample: { count: SAMPLES },
     });
 
-    // --- Cloth (storage-buffer driven, depth-writing) ---
-    this.clothPipeline = device.createRenderPipeline({
-      label: 'cloth_render',
+    // --- Cloth (storage-buffer driven, depth-writing), and a strip as wide as the fabric is thick along each open edge ---
+    // See-through fabrics have their own, because leaving out samples keeps the GPU from skipping hidden cloth.
+    const clothPipeline = (entryPoint: string) =>
+      device.createRenderPipeline({
+        label: 'cloth_render',
+        layout: clothLayout,
+        vertex: { module: mod, entryPoint: 'cloth_vs' },
+        fragment: { module: mod, entryPoint, targets: [{ format }] },
+        primitive: { topology: 'triangle-list', cullMode: 'none' },
+        depthStencil: { format: 'depth24plus', depthWriteEnabled: true, depthCompare: 'less' },
+        multisample: { count: SAMPLES },
+      });
+    this.clothPipeline = clothPipeline('cloth_fs');
+    this.sheerClothPipeline = clothPipeline('cloth_sheer_fs');
+    this.edgeStripPipeline = device.createRenderPipeline({
+      label: 'edge_strip_render',
       layout: clothLayout,
-      vertex: { module: mod, entryPoint: 'cloth_vs' },
-      fragment: { module: mod, entryPoint: 'cloth_fs', targets: [{ format }] },
-      primitive: { topology: 'triangle-list', cullMode: 'none' },
+      vertex: {
+        module: mod,
+        entryPoint: 'edge_strip_vs',
+        buffers: [{
+          arrayStride: 12,
+          stepMode: 'instance',
+          attributes: [
+            { shaderLocation: 0, offset: 0, format: 'uint32x2' },
+            { shaderLocation: 1, offset: 8, format: 'float32' },
+          ],
+        }],
+      },
+      fragment: { module: mod, entryPoint: 'edge_strip_fs', targets: [{ format }] },
+      primitive: { topology: 'triangle-strip', cullMode: 'none' },
       depthStencil: { format: 'depth24plus', depthWriteEnabled: true, depthCompare: 'less' },
+      multisample: { count: SAMPLES },
     });
 
     // --- Seam lines (one camera-facing quad per sewn edge segment) ---
@@ -305,6 +344,7 @@ export class Viewport3D {
       fragment: { module: mod, entryPoint: 'seam_line_fs', targets: [{ format }] },
       primitive: { topology: 'triangle-strip', cullMode: 'none' },
       depthStencil: { format: 'depth24plus', depthWriteEnabled: true, depthCompare: 'less-equal' },
+      multisample: { count: SAMPLES },
     });
 
     // --- Buttons, buttonholes, zipper sliders and pins (one square on the cloth each) ---
@@ -326,6 +366,7 @@ export class Viewport3D {
       fragment: { module: mod, entryPoint: 'button_fs', targets: [{ format }] },
       primitive: { topology: 'triangle-strip', cullMode: 'none' },
       depthStencil: { format: 'depth24plus', depthWriteEnabled: true, depthCompare: 'less-equal' },
+      multisample: { count: SAMPLES },
     });
 
     // --- Shadow passes (depth-only, no fragment stage) ---
@@ -785,16 +826,25 @@ export class Viewport3D {
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     const w = Math.max(1, Math.floor(this.canvas.clientWidth * dpr));
     const h = Math.max(1, Math.floor(this.canvas.clientHeight * dpr));
-    if (this.canvas.width !== w || this.canvas.height !== h || !this.depthTex) {
+    if (this.canvas.width !== w || this.canvas.height !== h || !this.targets) {
       this.canvas.width = w;
       this.canvas.height = h;
-      this.depthTex?.destroy();
-      this.depthTex = this.device.createTexture({
-        size: [w, h],
-        format: 'depth24plus',
-        usage: GPUTextureUsage.RENDER_ATTACHMENT,
-      });
+      this.targets?.color.destroy();
+      this.targets?.depth.destroy();
+      this.targets = this._makeTargets(w, h);
     }
+  }
+
+  private _makeTargets(width: number, height: number): DrawTargets {
+    const make = (format: GPUTextureFormat) =>
+      this.device.createTexture({
+        size: [width, height],
+        format,
+        sampleCount: SAMPLES,
+        // Where the browser knows this, a tablet keeps the samples on the chip instead of in memory.
+        usage: GPUTextureUsage.RENDER_ATTACHMENT | (GPUTextureUsage.TRANSIENT_ATTACHMENT ?? 0),
+      });
+    return { color: make(navigator.gpu.getPreferredCanvasFormat()), depth: make('depth24plus') };
   }
 
   render(encoder: GPUCommandEncoder, solver: NedoSolver | null, dtSec: number): void {
@@ -804,7 +854,7 @@ export class Viewport3D {
     }
 
     this.gizmo.update(this._gizmoCenter(), this._gizmoView());
-    this._draw(encoder, solver, this.context.getCurrentTexture(), this.depthTex!);
+    this._draw(encoder, solver, this.context.getCurrentTexture(), this.targets!);
   }
 
   /** A picture of the garment, whose corners are at `cloth`, from the same side and in the same light for every pattern. */
@@ -819,15 +869,13 @@ export class Viewport3D {
     });
     const size = min.map((low, axis) => max[axis]! - low);
     const [width, height] = PICTURE_SIZE;
-    const texture = (format: GPUTextureFormat) =>
-      this.device.createTexture({
-        size: [width, height],
-        format,
-        usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC,
-      });
     const format = navigator.gpu.getPreferredCanvasFormat();
-    const color = texture(format);
-    const depth = texture('depth24plus');
+    const picture = this.device.createTexture({
+      size: [width, height],
+      format,
+      usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC,
+    });
+    const targets = this._makeTargets(width, height);
     const bytesPerRow = width * 4;
     const pixels = this.device.createBuffer({ size: bytesPerRow * height, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
 
@@ -850,9 +898,9 @@ export class Viewport3D {
     const encoder = this.device.createCommandEncoder({ label: 'library_picture' });
     solver.encodeNormals(encoder);
     Object.assign(this, pictureView);
-    this._draw(encoder, solver, color, depth);
+    this._draw(encoder, solver, picture, targets);
     Object.assign(this, { yaw, pitch, dist, targetX, targetY, targetZ, sceneId, showDressForm, showSeamColors, heatmapMode, windFrom });
-    encoder.copyTextureToBuffer({ texture: color }, { buffer: pixels, bytesPerRow }, [width, height]);
+    encoder.copyTextureToBuffer({ texture: picture }, { buffer: pixels, bytesPerRow }, [width, height]);
     this.device.queue.submit([encoder.finish()]);
 
     await pixels.mapAsync(GPUMapMode.READ);
@@ -862,11 +910,11 @@ export class Viewport3D {
         [image.data[i], image.data[i + 2]] = [image.data[i + 2]!, image.data[i]!];
       }
     }
-    for (const resource of [color, depth, pixels]) resource.destroy();
+    for (const resource of [picture, targets.color, targets.depth, pixels]) resource.destroy();
     return image;
   }
 
-  private _draw(encoder: GPUCommandEncoder, solver: NedoSolver | null, target: GPUTexture, depth: GPUTexture): void {
+  private _draw(encoder: GPUCommandEncoder, solver: NedoSolver | null, target: GPUTexture, samples: DrawTargets): void {
     const { eye } = this._cameraBasis();
     const proj = mat4Perspective(Math.PI / 4, target.width / target.height, 0.02, 20.0);
     const view = mat4LookAt(eye, [this.targetX, this.targetY, this.targetZ], [0, 1, 0]);
@@ -933,16 +981,17 @@ export class Viewport3D {
     const rpass = encoder.beginRenderPass({
       label: 'studio_main_pass',
       colorAttachments: [{
-        view: target.createView(),
+        view: samples.color.createView(),
+        resolveTarget: target.createView(),
         clearValue: { r: 0.08, g: 0.085, b: 0.105, a: 1.0 },
         loadOp: 'clear',
-        storeOp: 'store',
+        storeOp: 'discard',
       }],
       depthStencilAttachment: {
-        view: depth.createView(),
+        view: samples.depth.createView(),
         depthClearValue: 1.0,
         depthLoadOp: 'clear',
-        depthStoreOp: 'store',
+        depthStoreOp: 'discard',
       },
     });
 
@@ -966,11 +1015,16 @@ export class Viewport3D {
     }
 
     if (solver && this.clothBG) {
-      rpass.setPipeline(this.clothPipeline);
+      rpass.setPipeline(solver.sheer ? this.sheerClothPipeline : this.clothPipeline);
       rpass.setBindGroup(0, this.clothBG);
       rpass.setIndexBuffer(solver.indexBuf, 'uint32');
       rpass.drawIndexed(solver.triangles.length);
 
+      if (solver.edgeStripBuf) {
+        rpass.setPipeline(this.edgeStripPipeline);
+        rpass.setVertexBuffer(0, solver.edgeStripBuf);
+        rpass.draw(4, solver.numEdgeStrips);
+      }
       if (this.showSeamColors && solver.seamLineBuf) {
         rpass.setPipeline(this.seamLinePipeline);
         rpass.setVertexBuffer(0, solver.seamLineBuf);

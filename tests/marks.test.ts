@@ -180,7 +180,7 @@ describe('stay tape', () => {
     taped.points[2]!.edge = { taped: true };
     for (const step of [3, 1.2]) {
       const { facesU32, uvs, faceMu } = buildGarmentMesh([taped], [], DEFAULT_FABRICS, step);
-      const fromTop = (f: number) => 50 - (50 * [0, 1, 2].reduce((sum, k) => sum + uvs[facesU32[f * 4 + k]! * 2 + 1]!, 0)) / 3;
+      const fromTop = (f: number) => 50 - [0, 1, 2].reduce((sum, k) => sum + uvs[facesU32[f * 4 + k]! * 2 + 1]!, 0) / 3;
       faceMu.forEach((mu, f) => expect(mu).toBeCloseTo(fromTop(f) < 4 ? 150 : fabric.triKe, 3));
     }
   });

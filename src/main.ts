@@ -24,6 +24,7 @@ import { movePlacement, type Triple } from './pattern/placement';
 import { useLightSeamColors } from './pattern/seamColors';
 import { buildGarmentMesh } from './pattern/triangulate';
 import { isBuiltInFabric } from './fabric/presets';
+import { clothLook } from './fabric/surface';
 import {
   addFabricCopy,
   adoptProjectFabrics,
@@ -1111,7 +1112,7 @@ async function main(): Promise<void> {
     const colors = new Float32Array(solver.panelIds.length * 4);
     solver.panelIds.forEach((panelIndex, v) => {
       const fabric = library.find((f) => f.id === panels[panelIndex]?.fabricId) ?? library[0]!;
-      colors.set([...fabric.color, fabric.sheen], v * 4);
+      colors.set(clothLook(fabric), v * 4);
     });
     solver.updateColors(colors);
   };

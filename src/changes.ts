@@ -4,6 +4,7 @@ export const CHANGES: ReadonlyArray<{ date: string; items: readonly string[] }> 
   {
     date: '2026-12-26',
     items: [
+      'Fabrics look more like themselves in 3D: denim has ribs, linen uneven threads, jersey stitches, charmeuse a silky shine, and organza is see-through. Threads follow the grainline and show when you zoom in. Folds are darker inside, edges are smooth and show how thick the fabric is, and seams no longer show dotted gaps.',
       'Stay tape: choose an edge and press Stay tape to keep it from stretching, as tape or a waistband would. The trousers under New project have it at the waist, so they stay up when you wiggle them.',
       'New project has Shirt over Trousers, two garments worn over each other. Each one is a group in the Layers tab, so it can be moved, hidden or turned off as a whole.',
       'The mannequin has three more measurements: neck, upper arm and thigh. While they are empty, the body looks as before.',
