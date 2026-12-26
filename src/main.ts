@@ -39,6 +39,7 @@ import { initChangeList } from './ui/changeList';
 import { initTextDialog } from './ui/textDialog';
 import { ImportDialog, type ImportChoice } from './ui/ImportDialog';
 import { LayersPanel } from './ui/LayersPanel';
+import { initFabricLayout } from './ui/FabricLayoutDialog';
 import { LibraryDialog } from './ui/LibraryDialog';
 import { LinkDialog } from './ui/LinkDialog';
 import { openReference } from './ui/referenceSource';
@@ -1367,6 +1368,8 @@ async function main(): Promise<void> {
     const slug = project.name.toLowerCase().replace(/[^a-z0-9]+/g, '-');
     downloadText(`${slug || 'pattern'}.svg`, exportPanelsToSvg(wornPieces(project)));
   });
+
+  initFabricLayout(closeMenus, getProject);
 
   // 1:1 Print Export (PDF) modal
   const printModal = document.getElementById('print-modal') as HTMLElement;

@@ -409,6 +409,22 @@ kbd { color: var(--muted); font: inherit; white-space: nowrap; }
 .modal-note { color: var(--muted); line-height: 1.45; }
 .modal-footer { display: flex; justify-content: flex-end; gap: 8px; }
 
+/* Pieces on a roll of fabric */
+.layout-card { width: 960px; max-height: calc(100vh - 24px); overflow-y: auto; }
+.layout-fields { display: flex; flex-wrap: wrap; gap: 8px 20px; }
+.layout-fields label { display: flex; align-items: center; gap: 8px; min-height: var(--control); }
+#layout-length { width: 96px; }
+#layout-result { font-weight: 600; }
+#layout-result.short { color: var(--danger); }
+#layout-picture svg { display: block; width: 100%; height: 46vh; stroke: none; }
+#layout-picture .fabric { fill: var(--canvas); stroke: var(--border-strong); }
+#layout-picture .cut { fill: var(--surface-2); stroke: var(--text); }
+#layout-picture .sew { fill: none; stroke: var(--muted); }
+#layout-picture .end { fill: none; stroke: var(--danger); stroke-width: 2px; }
+#layout-picture :is(path, rect) { vector-effect: non-scaling-stroke; }
+#layout-picture text { fill: var(--text); text-anchor: middle; }
+#layout-picture .scale { fill: var(--muted); }
+
 /* Library of patterns */
 .library-card { width: 880px; max-height: calc(100vh - 48px); grid-template-rows: auto minmax(0, 1fr); }
 .library-list { outline: none; overflow-y: auto; }
