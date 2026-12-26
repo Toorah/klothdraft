@@ -2,6 +2,10 @@
 // Every pull request that people using the app will notice adds a line at the top, in plain words.
 export const CHANGES: ReadonlyArray<{ date: string; items: readonly string[] }> = [
   {
+    date: '2026-12-26',
+    items: ['Long sleeves stay around the whole hand. Before, the thumb and the little finger could come through.'],
+  },
+  {
     date: '2026-12-25',
     items: [
       'New project has thirteen more presets: six skirts with pleats, a skirt cut in one piece, trousers with one piece per leg, a top with short sleeves, and a wrap jacket: plain, with a belt, with ties or with buttons.',
