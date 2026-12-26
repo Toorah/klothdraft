@@ -174,18 +174,14 @@ describe('grainline', () => {
 });
 
 describe('stay tape', () => {
-  it('stiffens only the fabric along its edge, and more so on a finer mesh', () => {
+  it('stiffens a strip of fabric along its edge, equally at every cloth detail', () => {
     const fabric = DEFAULT_FABRICS[0]!;
     const taped = rectangle();
     taped.points[2]!.edge = { taped: true };
-    const stiffest = [3, 1.5].map((step) => {
+    for (const step of [3, 1.2]) {
       const { facesU32, uvs, faceMu } = buildGarmentMesh([taped], [], DEFAULT_FABRICS, step);
-      faceMu.forEach((mu, f) => {
-        const atTop = [0, 1, 2].some((k) => uvs[facesU32[f * 4 + k]! * 2 + 1]! > 1 - 1e-6);
-        expect(mu > fabric.triKe * 1.01).toBe(atTop);
-      });
-      return Math.max(...faceMu) - fabric.triKe;
-    });
-    expect(stiffest[1]! / stiffest[0]!).toBeCloseTo(2, 3);
+      const fromTop = (f: number) => 50 - (50 * [0, 1, 2].reduce((sum, k) => sum + uvs[facesU32[f * 4 + k]! * 2 + 1]!, 0)) / 3;
+      faceMu.forEach((mu, f) => expect(mu).toBeCloseTo(fromTop(f) < 4 ? 150 : fabric.triKe, 3));
+    }
   });
 });

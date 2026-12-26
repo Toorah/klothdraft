@@ -83,10 +83,10 @@ const ZIP_COLOR = 0x8c969696; // grey, a little over half as wide as a seam line
 const BUTTON_LINE_COLOR = 0x66000000; // so thin that seam_line_vs dashes it
 
 /**
- * How hard stay tape is to stretch (N): 12 lets the waist of the trousers give about 5 %. The fabrics are much stretchier than
- * real ones, and far stiffer tape than this would need more iterations per step.
+ * Stay tape: how far from its edge it reaches (cm), and how hard it is to stretch (N/m). The fabrics are at 4 to 22, much
+ * stretchier than real ones. At 550 the solver no longer converges on a fine mesh, and the cloth flies apart.
  */
-const TAPE_STIFFNESS = 12;
+const TAPE = { width: 4, stiffness: 150 };
 
 const FALLBACK_FABRIC: FabricPreset = {
   id: '__default-fabric',
@@ -1157,9 +1157,10 @@ export function buildGarmentMesh(
       if (pinned.has(own)) pinned.add(copy);
     }
     const firstFace = faceValues.length;
-    const taped = new Set(
-      sampled.edgeRanges.flatMap((range) => (panel.points[range.edgeIdx]?.edge?.taped ? edgePoints(range, boundaryCount) : [])),
-    );
+    const taped = sampled.edgeRanges.flatMap((range) => {
+      const along = panel.points[range.edgeIdx]?.edge?.taped ? edgePoints(range, boundaryCount) : [];
+      return along.slice(1).map((local, k): [Vec2, Vec2] => [localPoints[along[k]!]!, localPoints[local]!]);
+    });
 
     for (const raw of triangles) {
       let ia = raw.a;
@@ -1202,8 +1203,9 @@ export function buildGarmentMesh(
       facePanelValues.push(panelIndex);
       faceDmValues.push(inv00, inv10, inv01, inv11);
       faceAreaValues.push(area);
-      // Tape is as strong on a fine mesh, where the triangles along the edge are narrower.
-      const tape = [ia, ib, ic].some((local) => taped.has(local)) ? 1 + TAPE_STIFFNESS / (step * 0.01 * fabric.triKe) : 1;
+      const middle: Vec2 = { x: (qa.x + qb.x + qc.x) / 3, y: (qa.y + qb.y + qc.y) / 3 };
+      const isTaped = taped.some(([a, b]) => distanceToSegment(middle, a, b) < TAPE.width);
+      const tape = isTaped ? Math.max(1, TAPE.stiffness / fabric.triKe) : 1;
       const mu = fabric.triKe * tape;
       const bulk = fabric.triKa * tape + mu;
       faceMuValues.push(mu);
