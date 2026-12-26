@@ -146,6 +146,7 @@ export const DEFAULT_FABRICS: FabricPreset[] = [
     weave: 'smooth',
   },
   // Added as a proposal: which fabrics belong here, and their values, are not decided. They stay within the range of those above.
+  // A heavy fabric needs enough of triKe, or its weight stretches a skirt until it slides off the waist.
   {
     id: 'cotton-lawn',
     name: 'Cotton Lawn',
@@ -255,8 +256,8 @@ export const DEFAULT_FABRICS: FabricPreset[] = [
     description:
       'Sweatshirt fabric, with stitches outside and loops inside.',
     density: 0.28,
-    triKe: 6.0,
-    triKa: 15.0,
+    triKe: 13.0,
+    triKa: 32.0,
     edgeKe: 0.0011,
     friction: 0.58,
     color: [0.56, 0.57, 0.6],
@@ -272,8 +273,8 @@ export const DEFAULT_FABRICS: FabricPreset[] = [
     description:
       'Firm double knit that keeps its shape, for skirts, fitted dresses and jackets.',
     density: 0.3,
-    triKe: 8.0,
-    triKa: 20.0,
+    triKe: 14.0,
+    triKa: 34.0,
     edgeKe: 0.0018,
     friction: 0.55,
     color: [0.2, 0.14, 0.26],
@@ -340,8 +341,8 @@ export const DEFAULT_FABRICS: FabricPreset[] = [
     description:
       'Thick felted wool for coats. The threads hardly show.',
     density: 0.48,
-    triKe: 13.0,
-    triKa: 32.0,
+    triKe: 22.0,
+    triKa: 45.0,
     edgeKe: 0.005,
     friction: 0.65,
     color: [0.5, 0.2, 0.12],
