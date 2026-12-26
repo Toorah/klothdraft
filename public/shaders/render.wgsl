@@ -1,11 +1,12 @@
-// Changed from upstream Atelier 3D: seam line pass; buttons, zippers, knots and pins; sharp folds are shaded with the normal of the face.
-// Atelier 3D — Studio PBR: Smooth-Shaded Cloth + Fit/Tension Heatmap
+// Changed from upstream Atelier 3D: seam line pass; buttons, zippers, knots and pins; sharp folds are shaded with the normal of the face; tight and loose areas in the colours of the legend.
+// Atelier 3D — Studio PBR: Smooth-Shaded Cloth + Tight and Loose Areas
 // + GPU Linear-Blend-Skinned MakeHuman Avatar (soft shadowed studio lighting)
 
 struct CameraUniforms {
     view_proj: mat4x4<f32>,
     eye_pos: vec4<f32>,
-    color: vec4<f32>,       // rgb = figure baseColor, w = heatmap_blend (0 = PBR fabric, 1 = fit heatmap)
+    color: vec4<f32>,       // rgb = figure baseColor, w = 1: show tight and loose areas
+    fit_colors: array<vec4<f32>, 5>, // from loose to tight
 };
 
 struct StudioUniforms {
@@ -31,7 +32,7 @@ struct StudioUniforms {
 @group(0) @binding(4) var<storage, read> positions: array<vec4<f32>>;
 @group(0) @binding(5) var<storage, read> uvs: array<vec2<f32>>;
 @group(0) @binding(6) var<storage, read> vert_colors: array<vec4<f32>>; // (r, g, b, sheen)
-@group(0) @binding(7) var<storage, read> vert_normals: array<vec4<f32>>; // (nx, ny, nz, strain)
+@group(0) @binding(7) var<storage, read> vert_normals: array<vec4<f32>>; // (nx, ny, nz, fit from -1, loose, to 1, tight)
 
 // Skeletal skinning matrices (24 bones, column-major mat4x4) for the avatar pipeline
 @group(1) @binding(0) var<storage, read> bone_mats: array<mat4x4<f32>>;
@@ -85,18 +86,11 @@ fn visibility_charlie(n_dot_l: f32, n_dot_v: f32, n_dot_lv: f32) -> f32 {
     return 1.0 / max(4.0 * (n_dot_l + n_dot_v - n_dot_l * n_dot_v), 1e-4);
 }
 
-fn strain_heatmap(strain: f32) -> vec3<f32> {
-    let t = clamp((strain - 0.96) / 0.14, 0.0, 1.0);
-    let c0 = vec3<f32>(0.16, 0.44, 0.92);
-    let c1 = vec3<f32>(0.18, 0.78, 0.56);
-    let c2 = vec3<f32>(0.96, 0.76, 0.18);
-    let c3 = vec3<f32>(0.92, 0.22, 0.20);
-    if (t < 0.33) {
-        return mix(c0, c1, t / 0.33);
-    } else if (t < 0.67) {
-        return mix(c1, c2, (t - 0.33) / 0.34);
-    }
-    return mix(c2, c3, (t - 0.67) / 0.33);
+// fit: -1 loose, 0 close, 1 tight.
+fn fit_color(fit: f32) -> vec3<f32> {
+    let at = clamp(fit * 2.0 + 2.0, 0.0, 4.0);
+    let i = min(u32(at), 3u);
+    return mix(cam.fit_colors[i].rgb, cam.fit_colors[i + 1u].rgb, at - f32(i));
 }
 
 // 3x3 PCF soft shadow lookup. textureSampleCompare is always issued (never
@@ -242,7 +236,7 @@ struct ClothVSOut {
     @location(1) uv: vec2<f32>,
     @location(2) color_sheen: vec4<f32>,
     @location(3) world_norm: vec3<f32>,
-    @location(4) strain: f32,
+    @location(4) fit: f32,
 };
 
 @vertex
@@ -254,7 +248,7 @@ fn cloth_vs(@builtin(vertex_index) vid: u32) -> ClothVSOut {
     out.uv = uvs[vid];
     out.color_sheen = vert_colors[vid];
     out.world_norm = ns.xyz;
-    out.strain = ns.w;
+    out.fit = ns.w;
     out.clip_pos = cam.view_proj * vec4<f32>(p, 1.0);
     return out;
 }
@@ -297,11 +291,8 @@ fn cloth_fs(in: ClothVSOut, @builtin(front_facing) is_front: bool) -> @location(
     let n_bump = normalize(n + tan_x * thread.x + tan_y * thread.y);
 
     let sheen_amt = clamp(in.color_sheen.w, 0.0, 1.0);
-    let heat_on = select(0.0, 1.0, cam.color.w > 0.5);
 
-    let fabric_albedo = pow(max(in.color_sheen.rgb, vec3<f32>(0.0)), vec3<f32>(2.2)) * weave * select(0.80, 1.0, is_front);
-    let heat_albedo = pow(max(strain_heatmap(in.strain), vec3<f32>(0.0)), vec3<f32>(2.2));
-    let base = mix(fabric_albedo, heat_albedo, heat_on);
+    let base = pow(max(in.color_sheen.rgb, vec3<f32>(0.0)), vec3<f32>(2.2)) * weave * select(0.80, 1.0, is_front);
 
     let hemi = mix(studio.hemi_ground.rgb, studio.hemi_sky.rgb, n_bump.y * 0.5 + 0.5);
 
@@ -320,18 +311,23 @@ fn cloth_fs(in: ClothVSOut, @builtin(front_facing) is_front: bool) -> @location(
     let kd = 1.0 - f;
 
     // Charlie velvet sheen, strongest at grazing angles.
-    let sheen_amt_eff = sheen_amt * (1.0 - 0.65 * heat_on);
     let charlie = distribution_charlie(n_dot_h, mix(0.55, 0.30, sheen_amt));
     let charlie_vis = visibility_charlie(ndl, n_dot_v, v_dot_h);
-    let sheen_lobe = charlie * charlie_vis * ndl * sheen_amt_eff;
+    let sheen_lobe = charlie * charlie_vis * ndl * sheen_amt;
     let sheen_color = mix(vec3<f32>(1.0), base, 0.55);
-    let sheen_grazing = pow(1.0 - n_dot_v, 4.0) * sheen_amt_eff * 0.35;
+    let sheen_grazing = pow(1.0 - n_dot_v, 4.0) * sheen_amt * 0.35;
 
     let fill_ndl = max(dot(n_bump, fill), 0.0);
     let rim_ndl = max(dot(n_bump, rim), 0.0);
 
     // Subtle translucent backlight (thin fabric glow when backlit).
     let back_ndl = max(dot(-n_bump, key), 0.0);
+    if (cam.color.w > 0.5) {
+        // Shaded only a little and not tone mapped, so that the colours stay those of the legend.
+        let light = 0.45 * ndl * sh + 0.35 * n_dot_v + 0.2 * (n_bump.y * 0.5 + 0.5);
+        return vec4<f32>(fit_color(in.fit) * mix(0.55, 1.0, smoothstep(0.0, 0.75, light)), 1.0);
+    }
+
     let trans = back_ndl * pow(max(dot(v, -key), 0.0), 2.0) * 0.30;
 
     var col = base * 0.55 * (
@@ -344,7 +340,7 @@ fn cloth_fs(in: ClothVSOut, @builtin(front_facing) is_front: bool) -> @location(
     col = col + sheen_color * hemi * sheen_grazing;
     col = col + base * studio.key_color.rgb * trans;
     col = col + studio.key_color.rgb * spec;
-    col = col + studio.rim_color.rgb * f * sheen_amt_eff * 0.25;
+    col = col + studio.rim_color.rgb * f * sheen_amt * 0.25;
 
     col = tonemap_gamma(col, studio.bg_top.w);
     return vec4<f32>(col, 1.0);

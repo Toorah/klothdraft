@@ -53,6 +53,7 @@ import { computeSkinMatrices, evaluateSkeletalClip } from './sim/skeleton';
 import { StepPacer } from './sim/stepPacer';
 import { NedoSolver, type NedoShaderBundle } from './sim/NedoSolver';
 import { Viewport3D } from './sim/Viewport3D';
+import { FIT_COLORS } from './sim/fitColors';
 import { WIGGLE_STEPS, wigglePush, type WiggleKind } from './sim/wiggle';
 import type { FigureFinishId, StudioSceneId } from './sim/studioScenes';
 import { blobToDataUrl, dataUrlToBlob, getReferenceFile, pruneReferenceFiles, putReferenceFile } from './project/referenceStore';
@@ -1921,10 +1922,13 @@ async function main(): Promise<void> {
   });
 
   const heatBtn = document.getElementById('btn-heatmap')!;
+  const fitLegend = document.getElementById('fit-legend')!;
+  fitLegend.style.setProperty('--fit-colors', FIT_COLORS.join(', '));
   heatBtn.addEventListener('click', () => {
     if (!viewport) return;
     viewport.heatmapMode = !viewport.heatmapMode;
     setToggle(heatBtn, viewport.heatmapMode);
+    fitLegend.hidden = !viewport.heatmapMode;
   });
 
   const seamColorsBtn = document.getElementById('btn-seam-colors')!;

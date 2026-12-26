@@ -4,6 +4,7 @@ export const CHANGES: ReadonlyArray<{ date: string; items: readonly string[] }> 
   {
     date: '2026-12-26',
     items: [
+      'Tight and loose areas has a legend and clearer colours. Loose now means how far the fabric is from the body. Before, loose areas looked the same as a close fit.',
       'Wiggle, in the Garment menu, shakes the garment for a moment while it simulates, so cloth that is caught on the mannequin comes loose and settles. Strong makes a few wide moves, Fast makes many small ones. A bar shows how far it is, with a button to stop it.',
       'Show FPS in the View menu shows the frames per second of the 3D view in its corner.',
       'Cloth settles sooner on devices that have power to spare: the simulation now does as many steps per screen refresh as fit, instead of one.',
