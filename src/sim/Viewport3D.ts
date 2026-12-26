@@ -3,7 +3,7 @@
 // pen moves cloth while fingers move the view, sideways panning, front/side/back buttons,
 // move and turn handles on the selected piece; the garment can be unbound; buttons, zippers and pins; pictures of the garment for the library;
 // a press takes the cloth that is seen under the pointer; pieces can be hidden; wind arrows on the floor;
-// smooth edges (multisampling), see-through fabrics and strips along the edges of the pieces.
+// smooth edges (multisampling), see-through fabrics and strips along the edges of the pieces; draws the preview of a fabric.
 import { fitColorUniforms } from './fitColors';
 import { type AvatarGender } from './avatar';
 import { SKINNED_VERTEX_STRIDE } from './avatarLoader';
@@ -12,6 +12,7 @@ import type { NedoSolver } from './NedoSolver';
 import { NO_ROTATION, type PieceMove, type Triple } from '../pattern/placement';
 import { intersectPlane, PieceGizmo, startHandleDrag, type GizmoView, type Ray, type ScreenPoint } from './gizmo';
 import { pickCloth, type PickedCloth, type Triangles } from './pickCloth';
+import { PREVIEW_FLOOR } from './previewObject';
 import { windDirection } from './wind';
 import { TouchPinch } from '../ui/touchPinch';
 import {
@@ -28,10 +29,29 @@ const PICTURE_SIZE = [384, 480] as const;
 /** Samples per pixel, which smooth the edges. WebGPU allows 1 or 4. */
 const SAMPLES = 4;
 
-interface DrawTargets {
+export interface DrawTargets {
   color: GPUTexture;
   depth: GPUTexture;
 }
+
+/** What is drawn as cloth: the garment, or the object that shows a fabric. */
+export type DrawnCloth = Pick<
+  NedoSolver,
+  | 'posBuf' | 'uvBuf' | 'colorBuf' | 'normalBuf' | 'indexBuf' | 'triangles' | 'sheer'
+  | 'edgeStripBuf' | 'numEdgeStrips' | 'seamLineBuf' | 'numSeamLines'
+  | 'closureLineBuf' | 'numClosureLines' | 'buttonBuf' | 'numButtons'
+>;
+
+interface ClothGroups {
+  main: GPUBindGroup;
+  shadow: GPUBindGroup;
+}
+
+/** Everything that decides how _draw shows the cloth. */
+type DrawnView = Pick<
+  Viewport3D,
+  'yaw' | 'pitch' | 'dist' | 'targetY' | 'floorY' | 'sceneId' | 'showDressForm' | 'bodyOnly' | 'showSeamColors' | 'heatmapMode' | 'windFrom'
+> & { targetX: number; targetZ: number };
 
 export type Viewport3DTool = 'orbit' | 'grab';
 
@@ -116,8 +136,7 @@ export class Viewport3D {
   private sceneBG: GPUBindGroup; // group 0 for backdrop, floor, static
   private formBG1: GPUBindGroup; // group 1 (bone matrices) for static
   private shadowStaticBG: GPUBindGroup;
-  private clothBG: GPUBindGroup | null = null;
-  private shadowClothBG: GPUBindGroup | null = null;
+  private clothGroups = new WeakMap<DrawnCloth, ClothGroups>();
 
   // Shadow map
   private shadowTex: GPUTexture;
@@ -791,31 +810,37 @@ export class Viewport3D {
   bindSolver(solver: NedoSolver | null): void {
     this.pulled = null; // its garment is gone
     this.boundSolver = solver;
-    if (!solver) return;
-    const shadowView = this.shadowTex.createView();
-    this.clothBG = this.device.createBindGroup({
+  }
+
+  private _groupsOf(cloth: DrawnCloth): ClothGroups {
+    const known = this.clothGroups.get(cloth);
+    if (known) return known;
+    const main = this.device.createBindGroup({
       label: 'cloth_main_bg',
       layout: this.bglCloth0,
       entries: [
         { binding: 0, resource: { buffer: this.camBuf } },
         { binding: 1, resource: { buffer: this.studioBuf } },
-        { binding: 2, resource: shadowView },
+        { binding: 2, resource: this.shadowTex.createView() },
         { binding: 3, resource: this.shadowSampler },
-        { binding: 4, resource: { buffer: solver.posBuf } },
-        { binding: 5, resource: { buffer: solver.uvBuf } },
-        { binding: 6, resource: { buffer: solver.colorBuf } },
-        { binding: 7, resource: { buffer: solver.normalBuf } },
+        { binding: 4, resource: { buffer: cloth.posBuf } },
+        { binding: 5, resource: { buffer: cloth.uvBuf } },
+        { binding: 6, resource: { buffer: cloth.colorBuf } },
+        { binding: 7, resource: { buffer: cloth.normalBuf } },
       ],
     });
-    this.shadowClothBG = this.device.createBindGroup({
+    const shadow = this.device.createBindGroup({
       label: 'cloth_shadow_bg',
       layout: this.bglShadowCloth0,
       entries: [
         { binding: 0, resource: { buffer: this.camBuf } },
         { binding: 1, resource: { buffer: this.studioBuf } },
-        { binding: 4, resource: { buffer: solver.posBuf } },
+        { binding: 4, resource: { buffer: cloth.posBuf } },
       ],
     });
+    const groups = { main, shadow };
+    this.clothGroups.set(cloth, groups);
+    return groups;
   }
 
   requestSnapshot(filename: string): void {
@@ -831,11 +856,11 @@ export class Viewport3D {
       this.canvas.height = h;
       this.targets?.color.destroy();
       this.targets?.depth.destroy();
-      this.targets = this._makeTargets(w, h);
+      this.targets = this.makeTargets(w, h);
     }
   }
 
-  private _makeTargets(width: number, height: number): DrawTargets {
+  makeTargets(width: number, height: number): DrawTargets {
     const make = (format: GPUTextureFormat) =>
       this.device.createTexture({
         size: [width, height],
@@ -869,37 +894,74 @@ export class Viewport3D {
     });
     const size = min.map((low, axis) => max[axis]! - low);
     const [width, height] = PICTURE_SIZE;
-    const format = navigator.gpu.getPreferredCanvasFormat();
-    const picture = this.device.createTexture({
-      size: [width, height],
-      format,
-      usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC,
-    });
-    const targets = this._makeTargets(width, height);
-    const bytesPerRow = width * 4;
-    const pixels = this.device.createBuffer({ size: bytesPerRow * height, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
 
     // Such as a pillow: seen from above, without the mannequin. A short top with sleeves is just as flat, but is worn.
     const lies = !this.showDressForm && size[1]! < Math.max(size[0]!, size[2]!) / 2;
-    const pictureView = {
+    const view: DrawnView = {
       yaw: 0.36,
       pitch: lies ? 0.6 : 0.1,
       dist: 1.35 * Math.max(size[1]!, (Math.hypot(size[0]!, size[2]!) * height) / width) + 0.25,
       targetX: (min[0]! + max[0]!) / 2,
       targetY: (min[1]! + max[1]!) / 2,
       targetZ: (min[2]! + max[2]!) / 2,
-      sceneId: 'daylight-loft' as const,
+      floorY: this.floorY,
+      sceneId: 'daylight-loft',
       showDressForm: !lies,
+      bodyOnly: false,
       showSeamColors: false,
       heatmapMode: false,
       windFrom: null,
     };
-    const { yaw, pitch, dist, targetX, targetY, targetZ, sceneId, showDressForm, showSeamColors, heatmapMode, windFrom } = this;
-    const encoder = this.device.createCommandEncoder({ label: 'library_picture' });
-    solver.encodeNormals(encoder);
-    Object.assign(this, pictureView);
-    this._draw(encoder, solver, picture, targets);
-    Object.assign(this, { yaw, pitch, dist, targetX, targetY, targetZ, sceneId, showDressForm, showSeamColors, heatmapMode, windFrom });
+    return this.readPicture(width, height, (picture, targets) => {
+      const encoder = this.device.createCommandEncoder({ label: 'library_picture' });
+      solver.encodeNormals(encoder);
+      this._drawView(view, encoder, solver, picture, targets);
+      this.device.queue.submit([encoder.finish()]);
+    });
+  }
+
+  /** The object that shows a fabric, `height` metres tall. Sends off its own commands, so the garment can be drawn before or after it. */
+  drawObject(cloth: DrawnCloth, height: number, yaw: number, target: GPUTexture, targets: DrawTargets): void {
+    const encoder = this.device.createCommandEncoder({ label: 'fabric_preview' });
+    const view: DrawnView = {
+      yaw,
+      pitch: 0.3,
+      dist: height * 1.75,
+      targetX: 0,
+      targetY: PREVIEW_FLOOR + height * 0.45,
+      targetZ: 0,
+      floorY: PREVIEW_FLOOR,
+      sceneId: this.sceneId,
+      showDressForm: false,
+      bodyOnly: false,
+      showSeamColors: false,
+      heatmapMode: false,
+      windFrom: null,
+    };
+    this._drawView(view, encoder, cloth, target, targets);
+    this.device.queue.submit([encoder.finish()]);
+  }
+
+  private _drawView(view: DrawnView, encoder: GPUCommandEncoder, cloth: DrawnCloth, target: GPUTexture, targets: DrawTargets): void {
+    const { yaw, pitch, dist, targetX, targetY, targetZ, floorY, sceneId, showDressForm, bodyOnly, showSeamColors, heatmapMode, windFrom } = this;
+    Object.assign(this, view);
+    this._draw(encoder, cloth, target, targets);
+    Object.assign(this, { yaw, pitch, dist, targetX, targetY, targetZ, floorY, sceneId, showDressForm, bodyOnly, showSeamColors, heatmapMode, windFrom });
+  }
+
+  /** Has `draw` make a picture and send off its commands, and reads it back. The width is a multiple of 64, see PICTURE_SIZE. */
+  async readPicture(width: number, height: number, draw: (picture: GPUTexture, targets: DrawTargets) => void): Promise<ImageData> {
+    const format = navigator.gpu.getPreferredCanvasFormat();
+    const picture = this.device.createTexture({
+      size: [width, height],
+      format,
+      usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC,
+    });
+    const targets = this.makeTargets(width, height);
+    const bytesPerRow = width * 4;
+    const pixels = this.device.createBuffer({ size: bytesPerRow * height, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
+    draw(picture, targets);
+    const encoder = this.device.createCommandEncoder({ label: 'read_picture' });
     encoder.copyTextureToBuffer({ texture: picture }, { buffer: pixels, bytesPerRow }, [width, height]);
     this.device.queue.submit([encoder.finish()]);
 
@@ -914,8 +976,9 @@ export class Viewport3D {
     return image;
   }
 
-  private _draw(encoder: GPUCommandEncoder, solver: NedoSolver | null, target: GPUTexture, samples: DrawTargets): void {
+  private _draw(encoder: GPUCommandEncoder, cloth: DrawnCloth | null, target: GPUTexture, samples: DrawTargets): void {
     const { eye } = this._cameraBasis();
+    const groups = cloth && this._groupsOf(cloth);
     const proj = mat4Perspective(Math.PI / 4, target.width / target.height, 0.02, 20.0);
     const view = mat4LookAt(eye, [this.targetX, this.targetY, this.targetZ], [0, 1, 0]);
     const vp = mat4Mul(proj, view);
@@ -967,11 +1030,11 @@ export class Viewport3D {
       shadowPass.drawIndexed(this.avatarIndexCount);
     }
 
-    if (solver && this.shadowClothBG) {
+    if (cloth && groups) {
       shadowPass.setPipeline(this.shadowClothPipeline);
-      shadowPass.setBindGroup(0, this.shadowClothBG);
-      shadowPass.setIndexBuffer(solver.indexBuf, 'uint32');
-      shadowPass.drawIndexed(solver.triangles.length);
+      shadowPass.setBindGroup(0, groups.shadow);
+      shadowPass.setIndexBuffer(cloth.indexBuf, 'uint32');
+      shadowPass.drawIndexed(cloth.triangles.length);
     }
     shadowPass.end();
 
@@ -1014,31 +1077,31 @@ export class Viewport3D {
       rpass.drawIndexed(this.avatarIndexCount);
     }
 
-    if (solver && this.clothBG) {
-      rpass.setPipeline(solver.sheer ? this.sheerClothPipeline : this.clothPipeline);
-      rpass.setBindGroup(0, this.clothBG);
-      rpass.setIndexBuffer(solver.indexBuf, 'uint32');
-      rpass.drawIndexed(solver.triangles.length);
+    if (cloth && groups) {
+      rpass.setPipeline(cloth.sheer ? this.sheerClothPipeline : this.clothPipeline);
+      rpass.setBindGroup(0, groups.main);
+      rpass.setIndexBuffer(cloth.indexBuf, 'uint32');
+      rpass.drawIndexed(cloth.triangles.length);
 
-      if (solver.edgeStripBuf) {
+      if (cloth.edgeStripBuf) {
         rpass.setPipeline(this.edgeStripPipeline);
-        rpass.setVertexBuffer(0, solver.edgeStripBuf);
-        rpass.draw(4, solver.numEdgeStrips);
+        rpass.setVertexBuffer(0, cloth.edgeStripBuf);
+        rpass.draw(4, cloth.numEdgeStrips);
       }
-      if (this.showSeamColors && solver.seamLineBuf) {
+      if (this.showSeamColors && cloth.seamLineBuf) {
         rpass.setPipeline(this.seamLinePipeline);
-        rpass.setVertexBuffer(0, solver.seamLineBuf);
-        rpass.draw(4, solver.numSeamLines);
+        rpass.setVertexBuffer(0, cloth.seamLineBuf);
+        rpass.draw(4, cloth.numSeamLines);
       }
-      if (solver.closureLineBuf) {
+      if (cloth.closureLineBuf) {
         rpass.setPipeline(this.seamLinePipeline);
-        rpass.setVertexBuffer(0, solver.closureLineBuf);
-        rpass.draw(4, solver.numClosureLines);
+        rpass.setVertexBuffer(0, cloth.closureLineBuf);
+        rpass.draw(4, cloth.numClosureLines);
       }
-      if (solver.buttonBuf) {
+      if (cloth.buttonBuf) {
         rpass.setPipeline(this.buttonPipeline);
-        rpass.setVertexBuffer(0, solver.buttonBuf);
-        rpass.draw(4, solver.numButtons);
+        rpass.setVertexBuffer(0, cloth.buttonBuf);
+        rpass.draw(4, cloth.numButtons);
       }
     }
 

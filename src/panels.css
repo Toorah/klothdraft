@@ -47,11 +47,17 @@ input[type="range"] { width: 100%; height: calc(var(--control) * 0.75); margin: 
   background-position: center;
   background-size: cover;
 }
+.fabric-list .fabric-chip { width: 56px; height: 56px; }
 .fabric-text { flex: 1; min-width: 0; }
 .fabric-name, .fabric-sub { display: block; }
 .fabric-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .fabric-sub { color: var(--muted); font-size: var(--text-s); }
 .fabric-check { color: var(--accent); }
+
+.fabric-preview { position: relative; display: grid; gap: 8px; }
+.fabric-preview[hidden] { display: none; }
+.fabric-preview canvas { width: 100%; aspect-ratio: 1; border-radius: var(--radius); cursor: grab; touch-action: pan-y; }
+.fabric-preview canvas:active { cursor: grabbing; }
 
 .fabric-use-row { display: flex; align-items: center; gap: 8px; min-width: 0; overflow-wrap: anywhere; }
 .fabric-use-row:empty { display: none; }

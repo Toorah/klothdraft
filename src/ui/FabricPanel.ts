@@ -1,4 +1,4 @@
-// Changed from upstream Atelier 3D: rewritten as a fabric manager with a list view and an edit view.
+// Changed from upstream Atelier 3D: rewritten as a fabric manager with a list view and an edit view; pictures and a turning preview of each fabric.
 import type { FabricPreset } from '../types';
 import { hexToRgb, isBuiltInFabric, rgbToHex } from '../fabric/presets';
 
@@ -12,6 +12,21 @@ export interface FabricPanelCallbacks {
   onDelete(fabric: FabricPreset): void;
   onError(message: string): void;
 }
+
+/** Draws fabrics in 3D, see FabricPreview. */
+export interface FabricPictures {
+  readonly canvas: HTMLCanvasElement;
+  turning: boolean;
+  pictureOf(fabric: FabricPreset): string | undefined;
+}
+
+/** Headings of the built-in fabrics. */
+const GROUPS: ReadonlyArray<[FabricPreset['category'], string]> = [
+  ['sheer', 'Light and sheer'],
+  ['woven', 'Woven'],
+  ['knit', 'Knits'],
+  ['heavy', 'Heavy'],
+];
 
 const WEIGHT_MIN = 20;
 const WEIGHT_MAX = 600;
@@ -82,8 +97,10 @@ function weightOf(fabric: FabricPreset): number {
   return Math.round(fabric.density * 1000);
 }
 
-function chipStyle(fabric: FabricPreset): string {
-  const photo = fabric.textureUrl ? `;background-image:url("${encodeURI(fabric.textureUrl)}")` : '';
+/** Its photo, or else its picture in 3D, on its colour. */
+function chipStyle(fabric: FabricPreset, picture?: string): string {
+  const url = fabric.textureUrl ?? picture;
+  const photo = url ? `;background-image:url("${encodeURI(url)}")` : '';
   return `background-color:${rgbToHex(fabric.color)}${photo}`;
 }
 
@@ -108,6 +125,8 @@ export class FabricPanel {
   private openId: string | null = null;
   private listScroll = 0;
   private shownHtml = '';
+  /** Missing until the 3D view has started, and where there is none. */
+  private pictures: FabricPictures | null = null;
 
   constructor(
     private readonly container: HTMLElement,
@@ -127,6 +146,35 @@ export class FabricPanel {
     if (this.openId && !this.openFabric()) this.show(null);
     else if (this.openId) this.syncUseRow();
     else this.renderList();
+  }
+
+  setPictures(pictures: FabricPictures): void {
+    this.pictures = pictures;
+    this.picturesReady();
+  }
+
+  /** New pictures are there, or they have to be made again for another light. */
+  picturesReady(): void {
+    if (this.openId) this.showPreview();
+    else this.renderList();
+  }
+
+  /** The fabric whose preview is seen now. */
+  get previewed(): FabricPreset | undefined {
+    return this.pictures?.canvas.offsetParent ? this.openFabric() : undefined;
+  }
+
+  /** Puts the preview in its place in the edit view. */
+  private showPreview(): void {
+    const fabric = this.openFabric();
+    const place = this.container.querySelector<HTMLElement>('[data-role="preview"]');
+    if (!this.pictures || !fabric || !place) return;
+    this.pictures.canvas.setAttribute('aria-label', `${fabric.name} on a turning object`);
+    place.hidden = false;
+    if (!place.contains(this.pictures.canvas)) place.prepend(this.pictures.canvas);
+    const turn = place.querySelector('[data-action="turn"]')!;
+    turn.classList.toggle('active', this.pictures.turning);
+    turn.setAttribute('aria-pressed', String(this.pictures.turning));
   }
 
   private openFabric(): FabricPreset | undefined {
@@ -149,6 +197,7 @@ export class FabricPanel {
       this.shownHtml = '';
       this.container.innerHTML = this.editMarkup(fabric);
       this.syncUseRow();
+      this.showPreview();
       this.container.querySelector<HTMLElement>('[data-action="back"]')?.focus({ preventScroll: true });
     } else {
       this.renderList();
@@ -159,6 +208,7 @@ export class FabricPanel {
   }
 
   private renderList(): void {
+    if (this.container.closest('[hidden]')) return; // opening the tab does it, so no pictures are made for nothing
     const own = this.fabrics.filter((f) => !isBuiltInFabric(f.id));
     const builtIn = this.fabrics.filter((f) => isBuiltInFabric(f.id));
     const target = this.targetText();
@@ -169,8 +219,11 @@ export class FabricPanel {
         }</p>
         <button type="button" class="btn" data-action="new" aria-label="New fabric"><svg><use href="#i-plus" /></svg>New</button>
       </div>
-      ${own.length > 0 ? `<h3>Your fabrics</h3><ul class="fabric-list">${own.map((f) => this.rowMarkup(f)).join('')}</ul><h3>Built in</h3>` : ''}
-      <ul class="fabric-list">${builtIn.map((f) => this.rowMarkup(f)).join('')}</ul>`;
+      ${own.length > 0 ? `<h3>Your fabrics</h3><ul class="fabric-list">${own.map((f) => this.rowMarkup(f)).join('')}</ul>` : ''}
+      ${GROUPS.map(([category, heading]) => {
+        const rows = builtIn.filter((f) => f.category === category).map((f) => this.rowMarkup(f));
+        return `<h3>${heading}</h3><ul class="fabric-list">${rows.join('')}</ul>`;
+      }).join('')}`;
     if (html === this.shownHtml) return;
 
     const focused = document.activeElement instanceof HTMLElement && this.container.contains(document.activeElement)
@@ -192,7 +245,7 @@ export class FabricPanel {
     const verb = isBuiltInFabric(fabric.id) ? 'View' : 'Edit';
     return `<li class="fabric-row${worn ? ' worn' : ''}" data-id="${escapeHtml(fabric.id)}">
       <button type="button" class="fabric-use" data-action="use" aria-pressed="${worn}"${this.pieceCount === 0 ? ' disabled' : ''}>
-        <span class="fabric-chip" style="${escapeHtml(chipStyle(fabric))}"></span>
+        <span class="fabric-chip" style="${escapeHtml(chipStyle(fabric, this.pictures?.pictureOf(fabric)))}"></span>
         <span class="fabric-text"><span class="fabric-name">${name}</span><span class="fabric-sub">${weightOf(fabric)} g/m²</span></span>
         ${worn ? '<svg class="fabric-check"><use href="#i-check" /></svg>' : ''}
       </button>
@@ -217,10 +270,14 @@ export class FabricPanel {
         <button type="button" class="btn" data-action="back"><svg><use href="#i-back" /></svg>All fabrics</button>
       </div>
       <h2 class="fabric-title" data-role="title">${escapeHtml(fabric.name)}</h2>
+      <div class="fabric-preview" data-role="preview" hidden>
+        <button type="button" class="btn toggle" data-action="turn">Turn slowly</button>
+        <p class="fabric-hint">Drag to turn it. The shape is the same for every fabric, so it does not show how one falls.</p>
+      </div>
       ${
         builtIn
           ? `<p class="fabric-hint">${escapeHtml(fabric.description)}</p>
-             <p class="fabric-hint">Built-in fabrics stay as they are. Make a copy to change the colour or feel.</p>
+             <p class="fabric-hint">Built-in fabrics stay as they are. Make a copy to change the colour or feel. Their weight, stretch and stiffness are estimates, not measurements.</p>
              <button type="button" class="btn primary" data-action="copy">Copy and edit</button>`
           : ''
       }
@@ -296,6 +353,10 @@ export class FabricPanel {
       case 'open':
         if (fabric) this.show(fabric.id);
         break;
+      case 'turn':
+        if (this.pictures) this.pictures.turning = !this.pictures.turning;
+        this.showPreview();
+        break;
       case 'use':
         if (fabric) this.callbacks.onUse(fabric.id);
         break;
@@ -341,6 +402,7 @@ export class FabricPanel {
       if (name && name !== fabric.name) {
         fabric.name = name;
         this.container.querySelector('[data-role="title"]')!.textContent = name;
+        this.showPreview();
         this.callbacks.onEdit(fabric, false);
       }
       input.value = fabric.name;

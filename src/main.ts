@@ -34,6 +34,7 @@ import {
   saveLibrary,
 } from './fabric/library';
 import { FabricPanel } from './ui/FabricPanel';
+import { FabricPreview } from './sim/FabricPreview';
 import { ActionBar } from './ui/ActionBar';
 import { AvatarPanel } from './ui/AvatarPanel';
 import { initChangeList } from './ui/changeList';
@@ -360,6 +361,7 @@ async function main(): Promise<void> {
   let body: ShapedBody | null = null;
   let bodySizes = '';
   let viewport: Viewport3D | null = null;
+  let fabricPreview: FabricPreview | null = null;
   let solver: NedoSolver | null = null;
   let simPaused = true;
   let simStepsSinceReset = 0;
@@ -960,6 +962,7 @@ async function main(): Promise<void> {
   const applyScene = () => {
     const chosen = sceneSelect.value;
     if (viewport) viewport.sceneId = chosen === 'match' ? (isLightTheme() ? 'daylight-loft' : 'daylight-dark') : (chosen as StudioSceneId);
+    if (fabricPreview) fabricPanel.picturesReady();
   };
   const applyTheme = () => {
     applyScene();
@@ -1180,6 +1183,11 @@ async function main(): Promise<void> {
     },
     onError: showError,
   });
+
+  if (viewport) {
+    fabricPreview = new FabricPreview(viewport, () => fabricPanel.picturesReady());
+    fabricPanel.setPictures(fabricPreview);
+  }
 
   avatarSelect.value = avatarGender;
   syncUI();
@@ -1793,6 +1801,7 @@ async function main(): Promise<void> {
       panelTab(t).tabIndex = t === tab ? 0 : -1;
       document.getElementById(`page-${t}`)!.hidden = t !== tab;
     }
+    if (tab === 'fabrics') fabricPanel.picturesReady();
   }
   function showPanelTab(tab: PanelTab): void {
     if (!workspace.classList.contains('panel-open')) choosePanelOpen(true);
@@ -2148,6 +2157,9 @@ async function main(): Promise<void> {
       if (steps > 0) void device.queue.onSubmittedWorkDone().then(() => timed.frameDone(steps, started, performance.now()));
       viewport.flushSnapshotIfPending();
     }
+
+    const previewed = fabricPanel.previewed;
+    if (previewed) fabricPreview?.frame(previewed, dtMs / 1000);
 
     if (fpsAccum >= 450) {
       const perSecond = (n: number) => ((n * 1000) / fpsAccum).toFixed(0);

@@ -545,10 +545,9 @@ kbd { color: var(--muted); font: inherit; white-space: nowrap; }
   .action-items { margin-block: -4px; padding-block: 4px; }
   .side-panel { width: 290px; }
   .panel-page { gap: 12px; padding: 12px; }
-  .fabric-list .fabric-chip { width: 20px; height: 20px; border-radius: 4px; }
+  .fabric-list .fabric-chip { width: 44px; height: 44px; }
   .fabric-list .fabric-use { min-height: 32px; padding-block: 2px; }
   .fabric-list .fabric-check { display: none; } /* the row is highlighted */
-  .fabric-list .fabric-text { display: flex; align-items: center; justify-content: space-between; gap: 8px; white-space: nowrap; }
 }
 
 /* Narrow window: the tabs and the side panel get a row of their own. */
