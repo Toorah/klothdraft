@@ -683,11 +683,15 @@ function outfit(
   };
 }
 
-const shirtOverTrousers = () =>
-  outfit([
+const shirtOverTrousers = () => {
+  const shirt = createButtonShirt();
+  // As curved as usual, the body pieces run into the trousers, and start so far outside them that the front edge folds over on the way in.
+  for (const { placement } of shirt.panels) if (placement.zone === 'front' || placement.zone === 'back') placement.curvature = 0.4;
+  return outfit([
     { name: 'Trousers', fabricId: 'belgian-linen', garment: createTrousers() },
-    { name: 'Shirt', fabricId: DEFAULT_FABRIC_ID, garment: createButtonShirt() },
+    { name: 'Shirt', fabricId: DEFAULT_FABRIC_ID, garment: shirt },
   ]);
+};
 
 export interface Preset {
   /** Also the name of its 3D picture, public/presets/<id>.webp, which scripts/preset_pictures.mjs makes. */
