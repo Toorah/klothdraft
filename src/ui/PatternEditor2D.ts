@@ -23,7 +23,8 @@ import { canSewShut, dartSize, dartTips, newDart, openHoles, resizeDart } from '
 import { placementRotation, rotate } from '../pattern/placement';
 import { alongRun, changeRun, edgeRun, mirrorRun, placeOnRun, runCorners, seamEdges } from '../pattern/seamRuns';
 import { insertPoint, remapEdges, rememberPoints } from '../pattern/editEdges';
-import { cutPiece, cutProblem, type CutProblem } from '../pattern/cutPiece';
+import { cutPiece, cutProblem } from '../pattern/cutPiece';
+import { openSlits, slitProblem, type CutProblem, type SlitProblem } from '../pattern/cutPath';
 import { placeOnLines } from '../pattern/patch';
 import { findTwin, mirrorEdge, mirrorPoints, placeTwin, syncTwin } from '../pattern/mirrorLink';
 import { moveHandle, pointType, releaseSymmetric, setPointType, type PointType } from '../pattern/pointType';
@@ -110,7 +111,8 @@ export interface EditorContext {
   /** The picked edge is on this closed line. `blocked` if it should be cut out but is not clear of an edge or hole. */
   shape: { cut: InnerLine['cut'] | null; canSew: boolean; blocked: boolean; width: string; length: string } | null;
   /** The picked edge is on this open line, and why that cannot cut the piece in two, if it cannot. */
-  openLine: { problem: CutProblem | null } | null;
+  /** Why the line cannot cut the piece in two, and why it cannot be a slit. */
+  openLine: { problem: CutProblem | null; slit: boolean; slitProblem: SlitProblem | null } | null;
   /** The picked notch, dart or group of pleats. `distance` is measured from the nearer end of its edge; `legs` are the sides of a dart. */
   mark: { kind: MarkRef['kind']; distance: string; width: string; legs: [string, string] } | null;
   /** The picked group of pleats. `fits` is how many of them there is room for, `sewn` the length of the edge once sewn; `bottom` is the depth at the other end, null if pleats there have their own, and `least` what there is room for if that is less. */
@@ -2251,8 +2253,10 @@ export class PatternEditor2D {
       : themeValue('draft-outline');
     ctx.lineWidth = selected ? 1.8 : 1.2;
     ctx.stroke();
+    const slits = openSlits(panel, this.seams);
     for (const edge of allEdges(panel).slice(panel.points.length)) {
-      ctx.setLineDash(open.has(placeOf(panel, edge)!.line!) ? [] : [7, 4]);
+      const line = placeOf(panel, edge)!.line!;
+      ctx.setLineDash(open.has(line) || slits.has(line) ? [] : [7, 4]);
       tracePolyline(ctx, this.sampleEdgeScreen(panel, edge, 36), false);
       ctx.stroke();
     }
@@ -4349,7 +4353,7 @@ export class PatternEditor2D {
 
   /** The lines of a piece that are really cut out, with their shape. */
   private openHoles(panel: PatternPanel): Map<InnerLine, Vec2[]> {
-    if (!panel.lines?.some((line) => line.cut)) return new Map();
+    if (!panel.lines?.some((line) => line.cut && line.closed)) return new Map();
     return openHoles(panel, samplePanelOutline({ ...panel, lines: undefined }, 1).pts);
   }
 
@@ -4376,7 +4380,9 @@ export class PatternEditor2D {
 
   private openLineContext(): EditorContext['openLine'] {
     const [line] = this.pickedLines();
-    return line && !line.closed ? { problem: cutProblem(this.getSelectedPanel()!, line) } : null;
+    if (!line || line.closed) return null;
+    const panel = this.getSelectedPanel()!;
+    return { problem: cutProblem(panel, line), slit: line.cut === 'slit', slitProblem: slitProblem(panel, this.seams, line) };
   }
 
   /** Cut the selected piece in two along the selected line, and with symmetry on along its mirror image too. */
@@ -4410,9 +4416,9 @@ export class PatternEditor2D {
     };
   }
 
-  /** Cut the selected shape out, as a hole or a dart, or make it a plain line again. */
-  public setShapeCut(cut: InnerLine['cut'] | null): void {
-    for (const line of this.pickedShapes()) {
+  /** Cut the selected shape out, as a hole or a dart, or open the selected line as a slit, or make it a plain line again. */
+  public setLineCut(cut: InnerLine['cut'] | null): void {
+    for (const line of this.pickedLines()) {
       if (cut) line.cut = cut;
       else delete line.cut;
     }
