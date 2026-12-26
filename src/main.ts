@@ -344,6 +344,7 @@ async function main(): Promise<void> {
     fast: { edgeCm: 3.0, iters: 16 },
     studio: { edgeCm: 2.2, iters: 24 },
     high: { edgeCm: 1.8, iters: 28 },
+    veryHigh: { edgeCm: 1.2, iters: 32 },
   } as const;
   let meshEdgeCm = 2.2;
   let nedoIters = 24;
@@ -360,6 +361,11 @@ async function main(): Promise<void> {
       device.addEventListener('uncapturederror', (e) => {
         console.error('WebGPU error:', e.error);
         showError(`The 3D view ran into a problem: ${e.error?.message ?? String(e.error)}`);
+      });
+      // The system stops the graphics device when a step keeps it busy for too long.
+      void device.lost.then((info) => {
+        console.error('WebGPU device lost:', info.message);
+        showError('The 3D view was stopped, probably because it was too much for this device. Reload the page, which keeps your patterns, and choose a lower Cloth detail in the Garment menu.');
       });
 
       // New with every build, so that a cached shader never runs with newer code.
@@ -1850,7 +1856,7 @@ async function main(): Promise<void> {
   const qualitySelect = document.getElementById('quality-select') as HTMLSelectElement;
   qualitySelect.addEventListener('change', () => {
     closeMenus();
-    const preset = qualityConfig[qualitySelect.value as 'fast' | 'studio' | 'high'];
+    const preset = qualityConfig[qualitySelect.value as keyof typeof qualityConfig];
     if (preset) {
       meshEdgeCm = preset.edgeCm;
       nedoIters = preset.iters;
