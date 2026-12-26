@@ -33,7 +33,7 @@ Klothdraft is free and open source. There is nothing to install and no account. 
 - Turn the outlines in a PDF into pieces, or follow a curve by tapping points along it
 
 **Fitting in 3D**
-- Female and male mannequins, set by bust, waist, hips, height, shoulder width, back length, arm length and inside leg
+- Female and male mannequins, set by bust, waist, hips, height, shoulder width, back length, arm length, inside leg, neck, upper arm and thigh
 - Eight built-in fabrics, and your own with weight, stretch, stiffness and a photo
 - Layers of fabric that rest on each other
 - Buttons, zippers and ties that open and close
