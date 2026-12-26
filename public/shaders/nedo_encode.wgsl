@@ -79,8 +79,8 @@ fn layernorm_96_x8(v0: real4, v1: real4, c: u32) -> array<real4, 2> {
     if (c < 2u)  { sh_b0[c] += sh_b0[c + 2u];  sh_b1[c] += sh_b1[c + 2u]; }
     workgroupBarrier();
     if (c == 0u) {
-        sh_b0[0] = inverseSqrt(sh_b0[0] + sh_b0[1] + real4(EPS));
-        sh_b1[0] = inverseSqrt(sh_b1[0] + sh_b1[1] + real4(EPS));
+        sh_b0[0] = inverseSqrt(sh_b0[0] + sh_b0[1] + real(EPS));
+        sh_b1[0] = inverseSqrt(sh_b1[0] + sh_b1[1] + real(EPS));
     }
     workgroupBarrier();
 
