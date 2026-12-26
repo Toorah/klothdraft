@@ -145,10 +145,14 @@
               <input id="inp-pressure" type="range" min="0" step="1" />
             </div>
             <button class="menu-item menu-toggle" data-press="#btn-grab3d" aria-pressed="false">Pull cloth<svg class="check"><use href="#i-check" /></svg></button>
-            <button class="menu-item submenu-trigger" id="btn-wiggle" aria-haspopup="true" aria-expanded="false" aria-controls="wiggle-menu" disabled>Wiggle<svg class="arrow"><use href="#i-right" /></svg></button>
-            <div class="submenu" id="wiggle-menu" popover role="group" aria-label="Wiggle">
-              <button class="menu-item menu-toggle" id="btn-wiggle-strong" title="Shake the garment with a few wide moves while it simulates, so it settles" aria-pressed="false" disabled>Strong<svg class="check"><use href="#i-check" /></svg></button>
-              <button class="menu-item menu-toggle" id="btn-wiggle-fast" title="Shake the garment with many small moves while it simulates, so it settles" aria-pressed="false" disabled>Fast<svg class="check"><use href="#i-check" /></svg></button>
+            <button class="menu-item submenu-trigger" id="btn-extras" aria-haspopup="true" aria-expanded="false" aria-controls="extras-menu">Extras<svg class="arrow"><use href="#i-right" /></svg></button>
+            <div class="submenu" id="extras-menu" popover role="group" aria-label="Extras">
+              <button class="menu-item submenu-trigger" id="btn-wiggle" aria-haspopup="true" aria-expanded="false" aria-controls="wiggle-menu" disabled>Wiggle<svg class="arrow"><use href="#i-right" /></svg></button>
+              <div class="submenu" id="wiggle-menu" popover role="group" aria-label="Wiggle">
+                <button class="menu-item menu-toggle" id="btn-wiggle-strong" title="Shake the garment with a few wide moves while it simulates, so it settles" aria-pressed="false" disabled>Strong<svg class="check"><use href="#i-check" /></svg></button>
+                <button class="menu-item menu-toggle" id="btn-wiggle-fast" title="Shake the garment with many small moves while it simulates, so it settles" aria-pressed="false" disabled>Fast<svg class="check"><use href="#i-check" /></svg></button>
+              </div>
+              <button class="menu-item menu-toggle" id="btn-wind" title="Wind blows on the garment while it simulates" aria-pressed="false">Wind<svg class="check"><use href="#i-check" /></svg></button>
             </div>
             <div class="menu-sep"></div>
             <div class="menu-field">
@@ -310,6 +314,16 @@
             <label for="wiggle-progress">Wiggling the fabric</label>
             <progress id="wiggle-progress"></progress>
             <button class="btn" id="wiggle-stop">Stop</button>
+          </div>
+          <div class="wind-controls" id="wind-controls" role="group" aria-label="Wind" hidden>
+            <div class="wind-row"><b>Wind</b><button class="btn icon quiet" id="wind-close" aria-label="Turn wind off" title="Turn wind off"><svg><use href="#i-close" /></svg></button></div>
+            <div class="wind-strengths" role="group" aria-label="Strength">
+              <button class="btn toggle" data-wind="light" aria-pressed="false">Light</button>
+              <button class="btn toggle" data-wind="medium" aria-pressed="false">Medium</button>
+              <button class="btn toggle" data-wind="strong" aria-pressed="false">Strong</button>
+            </div>
+            <div class="wind-row"><label for="inp-wind-from">Comes from</label><output id="wind-from" for="inp-wind-from"></output></div>
+            <input id="inp-wind-from" type="range" min="0" max="355" step="5" value="0" />
           </div>
           <p class="pane-status fps" id="fps-3d" hidden></p>
           <p class="pane-status" id="stats-3d">Loading the 3D view…</p>

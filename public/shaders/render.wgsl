@@ -1,4 +1,4 @@
-// Changed from upstream Atelier 3D: seam line pass; buttons, zippers, knots and pins; sharp folds are shaded with the normal of the face; tight and loose areas in the colours of the legend.
+// Changed from upstream Atelier 3D: seam line pass; buttons, zippers, knots and pins; sharp folds are shaded with the normal of the face; tight and loose areas in the colours of the legend; wind arrows on the floor.
 // Atelier 3D — Studio PBR: Smooth-Shaded Cloth + Tight and Loose Areas
 // + GPU Linear-Blend-Skinned MakeHuman Avatar (soft shadowed studio lighting)
 
@@ -7,6 +7,7 @@ struct CameraUniforms {
     eye_pos: vec4<f32>,
     color: vec4<f32>,       // rgb = figure baseColor, w = 1: show tight and loose areas
     fit_colors: array<vec4<f32>, 5>, // from loose to tight
+    wind: vec4<f32>,        // xy = which way it blows along x and z, w = 1: show it on the floor
 };
 
 struct StudioUniforms {
@@ -185,6 +186,16 @@ fn floor_vs(@builtin(vertex_index) vid: u32) -> FloorOut {
     return out;
 }
 
+/// Distance (m) to an arrow on the floor, negative inside. There is one on either side of the body, so that one is in view from anywhere.
+fn wind_arrow(p: vec2<f32>) -> f32 {
+    let along = dot(p, cam.wind.xy);
+    let side = abs(dot(p, vec2<f32>(-cam.wind.y, cam.wind.x)));
+    let x = along - select(-0.45, 0.45, along > 0.0); // 0.4 m long
+    let shaft = max(max(-0.2 - x, x - 0.03), side - 0.03);
+    let head = max(0.02 - x, 0.8 * side + 0.6 * (x - 0.2));
+    return min(shaft, head);
+}
+
 @fragment
 fn floor_fs(in: FloorOut) -> @location(0) vec4<f32> {
     let n = vec3<f32>(0.0, 1.0, 0.0);
@@ -214,6 +225,16 @@ fn floor_fs(in: FloorOut) -> @location(0) vec4<f32> {
     col = tonemap_gamma(col, studio.bg_top.w);
 
     let alpha = 1.0 - smoothstep(1.2, 4.2, r);
+
+    // White with a dark outline, which shows on every floor.
+    let arrow = wind_arrow(in.world_pos.xz);
+    let blur = max(fwidth(arrow), 1e-5);
+    let inside = 1.0 - smoothstep(-blur, blur, arrow);
+    let outline = 1.0 - smoothstep(-blur, blur, arrow - 0.012);
+    if (cam.wind.w > 0.0) {
+        col = mix(mix(col, vec3<f32>(0.1), outline), vec3<f32>(1.0), inside);
+        return vec4<f32>(col, max(alpha, outline));
+    }
     return vec4<f32>(col, alpha);
 }
 

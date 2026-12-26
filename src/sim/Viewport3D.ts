@@ -2,7 +2,7 @@
 // Changed from upstream Atelier 3D: single-pointer drag tracking, two-finger pan/pinch, seam colours, body-only view,
 // pen moves cloth while fingers move the view, sideways panning, front/side/back buttons,
 // move and turn handles on the selected piece; the garment can be unbound; buttons, zippers and pins; pictures of the garment for the library;
-// a press takes the cloth that is seen under the pointer; pieces can be hidden.
+// a press takes the cloth that is seen under the pointer; pieces can be hidden; wind arrows on the floor.
 import { fitColorUniforms } from './fitColors';
 import { type AvatarGender } from './avatar';
 import { SKINNED_VERTEX_STRIDE } from './avatarLoader';
@@ -11,6 +11,7 @@ import type { NedoSolver } from './NedoSolver';
 import { NO_ROTATION, type PieceMove, type Triple } from '../pattern/placement';
 import { intersectPlane, PieceGizmo, startHandleDrag, type GizmoView, type Ray, type ScreenPoint } from './gizmo';
 import { pickCloth, type PickedCloth, type Triangles } from './pickCloth';
+import { windDirection } from './wind';
 import { TouchPinch } from '../ui/touchPinch';
 import {
   getFigureColor,
@@ -126,6 +127,8 @@ export class Viewport3D {
   turntable = false;
   heatmapMode = false;
   showSeamColors = true;
+  /** Degrees around the vertical axis that the wind comes from, shown by arrows on the floor; null for none. */
+  windFrom: number | null = null;
   /** The pieces are held still at their start positions, so they can be moved and turned. */
   arrangeMode = false;
   /** Piece that gets the move and turn handles; -1 for none. */
@@ -359,7 +362,7 @@ export class Viewport3D {
     });
 
     this.camBuf = device.createBuffer({
-      size: 176, // mat4 (64) + eye_pos (16) + color/heatmap (16) + colours for tight and loose areas (80)
+      size: 192, // mat4 (64) + eye_pos (16) + color/heatmap (16) + colours for tight and loose areas (80) + wind (16)
       usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
     });
     this.studioBuf = device.createBuffer({
@@ -841,13 +844,14 @@ export class Viewport3D {
       showDressForm: !lies,
       showSeamColors: false,
       heatmapMode: false,
+      windFrom: null,
     };
-    const { yaw, pitch, dist, targetX, targetY, targetZ, sceneId, showDressForm, showSeamColors, heatmapMode } = this;
+    const { yaw, pitch, dist, targetX, targetY, targetZ, sceneId, showDressForm, showSeamColors, heatmapMode, windFrom } = this;
     const encoder = this.device.createCommandEncoder({ label: 'library_picture' });
     solver.encodeNormals(encoder);
     Object.assign(this, pictureView);
     this._draw(encoder, solver, color, depth);
-    Object.assign(this, { yaw, pitch, dist, targetX, targetY, targetZ, sceneId, showDressForm, showSeamColors, heatmapMode });
+    Object.assign(this, { yaw, pitch, dist, targetX, targetY, targetZ, sceneId, showDressForm, showSeamColors, heatmapMode, windFrom });
     encoder.copyTextureToBuffer({ texture: color }, { buffer: pixels, bytesPerRow }, [width, height]);
     this.device.queue.submit([encoder.finish()]);
 
@@ -869,7 +873,7 @@ export class Viewport3D {
     const vp = mat4Mul(proj, view);
 
     const figureColor = getFigureColor(this.figureFinish);
-    const camData = new Float32Array(44);
+    const camData = new Float32Array(48);
     camData.set(vp, 0);
     camData.set([eye[0], eye[1], eye[2], 1.0], 16);
     camData.set(
@@ -877,6 +881,10 @@ export class Viewport3D {
       20,
     );
     camData.set(fitColorUniforms(), 24);
+    if (this.windFrom !== null) {
+      const [x, , z] = windDirection(this.windFrom);
+      camData.set([x, z, 0, 1], 44);
+    }
     this.device.queue.writeBuffer(this.camBuf, 0, camData);
 
     const studioData = packStudioUniforms(this.sceneId, this.figureFinish, this.floorY);

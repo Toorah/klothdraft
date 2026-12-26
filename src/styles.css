@@ -259,6 +259,26 @@ kbd { color: var(--muted); font: inherit; white-space: nowrap; }
 .fit-legend span:nth-child(2) { text-align: center; }
 .fit-legend span:last-child { text-align: right; }
 .fit-legend b { display: block; color: var(--text); font-size: var(--text-m); }
+.wind-controls {
+  position: absolute;
+  right: 12px;
+  top: 12px;
+  z-index: 5;
+  display: grid;
+  gap: 6px;
+  width: min(230px, 100% - 24px);
+  padding: 6px 10px 10px;
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+.wind-controls[hidden] { display: none; }
+/* Makes room for a message at the top. */
+.pane-body:has(> .wiggle-notice:not([hidden]), > #stats-3d:not(:empty)) .wind-controls { top: calc(var(--control) + 32px); }
+.wind-row { display: flex; align-items: center; justify-content: space-between; }
+.wind-row .btn { margin-right: -6px; }
+.wind-strengths { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; }
+.wind-strengths .btn { padding: 0; }
+.wind-controls input { width: 100%; margin: 0; accent-color: var(--accent); }
 .view-controls { position: absolute; right: 12px; bottom: 12px; z-index: 5; display: flex; gap: 4px; }
 
 .pane-toolbar {
