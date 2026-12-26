@@ -8,8 +8,8 @@
 // choice of design and light or dark; shortcuts run from the table in ui/shortcuts.ts;
 // buttons and zippers that open and close; build number and list of changes; sleeves placed around an arm;
 // a linked tablet sends its pattern to the computer; privacy and cookies; pressure inside closed shapes;
-// library of presets and own patterns; layers; frame rate in the 3D view; wind.
-import type { AvatarMeasurements, FabricPreset, GarmentProject, PatternPanel, PlacementZone, SheetReference } from './types';
+// library of presets and own patterns; layers; frame rate in the 3D view; wind; text boxes in the pattern.
+import type { AvatarMeasurements, FabricPreset, GarmentProject, PatternPanel, PlacementZone, SheetReference, TextBox } from './types';
 import { PRESETS, type Preset } from './pattern/presets';
 import { closedButtons, closureState, renewButtons, setAllOpen } from './pattern/closures';
 import { exportPanelsToSvg, importSvgToPanels } from './pattern/svgIO';
@@ -84,6 +84,7 @@ function snapshotPatternState(project: GarmentProject): string {
     avatarGender: project.avatarGender,
     measurements: project.measurements,
     pressure: project.pressure,
+    texts: project.texts,
   });
 }
 
@@ -108,8 +109,10 @@ function applyPatternSnapshot(project: GarmentProject, snap: string): void {
     avatarGender: AvatarGender;
     measurements: AvatarMeasurements;
     pressure?: number;
+    texts?: TextBox[];
   };
   project.pressure = parsed.pressure;
+  project.texts = parsed.texts;
   project.avatarGender = parsed.avatarGender;
   project.measurements = parsed.measurements;
   project.panels = parsed.panels;
@@ -752,7 +755,7 @@ async function main(): Promise<void> {
     for (const { id } of worn) off.delete(id);
     if (off.has(project.selectedPanelId ?? '')) project.selectedPanelId = null;
     const sel = project.panels.find((p) => p.id === project.selectedPanelId) ?? null;
-    editor2d.setData(project.panels, project.seams, project.fabrics, project.selectedPanelId, project.reference ?? null, off);
+    editor2d.setData(project.panels, project.seams, project.fabrics, project.selectedPanelId, project.reference ?? null, off, project.texts);
     document.getElementById('btn-sheet')!.hidden = !project.reference;
     if (!project.reference && editor2d.activeTool === 'sheet') setTool('select');
     if (viewport) viewport.selectedPanel = project.panels.findIndex((p) => p.id === project.selectedPanelId);
@@ -908,6 +911,12 @@ async function main(): Promise<void> {
     },
     onNoOutlines: () =>
       showNotice('This page has no closed outlines to make pieces from. It may be a scan. Draw over it instead.'),
+    onChangeTexts(texts) {
+      pushUndoState();
+      getProject().texts = texts;
+      syncUI();
+      scheduleAutosave();
+    },
     onToolDone: () => setTool('select'),
     onSelectPanel(panelId) {
       getProject().selectedPanelId = panelId;
@@ -1574,7 +1583,7 @@ async function main(): Promise<void> {
   let linkedText = sessionStorage.getItem(LINKED_KEY) ?? '';
   let receiveTurn = 0;
   const bodyText = ({ avatarGender, measurements }: GarmentProject) => JSON.stringify([avatarGender, measurements]);
-  const linkedState = (project: GarmentProject) => patternText(project, []) + bodyText(project) + (project.pressure ?? 0);
+  const linkedState = (project: GarmentProject) => patternText(project, []) + bodyText(project) + (project.pressure ?? 0) + (project.texts?.length ? JSON.stringify(project.texts) : '');
   // After a reload, the same tab goes on following the tablet.
   if (linkedText) linkedTab = tabs.find((tab) => linkedState(tab.project) === linkedText) ?? null;
 
@@ -1712,6 +1721,16 @@ async function main(): Promise<void> {
   }
   setShownMarks(shownMarks);
 
+  const TEXTS_KEY = 'atelier-3d-hide-texts';
+  const textsBtn = document.getElementById('btn-show-texts')!;
+  const setTextsShown = (shown: boolean) => {
+    editor2d.setTextsShown(shown);
+    setToggle(textsBtn, shown);
+    localStorage.setItem(TEXTS_KEY, shown ? '0' : '1');
+  };
+  textsBtn.addEventListener('click', () => setTextsShown(!textsBtn.classList.contains('active')));
+  setTextsShown(localStorage.getItem(TEXTS_KEY) !== '1');
+
   undoBtn.addEventListener('click', undo);
   redoBtn.addEventListener('click', redo);
   document.getElementById('mi-fit2d')!.addEventListener('click', () => editor2d.fitToView());
@@ -1721,6 +1740,7 @@ async function main(): Promise<void> {
   // 2D Tool segmented buttons
   const toolGroup = document.getElementById('tool-group')!;
   function setTool(tool: EditorTool): void {
+    if (tool === 'text') setTextsShown(true);
     editor2d.setTool(tool);
     toolGroup.querySelectorAll<HTMLButtonElement>('button[data-tool]').forEach((b) => {
       setToggle(b, b.dataset.tool === tool);
