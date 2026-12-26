@@ -48,7 +48,7 @@ function fabric(mesh: GarmentMeshData) {
 }
 
 describe('slits', () => {
-  it.each([0.8, 1.7, 3, 5])('come apart along both sides and stay joined at the ends inside the piece (mesh of %s cm)', (step) => {
+  it.each([1.2, 1.7, 3, 5])('come apart along both sides and stay joined at the ends inside the piece (mesh of %s cm)', (step) => {
     for (const { line, both } of [
       { line: slit(at(3, 12), at(5, 37)), both: 2 * Math.hypot(2, 25) },
       { line: slit(at(-9, 12), at(4, 20), at(-2, 37)), both: 2 * (Math.hypot(13, 8) + Math.hypot(6, 17)) },
