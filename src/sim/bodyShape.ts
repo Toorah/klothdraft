@@ -3,8 +3,8 @@
 import type { Arm } from '../pattern/onArm';
 import type { Leg } from '../pattern/onLeg';
 import type { Triple } from '../pattern/placement';
-import type { AvatarMeasurements } from '../types';
-import { getDefaultMeasurements, measurementLimits, type AvatarGender, type FullMeasurements, type MeasurementKey } from './avatar';
+import type { AvatarMeasurements, BodyFigure } from '../types';
+import { FIGURE_KEYS, getDefaultMeasurements, measurementLimits, type AvatarGender, type FullMeasurements, type MeasurementKey } from './avatar';
 import { SKINNED_VERTEX_STRIDE, type LoadedAvatar, type LoadedAvatarSdf } from './avatarLoader';
 import { addWebs, bakeSdf } from './bodySdf';
 
@@ -22,6 +22,12 @@ const BUST_WIDTH = { back: 0.4, front: 0.7 };
 
 /** How much the waist grows backward, compared with forward and to the sides. */
 const WAIST_BACK = 0.3;
+
+/**
+ * How far posture and shape move the body at 100 (m). The other way they go only part of it: `back` for a back that is
+ * upright or flat, `less` for a flat tummy or seat.
+ */
+const FIGURE = { blades: 0.018, head: 0.045, lowerBack: 0.03, shoulders: 0.025, tummy: 0.06, seat: 0.035, back: 0.6, less: 0.6 };
 
 /** The feet up to here above the floor keep their height (m). */
 const FOOT = 0.08;
@@ -60,11 +66,13 @@ export interface ShapedBody {
   arms: Record<'left-arm' | 'right-arm', Arm>;
   /** The legs in the standing pose, from the height of the crotch. */
   legs: Record<'left-leg' | 'right-leg', Leg>;
-  /** How much higher the shoulders are than those of the standard body (m). */
+  /** How much higher the shoulders are than those of the standard body (m), at the neck if they slope. */
   shoulderRise: number;
   /** Made when it is first asked for, because that takes much longer than the shape. */
   readonly sdf: LoadedAvatarSdf;
 }
+
+type Figure = Required<BodyFigure>;
 
 interface Scales {
   bust: number;
@@ -313,7 +321,7 @@ function shapeArms({ arms }: BodyBase, trunkPoint: (p: Triple) => Triple, stretc
   });
 }
 
-function shape(base: BodyBase, gender: AvatarGender, s: Scales, out: Float32Array): { arms: Arm[]; leg: Leg; mapY: (y: number) => number; neck: [Triple, Triple] } {
+function shape(base: BodyBase, gender: AvatarGender, s: Scales, figure: Figure, out: Float32Array): { arms: Arm[]; leg: Leg; mapY: (y: number) => number; neck: [Triple, Triple] } {
   const { crotch, hip, waist, bust } = LEVELS[gender];
   const mapY = heightMap(base, gender, s);
   const [jointX, jointY] = base.arms[0]![0];
@@ -335,6 +343,26 @@ function shape(base: BodyBase, gender: AvatarGender, s: Scales, out: Float32Arra
     const outward = s.shoulder * smoothstep(jointX * 0.35, jointX, Math.abs(x)) * atShoulder;
     return [x * width(y, mix(BUST_WIDTH.back, BUST_WIDTH.front, front), 1) + Math.sign(x) * outward, mapY(y), z * width(y, front, mix(WAIST_BACK, 1, front))];
   };
+  /** How far the body leans forward at a height. Whole slices move, so the girths and the height stay. */
+  const lean = (y: number) => {
+    const { upperBack, lowerBack } = figure;
+    const blades = mix(bust, base.nape, 0.3);
+    const over = FIGURE.head * smoothstep(blades, base.nape + 0.05, y) - FIGURE.blades * smoothstep(waist, blades, y) * (1 - smoothstep(blades, base.nape + 0.05, y));
+    const hollow = FIGURE.lowerBack * smoothstep(hip, waist - 0.02, y) * (1 - smoothstep(waist - 0.02, blades, y));
+    return over * upperBack + hollow * lowerBack;
+  };
+  const figured = ([x, y, z]: Triple): Triple => {
+    const { tummy, seat, shoulders } = figure;
+    const belly = smoothstep(crotch, mix(hip, waist, 0.45), y) * (1 - smoothstep(mix(hip, waist, 0.45), mix(waist, bust, 0.8), y));
+    const bottom = smoothstep(crotch - 0.06, hip, y) * (1 - smoothstep(hip, waist - 0.04, y));
+    const down = smoothstep(jointX * 0.25, jointX, Math.abs(x)) * smoothstep(bust, jointY, y) * (1 - smoothstep(base.nape, base.nape + 0.05, y));
+    return [
+      0,
+      -FIGURE.shoulders * shoulders * down * s.back,
+      FIGURE.tummy * tummy * belly * smoothstep(-0.02, 0.08, z) - FIGURE.seat * seat * bottom * smoothstep(0.02, -0.1, z) + lean(y) * s.head,
+    ];
+  };
+  const isFigured = FIGURE_KEYS.some((key) => figure[key] !== 0);
   const [thigh, knee, ankle] = base.leg;
   const thighAxis = (y: number) => between(thigh, knee, (thigh[1] - y) / (thigh[1] - knee[1]));
   const trunkPoint = (p: Triple): Triple => {
@@ -355,6 +383,11 @@ function shape(base: BodyBase, gender: AvatarGender, s: Scales, out: Float32Arra
       // The shoulders, the jaw and the head keep their shape.
       const grow = (s.neck - 1) * s.head * smoothstep(-0.09, 0.03, along) * (1 - smoothstep(0.05, 0.085, along)) * (1 - smoothstep(0.06, 0.15, far));
       for (const axis of [0, 1, 2] as const) q[axis] += out[axis] * grow;
+    }
+    if (isFigured && y > KNEE) {
+      const by = figured(p);
+      q[1] += by[1];
+      q[2] += by[2];
     }
     return q;
   };
@@ -485,8 +518,17 @@ export function shapeBody(avatar: LoadedAvatar, wanted: AvatarMeasurements): Sha
   const { crotch, waist } = LEVELS[gender];
   const scales: Scales = { bust: 1, waist: 1, hip: 1, leg: 1, back: 1, rise: 1, head: 1, arm: 1, neck: 1, upperArm: 1, thigh: 1, shoulder: 0 };
   const positions = new Float32Array(base.positions.length);
-  let shaped = shape(base, gender, scales, positions);
-  const plain = measure(base, gender, positions, shaped, mesh.floorY);
+  const straight = Object.fromEntries(FIGURE_KEYS.map((key) => [key, 0])) as unknown as Figure;
+  const plain = measure(base, gender, positions, shape(base, gender, scales, straight, positions), mesh.floorY);
+  const figure = Object.fromEntries(FIGURE_KEYS.map((key) => {
+    const amount = clamp((wanted.figure?.[key] ?? 0) / 100, [-1, 1]);
+    const other = key === 'tummy' || key === 'seat' ? FIGURE.less : key === 'shoulders' ? 1 : FIGURE.back;
+    return [key, amount < 0 ? amount * other : amount];
+  })) as unknown as Figure;
+  let shaped = shape(base, gender, scales, figure, positions);
+  let sizes = measure(base, gender, positions, shaped, mesh.floorY);
+  // A rounded back is longer. The posture bends the body and does not shorten it.
+  plain.backCm = sizes.backCm;
 
   const within = (key: MeasurementKey, value: number) => {
     const { min, max } = measurementLimits(gender, key);
@@ -512,7 +554,6 @@ export function shapeBody(avatar: LoadedAvatar, wanted: AvatarMeasurements): Sha
     thighCm: wanted.thighCm === undefined ? undefined : within('thighCm', wanted.thighCm),
   };
 
-  let sizes = plain;
   // The back does not take part, so the bust needs larger steps than its size asks for. Each pass shows how much larger.
   let bustPower = 1.6;
   for (let pass = 0; pass < PASSES; pass++) {
@@ -534,7 +575,7 @@ export function shapeBody(avatar: LoadedAvatar, wanted: AvatarMeasurements): Sha
     scales.head = taller;
     const others = target.legCm / 100 + (base.nape - waist) * scales.back + (base.top - base.nape) * scales.head;
     scales.rise = clamp((target.heightCm / 100 - others) / (waist - crotch), RISE_LIMITS);
-    shaped = shape(base, gender, scales, positions);
+    shaped = shape(base, gender, scales, figure, positions);
     sizes = measure(base, gender, positions, shaped, mesh.floorY);
     const grown = Math.log(sizes.bustCm / before);
     if (Math.abs(grown) > 1e-4) bustPower = clamp(Math.log(step) / grown, [1, 5]);
@@ -560,7 +601,7 @@ export function shapeBody(avatar: LoadedAvatar, wanted: AvatarMeasurements): Sha
     sizes,
     arms: { 'left-arm': left!, 'right-arm': right! },
     legs: { 'left-leg': leg, 'right-leg': leg.map(([x, y, z]): Triple => [-x, y, z]) as unknown as Leg },
-    shoulderRise: left![0][1] - standardJointY,
+    shoulderRise: left![0][1] - standardJointY + FIGURE.shoulders * Math.max(0, figure.shoulders) * scales.back,
     get sdf() {
       if (sdf) return sdf;
       sdf = bakeSdf(positions, mesh.indices);
