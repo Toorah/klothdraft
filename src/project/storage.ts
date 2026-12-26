@@ -404,7 +404,7 @@ export function parseMeasurements(value: unknown): AvatarMeasurements | null {
   }
 
   const measurements: AvatarMeasurements = { bustCm, waistCm, hipCm, heightCm };
-  for (const key of ['shoulderCm', 'backCm', 'armCm', 'legCm', 'neckCm', 'upperArmCm', 'thighCm'] as const) {
+  for (const key of ['shoulderCm', 'backCm', 'armCm', 'legCm', 'underbustCm', 'neckCm', 'upperArmCm', 'wristCm', 'thighCm', 'calfCm'] as const) {
     const size = asFiniteNumber(value[key]);
     if (size !== null && size > 0) measurements[key] = size;
   }

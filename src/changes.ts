@@ -4,6 +4,7 @@ export const CHANGES: ReadonlyArray<{ date: string; items: readonly string[] }> 
   {
     date: '2026-12-26',
     items: [
+      'The mannequin has three more measurements: underbust, wrist and calf. While they are empty, the body looks as before.',
       'Lay out on fabric, in the File menu, places the pieces on a roll with their grain along it. Enter the width to see what length you need, or the length too, to see whether they fit.',
       'Text boxes: with the new Text tool, tap beside the pieces and type. Add as many as you like, drag them to move them, and double-click one to change it. Text boxes under Marks hides them. They go along in share links, but are not printed.',
       'Posture and shape of the mannequin: sliders for the upper back, lower back, shoulders, tummy and seat. They change where the body curves, and the sizes stay as typed.',

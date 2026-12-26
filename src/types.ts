@@ -266,10 +266,14 @@ export interface AvatarMeasurements {
   backCm?: number;     // nape to waist, along the spine
   armCm?: number;      // tip of the shoulder over the elbow to the wrist
   legCm?: number;      // inside leg, crotch to floor
-  // More girths. Left out, the neck follows the height, the upper arms stay as they are and the thighs go with the hips.
+  // More girths. Left out, the underbust goes with the bust and waist, the thighs go with the hips, the neck follows the
+  // height, and the arms and calves stay as they are.
+  underbustCm?: number;
   neckCm?: number;
   upperArmCm?: number;
+  wristCm?: number;
   thighCm?: number;    // just below the crotch
+  calfCm?: number;     // where it is thickest
   /** Posture and shape, which do not change the sizes. Each goes from -100 to 100, and one that is left out is 0. */
   figure?: BodyFigure;
 }

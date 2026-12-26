@@ -7,10 +7,10 @@ export type MeasurementKey = Exclude<keyof AvatarMeasurements, 'figure'>;
 export type FullMeasurements = Record<MeasurementKey, number>;
 export const FIGURE_KEYS = ['upperBack', 'lowerBack', 'shoulders', 'tummy', 'seat'] as const satisfies ReadonlyArray<keyof BodyFigure>;
 
-/** Sizes of the standard bodies. The lengths and the last three girths are those that the bodies have at their standard height. */
+/** Sizes of the standard bodies. The lengths and the last six girths are those that the bodies have at their standard height. */
 const STANDARD: Record<AvatarGender, FullMeasurements> = {
-  female: { bustCm: 88, waistCm: 68, hipCm: 96, heightCm: 168, shoulderCm: 35.5, backCm: 32.5, armCm: 49.8, legCm: 76.3, neckCm: 29.3, upperArmCm: 25.2, thighCm: 52.5 },
-  male: { bustCm: 100, waistCm: 84, hipCm: 98, heightCm: 178, shoulderCm: 42.6, backCm: 40.8, armCm: 55.9, legCm: 85, neckCm: 36.6, upperArmCm: 29.8, thighCm: 57.2 },
+  female: { bustCm: 88, waistCm: 68, hipCm: 96, heightCm: 168, shoulderCm: 35.5, backCm: 32.5, armCm: 49.8, legCm: 76.3, neckCm: 29.3, upperArmCm: 25.2, thighCm: 52.5, underbustCm: 72.4, wristCm: 12.3, calfCm: 33.5 },
+  male: { bustCm: 100, waistCm: 84, hipCm: 98, heightCm: 178, shoulderCm: 42.6, backCm: 40.8, armCm: 55.9, legCm: 85, neckCm: 36.6, upperArmCm: 29.8, thighCm: 57.2, underbustCm: 91.7, wristCm: 15, calfCm: 36.3 },
 };
 
 /** The others are left out, so they go with these four. */
@@ -32,6 +32,9 @@ const SCALE_LIMITS: Record<MeasurementKey, [number, number]> = {
   neckCm: [0.9, 1.4],
   upperArmCm: [0.8, 1.6],
   thighCm: [0.78, 1.32],
+  underbustCm: [0.78, 1.32],
+  wristCm: [0.8, 1.6],
+  calfCm: [0.78, 1.4],
 };
 
 /** Smallest and largest whole centimetres the avatar can actually show. */
