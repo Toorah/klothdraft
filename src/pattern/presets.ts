@@ -1,4 +1,4 @@
-// Changed from upstream Atelier 3D: pillow, tops with sleeves, shirt, skirts and trousers; the list of presets.
+// Changed from upstream Atelier 3D: pillow, tops with sleeves, shirt, skirts and trousers; garments worn over each other; the list of presets.
 // Built-in 2D pattern presets for Atelier 3D.
 //
 // All pattern coordinates are centimetres in a y-up drafting space.  The
@@ -7,6 +7,7 @@
 // form in 3D by triangulate.ts using PanelPlacement.
 
 import type {
+  LayerGroup,
   PanelPlacement,
   PatternPanel,
   PatternPoint,
@@ -660,11 +661,40 @@ export function createOnePieceTrousers(): { panels: PatternPanel[]; seams: Seam[
   return { panels, seams };
 }
 
+/** Garments worn over each other, from the inside out. Each one is a layer group in its own fabric, and lies above the last one on the table. */
+function outfit(
+  garments: Array<{ name: string; fabricId: string; garment: { panels: PatternPanel[]; seams: Seam[] } }>,
+): { panels: PatternPanel[]; seams: Seam[]; groups: LayerGroup[] } {
+  let top = 0;
+  garments.forEach(({ name, fabricId, garment: { panels } }, i) => {
+    const heights = panels.flatMap((panel) => panel.points.map((p) => p.y + panel.canvasOffset.y));
+    const shift = i === 0 ? 0 : top + 10 - Math.min(...heights);
+    top = Math.max(...heights) + shift;
+    for (const panel of panels) {
+      panel.group = name;
+      panel.fabricId = fabricId;
+      panel.canvasOffset.y += shift;
+    }
+  });
+  return {
+    panels: garments.flatMap(({ garment }) => garment.panels),
+    seams: garments.flatMap(({ garment }) => garment.seams),
+    groups: garments.map(({ name }) => ({ id: name, name })),
+  };
+}
+
+const shirtOverTrousers = () =>
+  outfit([
+    { name: 'Trousers', fabricId: 'belgian-linen', garment: createTrousers() },
+    { name: 'Shirt', fabricId: DEFAULT_FABRIC_ID, garment: createButtonShirt() },
+  ]);
+
 export interface Preset {
   /** Also the name of its 3D picture, public/presets/<id>.webp, which scripts/preset_pictures.mjs makes. */
   id: string;
   name: string;
-  create(): { panels: PatternPanel[]; seams: Seam[] };
+  /** With layer groups, the pieces keep their fabrics; otherwise all get the default one. */
+  create(): { panels: PatternPanel[]; seams: Seam[]; groups?: LayerGroup[] };
   /** Pressure inside closed shapes, in pascals. */
   pressure?: number;
   /** Start without the mannequin, for things that are not worn. */
@@ -709,5 +739,6 @@ export const PRESETS: readonly Preset[] = [
   { id: 'belted-jacket', name: 'Wrap Jacket with Belt', create: () => wrapJacket(true) },
   { id: 'tied-jacket', name: 'Wrap Jacket with Ties', create: tiedJacket },
   { id: 'buttoned-jacket', name: 'Wrap Jacket with Buttons', create: buttonedJacket },
+  { id: 'shirt-over-trousers', name: 'Shirt over Trousers', create: shirtOverTrousers, marks: ['darts'] },
   { id: 'pillow', name: 'Pillow', create: createPillow, pressure: 10, hideBody: true },
 ];
