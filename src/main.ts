@@ -361,8 +361,9 @@ async function main(): Promise<void> {
   let movedAtStep = 0;
   /** The running wiggle with its next step, or null while the garment is not wiggled. */
   let wiggle: { kind: WiggleKind; step: number } | null = null;
-  /** The wind, which blows whenever the garment is simulated, or null while it is off. */
-  let wind: WindStrength | null = null;
+  /** Wind blows whenever the garment is simulated. */
+  let windOn = false;
+  let windStrength: WindStrength = 'medium';
   /** Degrees around the vertical axis from the front of the mannequin. */
   let windFrom = 0;
   /** A button was closed while paused: the garment hangs as before until the simulation starts, which sews it again. */
@@ -426,6 +427,7 @@ async function main(): Promise<void> {
       shaders = { physics, collision, common, reduce, encode, update, scale, apply };
       avatars = { female: femaleAv, male: maleAv };
       viewport = new Viewport3D(device, canvas3d, renderCode);
+      syncWindArrow();
       shapeMannequin();
       viewport.onPanelSelect = (panelIndex) => {
         const project = getProject();
@@ -498,22 +500,36 @@ async function main(): Promise<void> {
   }));
   document.getElementById('wiggle-stop')!.addEventListener('click', () => setWiggle(null));
 
-  const windBtns = document.querySelectorAll<HTMLButtonElement>('[data-wind]');
-  // The menu stays open, so that strength and direction can be tried out.
-  for (const btn of windBtns) {
-    btn.addEventListener('click', () => {
-      wind = btn.dataset.wind === 'off' ? null : (btn.dataset.wind as WindStrength);
-      movedAtStep = simStepsSinceReset; // without wind it settles again
-      for (const other of windBtns) setToggle(other, other === btn);
-      syncStatus();
-    });
+  const windBtn = document.getElementById('btn-wind')!;
+  function syncWindArrow(): void {
+    if (viewport) viewport.windFrom = windOn ? windFrom : null;
   }
+  function setWind(on: boolean): void {
+    windOn = on;
+    movedAtStep = simStepsSinceReset; // without wind it settles again
+    setToggle(windBtn, on);
+    document.getElementById('wind-controls')!.hidden = !on;
+    syncWindArrow();
+  }
+  windBtn.addEventListener('click', () => {
+    setWind(!windOn);
+    closeMenus(); // they cover the controls
+  });
+  document.getElementById('wind-close')!.addEventListener('click', () => setWind(false));
+  const windBtns = document.querySelectorAll<HTMLButtonElement>('[data-wind]');
+  function setWindStrength(strength: WindStrength): void {
+    windStrength = strength;
+    for (const btn of windBtns) setToggle(btn, btn.dataset.wind === strength);
+  }
+  for (const btn of windBtns) btn.addEventListener('click', () => setWindStrength(btn.dataset.wind as WindStrength));
+  setWindStrength(windStrength);
   const windInput = document.getElementById('inp-wind-from') as HTMLInputElement;
   function syncWindFrom(): void {
     windFrom = Number(windInput.value);
     const text = `${windFrom}°, ${windSide(windFrom)}`;
     document.getElementById('wind-from')!.textContent = text;
     windInput.setAttribute('aria-valuetext', text);
+    syncWindArrow();
   }
   windInput.addEventListener('input', syncWindFrom);
   syncWindFrom();
@@ -578,7 +594,7 @@ async function main(): Promise<void> {
     if (!garmentVisible()) statsEl.textContent = '';
     else if (panels.length === 0) statsEl.textContent = 'No pieces yet. Draw one in the pattern.';
     else if (wornPieces(getProject()).length === 0) statsEl.textContent = 'Every piece is turned off in Layers.';
-    else statsEl.textContent = viewport.arrangeMode ? 'Move and turn the pieces here, or press Simulate to sew them.' : wind ? `Wind: ${wind}` : '';
+    else statsEl.textContent = viewport.arrangeMode ? 'Move and turn the pieces here, or press Simulate to sew them.' : '';
   }
 
   /** Puts the pieces around the body again and simulates if `run`, pauses if it is false, or else goes on as before. */
@@ -2063,7 +2079,7 @@ async function main(): Promise<void> {
           friction: 0.65,
           pressure: (getProject().pressure ?? 0) * sewT,
           wiggle: wiggling ? wigglePush(wiggling.kind, wiggling.step) : undefined,
-          wind: wind && simStepsSinceReset >= SEWN_STEPS ? windAt(wind, windFrom, simStepsSinceReset) : undefined,
+          wind: windOn && simStepsSinceReset >= SEWN_STEPS ? windAt(windStrength, windFrom, simStepsSinceReset) : undefined,
           enableDressForm: true,
           enableFloor: true,
           animatedLimbs: false,
@@ -2085,7 +2101,7 @@ async function main(): Promise<void> {
       if (shown && !simPaused) {
         if (shown.pulling || wiggle) movedAtStep = simStepsSinceReset;
         // Wind keeps the cloth moving, so there is nothing to hurry to: it goes at its real speed where the device can.
-        if (wind && simStepsSinceReset >= SEWN_STEPS) steps = Math.min(pacer.steps, Math.max(1, Math.round((dtMs / 1000) * 140)));
+        if (windOn && simStepsSinceReset >= SEWN_STEPS) steps = Math.min(pacer.steps, Math.max(1, Math.round((dtMs / 1000) * 140)));
         else steps = simStepsSinceReset - movedAtStep < SETTLING_STEPS ? pacer.steps : 1;
       } else pacer.idleFrame(dtMs);
       // Each step reads its own settings, so all but the last are sent off by themselves.

@@ -30,12 +30,17 @@ function noise(t: number, seed: number): number {
   return from + (randomAt(n + 1 + seed) - from) * f * f * (3 - 2 * f);
 }
 
+/** Which way wind blows that comes from `degrees` around the vertical axis: 0 is the front of the mannequin, 90 its left side. */
+export function windDirection(degrees: number): Triple {
+  const angle = (degrees * Math.PI) / 180;
+  return [-Math.sin(angle), 0, -Math.cos(angle)];
+}
+
 /**
  * The wind (m/s) at a simulation step; counting steps instead of seconds makes it the same on a slow device.
- * It comes from `degrees` around the vertical axis: 0 is the front of the mannequin, 90 its left side.
  */
 export function windAt(strength: WindStrength, degrees: number, step: number): Triple {
   const speed = WINDS[strength] * (1 + GUST_SPEED * noise(step / SPEED_STEPS, 0));
-  const angle = ((degrees + GUST_TURN * noise(step / TURN_STEPS, 5000)) * Math.PI) / 180;
-  return [-speed * Math.sin(angle), 0, -speed * Math.cos(angle)];
+  const [x, y, z] = windDirection(degrees + GUST_TURN * noise(step / TURN_STEPS, 5000));
+  return [speed * x, y, speed * z];
 }
