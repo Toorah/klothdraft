@@ -333,7 +333,7 @@ async function main(): Promise<void> {
   let solver: NedoSolver | null = null;
   let simPaused = true;
   let simStepsSinceReset = 0;
-  const pacer = new StepPacer();
+  let pacer = new StepPacer();
   /** The step at which the cloth was last set in motion: for some time after it, frames do as many steps as they can. */
   let movedAtStep = 0;
   /** A button was closed while paused: the garment hangs as before until the simulation starts, which sews it again. */
@@ -550,6 +550,7 @@ async function main(): Promise<void> {
       hideLayers();
       simStepsSinceReset = 0;
       movedAtStep = 0;
+      pacer = pacer.restarted();
       if (noticeEl.classList.contains('error')) hideNotice();
 
       // Pieces without seams would only fall down, so they stay in place until the user starts the simulation.
@@ -1850,6 +1851,7 @@ async function main(): Promise<void> {
     if (!Number.isFinite(val)) return;
     nedoIters = Math.max(2, Math.min(64, val));
     nedoItersInput.value = String(nedoIters);
+    pacer = pacer.restarted();
   };
   meshCmInput.addEventListener('change', applyMeshCm);
   nedoItersInput.addEventListener('input', applyNedoIters);
@@ -1989,7 +1991,8 @@ async function main(): Promise<void> {
       }
       viewport.render(enc, shown, dtMs / 1000);
       device.queue.submit([enc.finish()]);
-      if (steps > 0) void device.queue.onSubmittedWorkDone().then(() => pacer.frameDone(steps, started, performance.now()));
+      const timed = pacer;
+      if (steps > 0) void device.queue.onSubmittedWorkDone().then(() => timed.frameDone(steps, started, performance.now()));
       viewport.flushSnapshotIfPending();
     }
 

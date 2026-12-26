@@ -34,6 +34,16 @@ describe('steps per frame', () => {
     expect(pacer.steps).toBe(2);
   });
 
+  it('starts at one step again for other cloth, on the same screen', () => {
+    const pacer = new StepPacer();
+    expect(settle(1000 / 120, 1, 1, pacer)).toBe(4);
+    const next = pacer.restarted();
+    pacer.frameDone(4, 9000, 9001); // still in progress when the cloth changed
+    expect(next.steps).toBe(1);
+    next.frameDone(1, 9000, 9007);
+    expect(next.steps).toBe(1);
+  });
+
   it('does not take slow frames for a slow screen', () => {
     const pacer = new StepPacer();
     for (let i = 0; i < 100; i++) pacer.idleFrame(200);

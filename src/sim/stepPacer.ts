@@ -6,8 +6,14 @@ const SHARE = 0.7;
 export class StepPacer {
   /** Steps to do in the next frame. */
   steps = 1;
-  private refreshMs = 1000 / 60;
   private lastEnd = 0;
+
+  constructor(private refreshMs = 1000 / 60) {}
+
+  /** For cloth whose steps may take longer: starts at one step again. Frames of the old cloth still report to the old pacer. */
+  restarted(): StepPacer {
+    return new StepPacer(this.refreshMs);
+  }
 
   /** Time between two frames without simulation: these keep up with the screen, frames with it may not. */
   idleFrame(ms: number): void {
