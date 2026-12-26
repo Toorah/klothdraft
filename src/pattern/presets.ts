@@ -498,11 +498,11 @@ function putOnStandardLegs(panels: PatternPanel[], seams: Seam[]): void {
   }
 }
 
-/** Trousers for a waist of 68 cm and hips of 96 cm, with a front and a back piece for each leg. The right leg mirrors the left one. */
+/** Trousers for a waist of 68 cm and hips of 96 cm, with a front and a back piece for each leg. The waist is 66 cm, as cloth stretches and slides down. The right leg mirrors the left one. */
 export function createTrousers(): { panels: PatternPanel[]; seams: Seam[] } {
   const waist = (x: number, y: number, dartLength: number, inHandle: Vec2): PatternPoint => ({
     ...pt(x, y, undefined, inHandle),
-    edge: { darts: [{ at: 0.5, width: 3, tip: v(0, -dartLength) }] },
+    edge: { darts: [{ at: 0.5, width: 4, tip: v(0, -dartLength) }] },
   });
   // Edges of the left front: 0 hem, 1 and 2 outside of the leg, 3 waist, 4 crotch curve, 5 inside of the leg.
   const front = [
