@@ -5,6 +5,8 @@ export const CHANGES: ReadonlyArray<{ date: string; items: readonly string[] }> 
     date: '2026-12-26',
     items: [
       'Cloth detail, in the Garment menu, has a new level: Very high. Small folds and curved edges come out finer, but it is several times slower than Medium and needs a fast device. Medium stays the default.',
+      'Wiggle, in the Garment menu, shakes the garment for a moment while it simulates, so cloth that is caught on the mannequin comes loose and settles. Strong makes a few wide moves, Fast makes many small ones. A bar shows how far it is, with a button to stop it.',
+      'Show FPS in the View menu shows the frames per second of the 3D view in its corner.',
     ],
   },
   {
