@@ -140,6 +140,7 @@ export const SHORTCUTS: ReadonlyArray<{ title: string; items: readonly Shortcut[
       { label: 'Reset', keys: 'Shift+A', button: '#btn-sim-arrange' },
       { label: 'Fastened', keys: 'Shift+Y', button: '#btn-fasten' },
       { label: 'Pull cloth', keys: 'Shift+P', button: '#btn-grab3d' },
+      { label: 'Wiggle', keys: '.', button: '#btn-wiggle' },
       { label: 'Front', keys: 'Shift+F', button: '[data-view="front"]' },
       { label: 'Side', keys: 'Shift+S', button: '[data-view="side"]' },
       { label: 'Back', keys: 'Shift+B', button: '[data-view="back"]' },

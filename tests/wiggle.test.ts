@@ -1,0 +1,9 @@
+import { expect, it } from 'vitest';
+import { WIGGLE_STEPS, wigglePush } from '../src/sim/wiggle';
+
+it('starts and ends gently and pushes to all sides alike', () => {
+  const pushes = Array.from({ length: WIGGLE_STEPS }, (_, step) => wigglePush(step));
+  expect(Math.hypot(...pushes[0]!)).toBeCloseTo(0);
+  expect(Math.hypot(...pushes.at(-1)!)).toBeLessThan(0.2);
+  for (const axis of [0, 1, 2] as const) expect(Math.abs(pushes.reduce((sum, p) => sum + p[axis], 0))).toBeLessThan(1);
+});

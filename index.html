@@ -76,6 +76,7 @@
     <symbol id="i-pause" viewBox="0 0 24 24"><path d="M8 5v14M16 5v14" /></symbol>
     <symbol id="i-reset" viewBox="0 0 24 24"><path d="M5.5 8.5A8 8 0 1 1 4 13" /><path d="M5 3.500v5h5" /></symbol>
     <symbol id="i-pull" viewBox="0 0 24 24"><path d="M5 3c0 4.500 1.500 6 5.500 7 2.400.6 2.400 3.400 0 4-4 1-5.500 2.500-5.500 7" /><path d="M16 12h5.500M18.500 9l3 3-3 3" /></symbol>
+    <symbol id="i-wiggle" viewBox="0 0 24 24"><path d="M9 3c-3 3 3 6 0 9s3 6 0 9M15 3c-3 3 3 6 0 9s3 6 0 9" /><path d="M4.500 9L2 12l2.500 3M19.500 9l2.500 3-2.500 3" /></symbol>
     <symbol id="i-fastened" viewBox="0 0 24 24"><path d="M2.500 12H7M17 12h4.500" /><circle cx="12" cy="12" r="5" /><path d="M10.500 12v.01M13.500 12v.01" stroke-width="2.2" /></symbol>
     <symbol id="i-unfastened" viewBox="0 0 24 24"><path d="M2.500 12h6" /><circle cx="16.500" cy="12" r="5" /><path d="M15 12v.01M18 12v.01" stroke-width="2.2" /></symbol>
     <symbol id="i-full" viewBox="0 0 24 24"><path d="M14 4h6v6M20 4l-7 7M10 20H4v-6M4 20l7-7" /></symbol>
@@ -144,6 +145,7 @@
               <input id="inp-pressure" type="range" min="0" step="1" />
             </div>
             <button class="menu-item menu-toggle" data-press="#btn-grab3d" aria-pressed="false">Pull cloth<svg class="check"><use href="#i-check" /></svg></button>
+            <button class="menu-item menu-toggle" data-press="#btn-wiggle" aria-pressed="false">Wiggle<svg class="check"><use href="#i-check" /></svg></button>
             <div class="menu-sep"></div>
             <div class="menu-field">
               <label for="quality-select">Cloth detail</label>
@@ -279,6 +281,7 @@
           <button id="btn-sim-toggle" class="btn toggle labelled" aria-label="Simulate" aria-pressed="false" title="Simulate"><svg class="when-off"><use href="#i-play" /></svg><svg class="when-on"><use href="#i-pause" /></svg><span>Simulate</span></button>
           <button id="btn-sim-arrange" class="btn labelled" aria-label="Reset" title="Reset: stop and put the pieces back around the body"><svg><use href="#i-reset" /></svg><span>Reset</span></button>
           <button id="btn-grab3d" class="btn toggle labelled" aria-label="Pull cloth" aria-pressed="false" title="Pull cloth: drag the garment on the body"><svg><use href="#i-pull" /></svg><span>Pull cloth</span></button>
+          <button id="btn-wiggle" class="btn toggle labelled" aria-label="Wiggle" aria-pressed="false" title="Wiggle: shake the garment for a moment while it simulates, so it settles" disabled><svg><use href="#i-wiggle" /></svg><span>Wiggle</span></button>
           <button id="btn-fasten3d" class="btn toggle labelled" data-press="#btn-fasten" aria-label="Fastened" aria-pressed="false" title="Fastened: close or open every button, zipper and knot" hidden><svg class="when-off"><use href="#i-unfastened" /></svg><svg class="when-on"><use href="#i-fastened" /></svg><span>Fastened</span></button>
           <button class="btn toggle icon pane-full" data-fullscreen="3d" aria-label="3D fullscreen" aria-pressed="false" title="3D fullscreen"><svg class="when-off"><use href="#i-full" /></svg><svg class="when-on"><use href="#i-small" /></svg></button>
         </div>
