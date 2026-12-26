@@ -15,7 +15,7 @@ const MAX_AREA_CM2 = 1_000_000;
 const MAX_COORDINATE = 1_000_000;
 
 /** What a link carries of a project. */
-function sharedProject({ name, panels, groups, seams, fabrics, avatarGender, pressure, hideBody }: GarmentProject): GarmentProject {
+function sharedProject({ name, panels, groups, seams, fabrics, avatarGender, pressure, hideBody, texts }: GarmentProject): GarmentProject {
   return {
     name,
     panels,
@@ -27,6 +27,7 @@ function sharedProject({ name, panels, groups, seams, fabrics, avatarGender, pre
     avatarGender,
     pressure,
     hideBody,
+    texts,
   };
 }
 
@@ -54,7 +55,7 @@ async function pump(bytes: Uint8Array<ArrayBuffer>, through: GenericTransformStr
  */
 function compactJson(project: GarmentProject): string {
   const ids = new Map<unknown, string>();
-  const things = [...project.panels, ...(project.groups ?? []), ...project.seams, ...project.panels.flatMap((panel) => panel.buttons ?? [])];
+  const things = [...project.panels, ...(project.groups ?? []), ...project.seams, ...project.panels.flatMap((panel) => panel.buttons ?? []), ...(project.texts ?? [])];
   for (const { id } of things) if (!ids.has(id)) ids.set(id, ids.size.toString(36));
   const idKeys = ['id', 'mirrorId', 'panelA', 'panelB', 'hole', 'group', 'parent'];
 
@@ -65,13 +66,14 @@ function compactJson(project: GarmentProject): string {
     const steps = (key === 'x' || key === 'y') && !('z' in this) ? 100 : 10_000;
     return Math.round(value * steps) / steps;
   }
-  const { panels, groups, seams } = JSON.parse(JSON.stringify({ panels: project.panels, groups: project.groups, seams: project.seams }, shorten)) as GarmentProject;
-  return JSON.stringify(JSON.parse(serializeProject({ ...project, panels, groups, seams })));
+  const { panels, groups, seams, texts } = project;
+  const short = JSON.parse(JSON.stringify({ panels, groups, seams, texts }, shorten)) as GarmentProject;
+  return JSON.stringify(JSON.parse(serializeProject({ ...project, ...short })));
 }
 
 function isDrawable(project: GarmentProject): boolean {
   let inReach = true;
-  JSON.stringify(project.panels, (_key, value) => {
+  JSON.stringify([project.panels, project.texts], (_key, value) => {
     if (typeof value === 'number' && Math.abs(value) > MAX_COORDINATE) inReach = false;
     return value;
   });
