@@ -27,6 +27,7 @@ Klothdraft is free and open source. There is nothing to install and no account. 
 - Seam allowance, darts, knife pleats, notches and grainlines, each switched on when needed
 - Stay tape on edges that should not stretch, such as a waist
 - Lines inside a piece, to sew a pocket to, cut out as a hole, open as a slit or sew as a waist dart
+- Text boxes for notes beside the pieces
 
 **Tracing an existing pattern**
 - Show a PDF, SVG or image behind the pieces and set its real size
@@ -34,7 +35,7 @@ Klothdraft is free and open source. There is nothing to install and no account. 
 - Turn the outlines in a PDF into pieces, or follow a curve by tapping points along it
 
 **Fitting in 3D**
-- Female and male mannequins, set by bust, waist, hips, height, shoulder width, back length, arm length, inside leg, neck, upper arm and thigh, with sliders for posture and shape
+- Female and male mannequins, set by bust, waist, hips, height, shoulder width, back length, arm length, inside leg, underbust, neck, upper arm, wrist, thigh and calf, with sliders for posture and shape
 - Eight built-in fabrics, and your own with weight, stretch, stiffness and a photo
 - Layers of fabric that rest on each other
 - Buttons, zippers and ties that open and close
@@ -44,6 +45,7 @@ Klothdraft is free and open source. There is nothing to install and no account. 
 - Pressure inside closed shapes, such as a pillow
 
 **Saving and sharing**
+- A layout of the pieces on a roll of fabric, with the length you need
 - Print at full size as a PDF, with a page overlap for gluing
 - Project files, SVG export and pictures of the 3D view
 - A library with presets and your own patterns

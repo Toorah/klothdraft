@@ -133,6 +133,7 @@ export class ActionBar {
       else if (context.tool === 'button') this.renderButton(context);
       else if (context.tool === 'knot') this.renderKnot(context);
       else if (context.tool === 'pin') this.text('Tap a piece to pin it. It stays at that spot where you placed it in 3D.', true);
+      else if (context.tool === 'text') this.text('Tap where the text goes, or a text box to change it.', true);
       else if (context.tool === 'curve') this.renderCurve(context);
       else if (context.tool === 'sheet') this.renderSheet(context);
     }
@@ -328,7 +329,7 @@ export class ActionBar {
     input.select();
   }
 
-  private renderSelection({ piece, point, edge, shape, openLine, mark, pleats, shownMarks, group, button, zip, editPoints }: EditorContext): void {
+  private renderSelection({ piece, point, edge, shape, openLine, mark, pleats, shownMarks, group, button, zip, editPoints, text }: EditorContext): void {
     const { editor, place } = this;
     const shown = (kind: MarkKind) => shownMarks.includes(kind);
     if (group !== null) {
@@ -340,6 +341,12 @@ export class ActionBar {
       }
       this.severalButton(true);
       if (group > 0) this.text('Tap an edge length to scale everything to it.', true);
+    } else if (text) {
+      this.text(place === 'details' ? 'Text box' : 'Text box. Drag it to move it.', true);
+      this.numberField('Text size', text.size, () => editor.editTextSize());
+      this.button('Edit text', () => editor.editSelectedText(), { asks: true, title: 'Double-click the text box' });
+      if (place !== 'details') this.button('Set size', () => editor.editTextSize(), { asks: true, title: 'Enter the size of the text' });
+      this.button('Delete text box', () => editor.deleteSelectedText());
     } else if (!piece) {
       this.text(place === 'details' ? 'Select something' : 'Choose a piece to edit it.');
       if (place !== 'details') this.severalButton(false);

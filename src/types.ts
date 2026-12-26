@@ -1,5 +1,5 @@
 // Changed from upstream Atelier 3D: handleType in PatternPoint; seamLines in GarmentMeshData; mirrorId and mirrorTurn in PatternPanel; rotationX, rotationZ, moved, turn and shift in PanelPlacement; SheetReference with joined pages;
-// sewing marks (Dart, Pleat, EdgeMarks with stay tape) and grain; InnerLine; closures (ButtonMark, zip and open in Seam, buttons and closureLines in GarmentMeshData); pressure; countA and countB in Seam; unrolled in PatternPanel; flat in PanelPlacement; wrap in PanelPlacement; layer groups, hidden, off and locked pieces; weave in FabricPreset; edgeStrips in GarmentMeshData.
+// sewing marks (Dart, Pleat, EdgeMarks with stay tape) and grain; InnerLine; closures (ButtonMark, zip and open in Seam, buttons and closureLines in GarmentMeshData); pressure; countA and countB in Seam; unrolled in PatternPanel; flat in PanelPlacement; wrap in PanelPlacement; layer groups, hidden, off and locked pieces; TextBox; weave in FabricPreset; edgeStrips in GarmentMeshData.
 import type { Weave } from './fabric/surface';
 // Shared domain contracts for Atelier 3D (OSS CLO 3D alternative powered by NeDO WebGPU)
 
@@ -271,10 +271,14 @@ export interface AvatarMeasurements {
   backCm?: number;     // nape to waist, along the spine
   armCm?: number;      // tip of the shoulder over the elbow to the wrist
   legCm?: number;      // inside leg, crotch to floor
-  // More girths. Left out, the neck follows the height, the upper arms stay as they are and the thighs go with the hips.
+  // More girths. Left out, the underbust goes with the bust and waist, the thighs go with the hips, the neck follows the
+  // height, and the arms and calves stay as they are.
+  underbustCm?: number;
   neckCm?: number;
   upperArmCm?: number;
+  wristCm?: number;
   thighCm?: number;    // just below the crotch
+  calfCm?: number;     // where it is thickest
   /** Posture and shape, which do not change the sizes. Each goes from -100 to 100, and one that is left out is 0. */
   figure?: BodyFigure;
 }
@@ -329,6 +333,17 @@ export interface LayerGroup {
   locked?: true;
 }
 
+/** A comment on the drafting table, which is not part of the garment or of prints. */
+export interface TextBox {
+  id: string;
+  text: string;
+  /** Top-left corner on the drafting table (cm, y up). */
+  x: number;
+  y: number;
+  /** Size of the text (cm). */
+  size: number;
+}
+
 export interface GarmentProject {
   name: string;
   /** From the bottom layer to the top one. */
@@ -343,6 +358,7 @@ export interface GarmentProject {
   pressure?: number;
   /** The mannequin is not drawn in 3D. */
   hideBody?: boolean;
+  texts?: TextBox[];
   reference?: SheetReference;
   /** The file of `reference` as a data URL. Only in saved project files, never in the autosave. */
   referenceFile?: string;

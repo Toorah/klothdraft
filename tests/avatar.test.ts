@@ -32,14 +32,14 @@ describe.each(GENDERS)('%s body', (gender) => {
     for (const [key, value] of Object.entries(getDefaultMeasurements(gender))) {
       expect(sizes[key as MeasurementKey]).toBeCloseTo(value, 1);
     }
-    for (const key of ['shoulderCm', 'backCm', 'armCm', 'legCm', 'neckCm', 'upperArmCm', 'thighCm'] as const) {
+    for (const key of ['shoulderCm', 'backCm', 'armCm', 'legCm', 'neckCm', 'upperArmCm', 'thighCm', 'underbustCm', 'wristCm', 'calfCm'] as const) {
       const { min, max } = measurementLimits(gender, key);
       expect(sizes[key]).toBeGreaterThan(min);
       expect(sizes[key]).toBeLessThan(max);
     }
   });
 
-  it.each(['bustCm', 'waistCm', 'hipCm', 'shoulderCm', 'backCm', 'armCm', 'legCm', 'neckCm', 'upperArmCm', 'thighCm'] as const)(
+  it.each(['bustCm', 'waistCm', 'hipCm', 'shoulderCm', 'backCm', 'armCm', 'legCm', 'neckCm', 'upperArmCm', 'thighCm', 'underbustCm', 'wristCm', 'calfCm'] as const)(
     'reaches both ends of %s without changing the other sizes',
     (key) => {
       const before = make(gender).sizes;
@@ -51,6 +51,8 @@ describe.each(GENDERS)('%s body', (gender) => {
           if (other === 'heightCm' && (key === 'backCm' || key === 'legCm')) continue;
           // Thighs that were not typed go with the hips.
           if (other === 'thighCm' && key === 'hipCm') continue;
+          // An underbust that was not typed goes with the shape of the chest, which the arms and shoulders also change.
+          if (other === 'underbustCm' && key !== 'underbustCm') continue;
           expect(Math.abs(sizes[other] - (other === key ? value : before[other])), `${other} at ${key} ${value}`).toBeLessThan(0.1);
         }
       }
@@ -77,9 +79,17 @@ describe.each(GENDERS)('%s body', (gender) => {
   });
 
   it('has every typed girth at once, also with other hips and another height', () => {
-    const wanted = { bustCm: 110, waistCm: 90, hipCm: 112, heightCm: 172, neckCm: 38, upperArmCm: 36, thighCm: 66 };
+    const wanted = { bustCm: 110, waistCm: 90, hipCm: 112, heightCm: 172, neckCm: 38, upperArmCm: 36, thighCm: 66, underbustCm: 94, wristCm: 17, calfCm: 41 };
     const { sizes } = make(gender, wanted);
     for (const [key, value] of Object.entries(wanted)) expect(Math.abs(sizes[key as MeasurementKey] - value), key).toBeLessThan(0.1);
+  });
+
+  it('keeps a typed underbust when the chest around it changes', () => {
+    for (const changes of [{ armCm: 45 }, { shoulderCm: 37 }, { figure: { shoulders: -100, tummy: 100 } }]) {
+      const { sizes } = make(gender, { ...changes, underbustCm: 80 });
+      expect(sizes.underbustCm).toBeCloseTo(80, 1);
+      expect(sizes.bustCm).toBeCloseTo(getDefaultMeasurements(gender).bustCm, 1);
+    }
   });
 
   it('keeps the thighs apart, however thick they are', () => {
@@ -103,8 +113,8 @@ describe.each(GENDERS)('%s body', (gender) => {
       const figure = { [key]: amount };
       const { sizes } = make(gender, { figure });
       for (const size of Object.keys(sizes) as MeasurementKey[]) {
-        // A back that bends is longer, until its length is typed. Thighs that were not typed go with the hips.
-        if (size === 'backCm' || (size === 'thighCm' && (key === 'seat' || key === 'tummy'))) continue;
+        // A back that bends is longer, until its length is typed. Thighs and an underbust that were not typed go with the rest.
+        if (size === 'backCm' || size === 'underbustCm' || (size === 'thighCm' && (key === 'seat' || key === 'tummy'))) continue;
         expect(Math.abs(sizes[size] - before[size]), `${size} at ${key} ${amount}`).toBeLessThan(0.15);
       }
       expect(make(gender, { figure, backCm: 42 }).sizes.backCm).toBeCloseTo(42, 1);
@@ -156,10 +166,12 @@ describe.each(GENDERS)('%s body', (gender) => {
       legCm: ['calf'],
       neckCm: ['neck'],
       upperArmCm: ['forearm'],
+      wristCm: ['forearm', 'hand'],
+      calfCm: ['calf'],
       upperBack: ['neck'],
     };
     const plain = new Float32Array(make(gender).vertexBytes.buffer);
-    const sizes = (['bustCm', 'waistCm', 'hipCm', 'heightCm', 'shoulderCm', 'backCm', 'armCm', 'legCm', 'neckCm', 'upperArmCm', 'thighCm'] as const).map((key) => {
+    const sizes = (['bustCm', 'waistCm', 'hipCm', 'heightCm', 'shoulderCm', 'backCm', 'armCm', 'legCm', 'neckCm', 'upperArmCm', 'thighCm', 'underbustCm', 'wristCm', 'calfCm'] as const).map((key) => {
       const { min, max } = measurementLimits(gender, key);
       return { key, ends: [min, max].map((value) => ({ value, changes: { [key]: value } })) };
     });

@@ -20,9 +20,12 @@ const FIELDS: ReadonlyArray<{ key: MeasurementKey; label: string; hint?: string;
   { key: 'backCm', label: 'Back length', hint: 'From the bone at the base of the neck down to the waist.' },
   { key: 'armCm', label: 'Arm length', hint: 'From the tip of the shoulder over the elbow to the wrist.' },
   { key: 'legCm', label: 'Inside leg', hint: 'From the crotch to the floor.' },
-  { key: 'neckCm', label: 'Neck', hint: 'Around the middle of the neck.', group: 'While their field is empty, the neck follows the height, the thighs go with the hips, and the upper arms stay as they are.' },
+  { key: 'underbustCm', label: 'Underbust', hint: 'Around the ribs, just below the bust.', group: 'While their field is empty, the underbust goes with the bust and waist, the thighs go with the hips, the neck follows the height, and the others stay as they are.' },
+  { key: 'neckCm', label: 'Neck', hint: 'Around the middle of the neck.' },
   { key: 'upperArmCm', label: 'Upper arm', hint: 'Around the arm, halfway between shoulder and elbow.' },
+  { key: 'wristCm', label: 'Wrist', hint: 'Around the arm, just above the hand.' },
   { key: 'thighCm', label: 'Thigh', hint: 'Around one leg, just below the crotch.' },
+  { key: 'calfCm', label: 'Calf', hint: 'Around the thickest part of the lower leg.' },
 ];
 
 /** Sliders from one shape to the other, with the standard body in the middle. */
