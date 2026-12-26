@@ -1,5 +1,5 @@
 // Changed from upstream Atelier 3D: handleType in PatternPoint; seamLines in GarmentMeshData; mirrorId and mirrorTurn in PatternPanel; rotationX, rotationZ, moved, turn and shift in PanelPlacement; SheetReference with joined pages;
-// sewing marks (Dart, Pleat, EdgeMarks with stay tape) and grain; InnerLine; closures (ButtonMark, zip and open in Seam, buttons and closureLines in GarmentMeshData); pressure; countA and countB in Seam; unrolled in PatternPanel; flat in PanelPlacement; wrap in PanelPlacement; layer groups, hidden, off and locked pieces.
+// sewing marks (Dart, Pleat, EdgeMarks with stay tape) and grain; InnerLine; closures (ButtonMark, zip and open in Seam, buttons and closureLines in GarmentMeshData); pressure; countA and countB in Seam; unrolled in PatternPanel; flat in PanelPlacement; wrap in PanelPlacement; layer groups, hidden, off and locked pieces; TextBox.
 // Shared domain contracts for Atelier 3D (OSS CLO 3D alternative powered by NeDO WebGPU)
 
 export interface Vec2 {
@@ -314,6 +314,17 @@ export interface LayerGroup {
   locked?: true;
 }
 
+/** A comment on the drafting table, which is not part of the garment or of prints. */
+export interface TextBox {
+  id: string;
+  text: string;
+  /** Top-left corner on the drafting table (cm, y up). */
+  x: number;
+  y: number;
+  /** Size of the text (cm). */
+  size: number;
+}
+
 export interface GarmentProject {
   name: string;
   /** From the bottom layer to the top one. */
@@ -328,6 +339,7 @@ export interface GarmentProject {
   pressure?: number;
   /** The mannequin is not drawn in 3D. */
   hideBody?: boolean;
+  texts?: TextBox[];
   reference?: SheetReference;
   /** The file of `reference` as a data URL. Only in saved project files, never in the autosave. */
   referenceFile?: string;

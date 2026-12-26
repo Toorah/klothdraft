@@ -4,6 +4,7 @@ export const CHANGES: ReadonlyArray<{ date: string; items: readonly string[] }> 
   {
     date: '2026-12-26',
     items: [
+      'Text boxes: with the new Text tool, tap beside the pieces and type. Add as many as you like, drag them to move them, and double-click one to change it. Text boxes under Marks hides them. They go along in share links, but are not printed.',
       'Stay tape: choose an edge and press Stay tape to keep it from stretching, as tape or a waistband would. The trousers under New project have it at the waist, so they stay up when you wiggle them.',
       'New project has Shirt over Trousers, two garments worn over each other. Each one is a group in the Layers tab, so it can be moved, hidden or turned off as a whole.',
       'The mannequin has three more measurements: neck, upper arm and thigh. While they are empty, the body looks as before.',

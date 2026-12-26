@@ -1,5 +1,5 @@
 // Changed from upstream Atelier 3D: reads the mirrorId and mirrorTurn of linked mirrored pieces; saves only the added fabrics a project uses;
-// reads the reference sheet and its joined pages, tilted placements and point types; sewing marks and grain; inner lines; closures; the autosave holds every open tab; pressure; unrolled pieces; halves of a cut piece; pieces that start flat; layer groups and their switches.
+// reads the reference sheet and its joined pages, tilted placements and point types; sewing marks and grain; inner lines; closures; the autosave holds every open tab; pressure; unrolled pieces; halves of a cut piece; pieces that start flat; layer groups and their switches; text boxes.
 // Local autosave persistence for Atelier 3D garment projects.
 //
 // The on-disk format is a plain GarmentProject with a top-level `version`
@@ -26,6 +26,7 @@ import type {
   JoinedPages,
   PageTile,
   SheetReference,
+  TextBox,
   Vec2,
   Vec3,
   Dart,
@@ -231,6 +232,19 @@ function parseGroup(value: unknown): LayerGroup[] {
   if (typeof value.parent === 'string') group.parent = value.parent;
   parseSwitches(value, group);
   return [group];
+}
+
+/** Smallest and largest text in a text box (cm). */
+export const TEXT_SIZES = { min: 0.1, max: 100 } as const;
+export const MAX_TEXT_LENGTH = 2000;
+
+/** Unreadable text boxes are left out. */
+function parseTextBox(value: unknown): TextBox[] {
+  const at = parseVec2(value);
+  if (!isRecord(value) || !at || typeof value.id !== 'string' || typeof value.text !== 'string' || !value.text.trim()) return [];
+  const size = asFiniteNumber(value.size);
+  if (!size || size < TEXT_SIZES.min || size > TEXT_SIZES.max) return [];
+  return [{ id: value.id, text: value.text.slice(0, MAX_TEXT_LENGTH), ...at, size }];
 }
 
 function parsePanel(value: unknown): PatternPanel | null {
@@ -500,6 +514,9 @@ function parseProject(value: unknown): GarmentProject | null {
   const pressure = asFiniteNumber(source.pressure);
   if (pressure !== null && pressure > 0) project.pressure = Math.min(pressure, MAX_PRESSURE);
   if (source.hideBody === true) project.hideBody = true;
+
+  const texts = Array.isArray(source.texts) ? source.texts.flatMap(parseTextBox) : [];
+  if (texts.length > 0) project.texts = texts;
 
   // A broken reference sheet is dropped; the pieces are worth more than the sheet.
   const reference = parseReference(source.reference);
