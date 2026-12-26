@@ -5,6 +5,7 @@ export const CHANGES: ReadonlyArray<{ date: string; items: readonly string[] }> 
     date: '2026-12-26',
     items: [
       'The simulation calculates faster on devices that support half precision. Simulation settings in the Garment menu can switch it off, to compare the fit.',
+      'Cloth detail, in the Garment menu, has a new level: Very high. Small folds and curved edges come out finer, but it is several times slower than Medium and needs a fast device. Medium stays the default.',
       'Clothing lies closer to the mannequin: about 6 mm away instead of about 8. Garments can sit a little looser than they did.',
       'Long sleeves stay around the whole hand. Before, the thumb and the little finger could come through.',
       'Tight and loose areas has a legend and clearer colours. Loose now means how far the fabric is from the body. Before, loose areas looked the same as a close fit.',
