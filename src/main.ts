@@ -8,7 +8,7 @@
 // choice of design and light or dark; shortcuts run from the table in ui/shortcuts.ts;
 // buttons and zippers that open and close; build number and list of changes; sleeves placed around an arm;
 // a linked tablet sends its pattern to the computer; privacy and cookies; pressure inside closed shapes;
-// library of presets and own patterns; layers.
+// library of presets and own patterns; layers; frame rate in the 3D view.
 import type { AvatarMeasurements, FabricPreset, GarmentProject, PatternPanel, PlacementZone, SheetReference } from './types';
 import { PRESETS, type Preset } from './pattern/presets';
 import { closedButtons, closureState, renewButtons, setAllOpen } from './pattern/closures';
@@ -210,6 +210,7 @@ async function main(): Promise<void> {
   const setMenuOpen = (d: HTMLElement, open: boolean) => {
     if (open) syncPressItems();
     d.classList.toggle('open', open);
+    if (!open) d.querySelector<HTMLElement>('.submenu')?.hidePopover();
     d.querySelector('.menu-trigger')?.setAttribute('aria-expanded', String(open));
   };
   const closeMenus = () => dropdowns.forEach((d) => setMenuOpen(d, false));
@@ -234,6 +235,24 @@ async function main(): Promise<void> {
     });
     dd.querySelector('.dropdown-menu')?.addEventListener('click', (e) => {
       e.stopPropagation();
+    });
+  }
+  for (const trigger of document.querySelectorAll<HTMLButtonElement>('.submenu-trigger')) {
+    const submenu = document.getElementById(trigger.getAttribute('aria-controls')!)!;
+    const open = () => {
+      submenu.showPopover();
+      const at = trigger.getBoundingClientRect();
+      submenu.style.left = `${Math.min(at.right, window.innerWidth - submenu.offsetWidth - 8)}px`;
+      submenu.style.top = `${at.top - 7}px`; // its first item level with this one
+    };
+    trigger.addEventListener('click', open);
+    submenu.addEventListener('toggle', (e) => trigger.setAttribute('aria-expanded', String((e as ToggleEvent).newState === 'open')));
+    // A mouse opens it by pointing, and closes it by pointing at another item.
+    trigger.closest('.dropdown-menu')!.addEventListener('pointerover', (e) => {
+      const { pointerType, target } = e as PointerEvent;
+      if (pointerType !== 'mouse' || submenu.contains(target as Node)) return;
+      if (!trigger.contains(target as Node)) submenu.hidePopover();
+      else if (!trigger.disabled) open();
     });
   }
   window.addEventListener('click', closeMenus);
@@ -442,6 +461,7 @@ async function main(): Promise<void> {
 
   const wiggleKinds: readonly WiggleKind[] = ['strong', 'fast'];
   const wiggleBtns = wiggleKinds.map((kind) => document.getElementById(`btn-wiggle-${kind}`) as HTMLButtonElement);
+  const wiggleMenuBtn = document.getElementById('btn-wiggle') as HTMLButtonElement;
   const wiggleNotice = document.getElementById('wiggle-notice')!;
   const wiggleBar = document.getElementById('wiggle-progress') as HTMLProgressElement;
   wiggleBar.max = WIGGLE_STEPS;
@@ -451,7 +471,10 @@ async function main(): Promise<void> {
     wiggleNotice.hidden = !kind;
     wiggleBtns.forEach((btn, i) => setToggle(btn, wiggleKinds[i] === kind));
   }
-  wiggleBtns.forEach((btn, i) => btn.addEventListener('click', () => setWiggle(wiggle?.kind === wiggleKinds[i] ? null : wiggleKinds[i]!)));
+  wiggleBtns.forEach((btn, i) => btn.addEventListener('click', () => {
+    setWiggle(wiggle?.kind === wiggleKinds[i] ? null : wiggleKinds[i]!);
+    closeMenus(); // they cover the fabric
+  }));
   document.getElementById('wiggle-stop')!.addEventListener('click', () => setWiggle(null));
 
   const fastenBtn = document.getElementById('btn-fasten')!;
@@ -507,7 +530,7 @@ async function main(): Promise<void> {
   function syncStatus(): void {
     if (!viewport) return; // it says why there is no 3D view
     const canWiggle = !simPaused && garmentVisible();
-    for (const btn of wiggleBtns) btn.disabled = !canWiggle;
+    for (const btn of [wiggleMenuBtn, ...wiggleBtns]) btn.disabled = !canWiggle;
     if (!canWiggle) setWiggle(null);
     const { panels } = getProject();
     if (!garmentVisible()) statsEl.textContent = '';
@@ -1926,6 +1949,17 @@ async function main(): Promise<void> {
     setToggle(turnBtn, viewport.turntable);
   });
 
+  const FPS_KEY = 'atelier-3d-show-fps';
+  const fpsBtn = document.getElementById('btn-fps')!;
+  const fpsEl = document.getElementById('fps-3d')!;
+  function setShowFps(on: boolean): void {
+    fpsEl.hidden = !on;
+    setToggle(fpsBtn, on);
+    localStorage.setItem(FPS_KEY, on ? '1' : '0');
+  }
+  setShowFps(localStorage.getItem(FPS_KEY) === '1');
+  fpsBtn.addEventListener('click', () => setShowFps(fpsEl.hidden));
+
   simToggleBtn.addEventListener('click', () => {
     if (viewport?.arrangeMode || remeshTimer !== null || sewAgainOnRun) rebuildSimulation(true);
     else setSimPaused(!simPaused);
@@ -1995,9 +2029,10 @@ async function main(): Promise<void> {
       viewport.flushSnapshotIfPending();
     }
 
-    if (fpsAccum >= 450 && solver) {
-      const fps = (fpsFrames * 1000) / fpsAccum;
-      simStatsEl.textContent = `${fps.toFixed(0)} frames per second, ${solver.numFaces} triangles`;
+    if (fpsAccum >= 450) {
+      const fps = ((fpsFrames * 1000) / fpsAccum).toFixed(0);
+      if (viewport) fpsEl.textContent = `${fps} FPS`;
+      if (solver) simStatsEl.textContent = `${fps} frames per second, ${solver.numFaces} triangles`;
       fpsFrames = 0;
       fpsAccum = 0;
     }
