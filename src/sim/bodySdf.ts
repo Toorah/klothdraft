@@ -6,7 +6,7 @@ import type { LoadedAvatarSdf } from './avatarLoader';
 // IEEE 754 float32 -> float16 encoder
 const f32View = new Float32Array(1);
 const u32View = new Uint32Array(f32View.buffer);
-function f32ToF16(val: number): number {
+export function f32ToF16(val: number): number {
   f32View[0] = val;
   const x = u32View[0]!;
   const sign = (x >> 16) & 0x8000;
@@ -18,7 +18,7 @@ function f32ToF16(val: number): number {
     return sign | ((mant + 0x00001000) >> 13);
   }
   if (exp >= 31) return sign | 0x7bff;
-  return sign | (exp << 10) | ((mant + 0x00001000) >> 13);
+  return sign | ((exp << 10) + ((mant + 0x00001000) >> 13)); // added, so that rounding up can carry into the exponent
 }
 
 function pointTriDistSq(

@@ -377,6 +377,7 @@ async function main(): Promise<void> {
   } as const;
   let meshEdgeCm = 2.2;
   let nedoIters = 24;
+  let halfPrecision = false;
 
   const base = import.meta.env.BASE_URL;
 
@@ -386,7 +387,8 @@ async function main(): Promise<void> {
     try {
       const adapter = await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' });
       if (!adapter) throw new Error('no usable graphics device');
-      device = await adapter.requestDevice();
+      halfPrecision = adapter.features.has('shader-f16');
+      device = await adapter.requestDevice({ requiredFeatures: halfPrecision ? ['shader-f16'] : [] });
       device.addEventListener('uncapturederror', (e) => {
         console.error('WebGPU error:', e.error);
         showError(`The 3D view ran into a problem: ${e.error?.message ?? String(e.error)}`);
@@ -586,7 +588,7 @@ async function main(): Promise<void> {
       mesh.panelIds.forEach((piece, v) => (mesh.panelIds[v] = numbers[piece]!));
       const av = avatars[avatarGender];
       solver?.destroy();
-      solver = new NedoSolver(device, shaders, weightsF32, mesh, body.sdf);
+      solver = new NedoSolver(device, shaders, weightsF32, mesh, body.sdf, halfPrecision);
       const restSkin = computeSkinMatrices(av.rig, evaluateSkeletalClip('idle', 0));
       viewport.updateBoneMatrices(restSkin.skinMatrices);
       solver.updateLimbCapsules(restSkin.limbCapsules);
@@ -1907,6 +1909,14 @@ async function main(): Promise<void> {
   meshCmInput.addEventListener('change', applyMeshCm);
   nedoItersInput.addEventListener('input', applyNedoIters);
   nedoItersInput.addEventListener('change', applyNedoIters);
+
+  const halfInput = document.getElementById('inp-half-precision') as HTMLInputElement;
+  halfInput.checked = halfPrecision;
+  halfInput.disabled = !halfPrecision;
+  halfInput.addEventListener('change', () => {
+    halfPrecision = halfInput.checked;
+    rebuildSimulation();
+  });
 
   const qualitySelect = document.getElementById('quality-select') as HTMLSelectElement;
   qualitySelect.addEventListener('change', () => {

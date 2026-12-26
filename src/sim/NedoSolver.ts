@@ -1,11 +1,12 @@
 // Changed from upstream Atelier 3D: seam line vertex buffer; pieces can be turned as well as moved; position reads are shared;
 // seam lines can be recoloured; cloth layers collide; buttons and zippers; pressure inside closed shapes; hidden pieces;
-// pulling moves a patch of cloth; wiggling.
+// pulling moves a patch of cloth; wiggling; half precision for the network where the device has it.
 // Atelier 3D — Multi-Panel Garment + Stitch + 3D SDF Texture WebGPU NeDO Solver
 import { movePoint, type PieceMove, type Triple } from '../pattern/placement';
 import { recolorSeamLines } from '../pattern/seamColors';
 import type { GarmentMeshData } from '../types';
 import type { LoadedAvatarSdf } from './avatarLoader';
+import { f32ToF16 } from './bodySdf';
 import { buildCollisionMesh, type CollisionMesh } from './clothCollision';
 import { clothNeighbours, pullWeights } from './clothPull';
 
@@ -82,6 +83,8 @@ export class NedoSolver {
   private neighborsBuf: GPUBuffer;
   private rowPtrBuf: GPUBuffer;
   private weightsBuf: GPUBuffer;
+  /** The same weights for nedo_encode and nedo_update, in half precision if they calculate with that. */
+  private layerWeightsBuf: GPUBuffer;
   private gradBuf: GPUBuffer;
   private rawGradBuf: GPUBuffer;
   private lastGradBuf: GPUBuffer;
@@ -168,6 +171,8 @@ export class NedoSolver {
     weightsF32: Float32Array,
     mesh: GarmentMeshData,
     avatarSdf: LoadedAvatarSdf,
+    /** The network then only finds out where to move the cloth less exactly: its position and the forces stay in full precision. */
+    halfPrecision = false,
   ) {
     this.device = device;
     this.numVerts = mesh.numVerts;
@@ -235,6 +240,9 @@ export class NedoSolver {
     this.neighborsBuf = this._buf(mesh.neighbors, S);
     this.rowPtrBuf = this._buf(mesh.rowPtr, S);
     this.weightsBuf = this._buf(weightsF32, GPUBufferUsage.STORAGE);
+    this.layerWeightsBuf = halfPrecision
+      ? this._buf(Uint16Array.from(weightsF32, f32ToF16), GPUBufferUsage.STORAGE)
+      : this.weightsBuf;
 
     const N = this.numVerts;
     this.gradBuf = this._emptyBuf(N * 3 * 4, S);
@@ -262,7 +270,10 @@ export class NedoSolver {
       addressModeW: 'clamp-to-edge',
     });
 
-    this._createPipelines(shaders);
+    const real = halfPrecision
+      ? 'enable f16;\nalias real = f16;\nconst EXP_LIMIT = 10.0;\n'
+      : 'alias real = f32;\nconst EXP_LIMIT = 40.0;\n';
+    this._createPipelines({ ...shaders, common: real + shaders.common });
     this._createBindGroups();
     this.setAvatarSdf(avatarSdf);
     this._createCollisionPasses(shaders, collision);
@@ -482,7 +493,7 @@ export class NedoSolver {
       [2, this.lastUpdateBuf],
       [3, this.pinTargetsBuf],
       [4, this.scalarsBuf],
-      [5, this.weightsBuf],
+      [5, this.layerWeightsBuf],
       [6, this.h0Buf],
       [7, this.vBuf],
     ]);
@@ -493,7 +504,7 @@ export class NedoSolver {
       [1, this.neighborsBuf],
       [2, this.rowPtrBuf],
       [3, this.h0Buf],
-      [4, this.weightsBuf],
+      [4, this.layerWeightsBuf],
       [5, this.poolBuf],
       [6, this.directionBuf],
     ]);

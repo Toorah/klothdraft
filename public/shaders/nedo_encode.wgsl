@@ -1,4 +1,5 @@
 // Stage 2: Register-blocked (8 vertices per workgroup) input_encoder (9->96->96) + norm1
+// Changed from upstream Atelier 3D: calculates with `real`, see nedo_common.wgsl.
 // Loads each weight ONCE and reuses it across 8 vertices (2 x vec4<f32>) -> 8x less weight bandwidth!
 
 @group(1) @binding(0) var<storage, read> e_raw_grad: array<f32>;
@@ -6,16 +7,16 @@
 @group(1) @binding(2) var<storage, read> e_last_update: array<f32>;
 @group(1) @binding(3) var<storage, read> e_pin_targets: array<vec4<f32>>;
 @group(1) @binding(4) var<storage, read> e_scalars: array<f32>;
-@group(1) @binding(5) var<storage, read> e_weights: array<f32>;
-@group(1) @binding(6) var<storage, read_write> e_h0: array<f32>;
-@group(1) @binding(7) var<storage, read_write> e_v: array<f32>;
+@group(1) @binding(5) var<storage, read> e_weights: array<real>;
+@group(1) @binding(6) var<storage, read_write> e_h0: array<real>;
+@group(1) @binding(7) var<storage, read_write> e_v: array<real>;
 
-var<workgroup> sh_f0: array<vec4<f32>, 9>;
-var<workgroup> sh_f1: array<vec4<f32>, 9>;
-var<workgroup> sh_a0: array<vec4<f32>, 96>;
-var<workgroup> sh_a1: array<vec4<f32>, 96>;
-var<workgroup> sh_b0: array<vec4<f32>, 96>;
-var<workgroup> sh_b1: array<vec4<f32>, 96>;
+var<workgroup> sh_f0: array<real4, 9>;
+var<workgroup> sh_f1: array<real4, 9>;
+var<workgroup> sh_a0: array<real4, 96>;
+var<workgroup> sh_a1: array<real4, 96>;
+var<workgroup> sh_b0: array<real4, 96>;
+var<workgroup> sh_b1: array<real4, 96>;
 
 fn load_feat(v: u32, ch: u32, rms: f32) -> f32 {
     if (v >= nn.num_verts) { return 0.0; }
@@ -36,9 +37,10 @@ fn load_feat(v: u32, ch: u32, rms: f32) -> f32 {
     return soft_clip(val);
 }
 
-fn layernorm_96_x8(v0: vec4<f32>, v1: vec4<f32>, c: u32) -> array<vec4<f32>, 2> {
-    sh_b0[c] = v0;
-    sh_b1[c] = v1;
+fn layernorm_96_x8(v0: real4, v1: real4, c: u32) -> array<real4, 2> {
+    // Divided before they are summed: the sum of the squares would not fit in f16.
+    sh_b0[c] = v0 * (1.0 / 96.0);
+    sh_b1[c] = v1 * (1.0 / 96.0);
     workgroupBarrier();
     if (c < 32u) { sh_b0[c] += sh_b0[c + 64u]; sh_b1[c] += sh_b1[c + 64u]; }
     workgroupBarrier();
@@ -53,16 +55,16 @@ fn layernorm_96_x8(v0: vec4<f32>, v1: vec4<f32>, c: u32) -> array<vec4<f32>, 2> 
     if (c < 2u)  { sh_b0[c] += sh_b0[c + 2u];  sh_b1[c] += sh_b1[c + 2u]; }
     workgroupBarrier();
     if (c == 0u) {
-        sh_b0[0] = (sh_b0[0] + sh_b0[1]) * (1.0 / 96.0);
-        sh_b1[0] = (sh_b1[0] + sh_b1[1]) * (1.0 / 96.0);
+        sh_b0[0] = sh_b0[0] + sh_b0[1];
+        sh_b1[0] = sh_b1[0] + sh_b1[1];
     }
     workgroupBarrier();
 
     let c0 = v0 - sh_b0[0];
     let c1 = v1 - sh_b1[0];
     workgroupBarrier();
-    sh_b0[c] = c0 * c0;
-    sh_b1[c] = c1 * c1;
+    sh_b0[c] = c0 * (1.0 / 96.0) * c0;
+    sh_b1[c] = c1 * (1.0 / 96.0) * c1;
     workgroupBarrier();
     if (c < 32u) { sh_b0[c] += sh_b0[c + 64u]; sh_b1[c] += sh_b1[c + 64u]; }
     workgroupBarrier();
@@ -77,12 +79,12 @@ fn layernorm_96_x8(v0: vec4<f32>, v1: vec4<f32>, c: u32) -> array<vec4<f32>, 2> 
     if (c < 2u)  { sh_b0[c] += sh_b0[c + 2u];  sh_b1[c] += sh_b1[c + 2u]; }
     workgroupBarrier();
     if (c == 0u) {
-        sh_b0[0] = inverseSqrt((sh_b0[0] + sh_b0[1]) * (1.0 / 96.0) + vec4<f32>(EPS));
-        sh_b1[0] = inverseSqrt((sh_b1[0] + sh_b1[1]) * (1.0 / 96.0) + vec4<f32>(EPS));
+        sh_b0[0] = inverseSqrt(sh_b0[0] + sh_b0[1] + real(EPS));
+        sh_b1[0] = inverseSqrt(sh_b1[0] + sh_b1[1] + real(EPS));
     }
     workgroupBarrier();
 
-    return array<vec4<f32>, 2>(c0 * sh_b0[0], c1 * sh_b1[0]);
+    return array<real4, 2>(c0 * sh_b0[0], c1 * sh_b1[0]);
 }
 
 @compute @workgroup_size(96)
@@ -96,23 +98,23 @@ fn nedo_encode(
     // Threads 0..8 build the 9-channel features for all 8 vertices
     if (c < 9u) {
         let rms = e_scalars[SCALAR_RMS];
-        sh_f0[c] = vec4<f32>(
+        sh_f0[c] = real4(vec4<f32>(
             load_feat(v_base + 0u, c, rms),
             load_feat(v_base + 1u, c, rms),
             load_feat(v_base + 2u, c, rms),
             load_feat(v_base + 3u, c, rms),
-        );
-        sh_f1[c] = vec4<f32>(
+        ));
+        sh_f1[c] = real4(vec4<f32>(
             load_feat(v_base + 4u, c, rms),
             load_feat(v_base + 5u, c, rms),
             load_feat(v_base + 6u, c, rms),
             load_feat(v_base + 7u, c, rms),
-        );
+        ));
     }
     workgroupBarrier();
 
     // Layer 1: Linear(9 -> 96) + SiLU
-    var a0 = vec4<f32>(e_weights[OFF_B1 + c]);
+    var a0 = real4(e_weights[OFF_B1 + c]);
     var a1 = a0;
     for (var k = 0u; k < 9u; k++) {
         let w = e_weights[OFF_W1 + k * 96u + c];
@@ -124,7 +126,7 @@ fn nedo_encode(
     workgroupBarrier();
 
     // Layer 2: Linear(96 -> 96) -> H0
-    a0 = vec4<f32>(e_weights[OFF_B2 + c]);
+    a0 = real4(e_weights[OFF_B2 + c]);
     a1 = a0;
     for (var k = 0u; k < 96u; k++) {
         let w = e_weights[OFF_W2 + k * 96u + c];
