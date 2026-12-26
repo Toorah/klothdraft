@@ -254,6 +254,10 @@ export interface AvatarMeasurements {
   backCm?: number;     // nape to waist, along the spine
   armCm?: number;      // tip of the shoulder over the elbow to the wrist
   legCm?: number;      // inside leg, crotch to floor
+  // More girths. Left out, the neck follows the height, the upper arms stay as they are and the thighs go with the hips.
+  neckCm?: number;
+  upperArmCm?: number;
+  thighCm?: number;    // just below the crotch
 }
 
 /** The part of a page inside its cut lines, in points from the top-left corner of the page. */
