@@ -17,7 +17,7 @@ export function f32ToF16(val: number): number {
     return sign | ((mant + 0x00001000) >> 13);
   }
   if (exp >= 31) return sign | 0x7bff;
-  return sign | (exp << 10) | ((mant + 0x00001000) >> 13);
+  return sign | ((exp << 10) + ((mant + 0x00001000) >> 13)); // added, so that rounding up can carry into the exponent
 }
 
 function pointTriDistSq(
