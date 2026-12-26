@@ -172,3 +172,20 @@ describe('grainline', () => {
     uvs(turned).forEach((v, i) => expect(v).toBeCloseTo(uvs(panel)[i]!, 4));
   });
 });
+
+describe('stay tape', () => {
+  it('stiffens only the fabric along its edge, and more so on a finer mesh', () => {
+    const fabric = DEFAULT_FABRICS[0]!;
+    const taped = rectangle();
+    taped.points[2]!.edge = { taped: true };
+    const stiffest = [3, 1.5].map((step) => {
+      const { facesU32, uvs, faceMu } = buildGarmentMesh([taped], [], DEFAULT_FABRICS, step);
+      faceMu.forEach((mu, f) => {
+        const atTop = [0, 1, 2].some((k) => uvs[facesU32[f * 4 + k]! * 2 + 1]! > 1 - 1e-6);
+        expect(mu > fabric.triKe * 1.01).toBe(atTop);
+      });
+      return Math.max(...faceMu) - fabric.triKe;
+    });
+    expect(stiffest[1]! / stiffest[0]!).toBeCloseTo(2, 3);
+  });
+});

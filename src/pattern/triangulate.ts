@@ -1,6 +1,6 @@
 // Changed from upstream Atelier 3D: emits coloured seam lines and connectors; tilted placements;
 // darts are cut out and sewn shut; pleats start folded and are held at their edge; the mesh follows inner lines, leaves out holes and comes apart at slits; the print follows the grainline; stacked start layers; buttons, zippers, knots and pins; a piece sewn to itself starts rolled up, unless that is turned off; seams of several edges; halves of a cut piece start where it was; the curve can be turned off;
-// which way is out of a closed shape; how far layers moved the pieces.
+// edges with stay tape; which way is out of a closed shape; how far layers moved the pieces.
 // Pattern outline sampling, constrained Delaunay triangulation and garment
 // mesh assembly for the Atelier 3D solver.
 //
@@ -81,6 +81,12 @@ const DRAWN = { button: 0, across: 1, along: 2, slider: 3, sewnOn: 4, pin: 5, kn
 const SLIDER_SIZE = 0.8; // cm
 const ZIP_COLOR = 0x8c969696; // grey, a little over half as wide as a seam line
 const BUTTON_LINE_COLOR = 0x66000000; // so thin that seam_line_vs dashes it
+
+/**
+ * How hard stay tape is to stretch (N): 12 lets the waist of the trousers give about 5 %. The fabrics are much stretchier than
+ * real ones, and far stiffer tape than this would need more iterations per step.
+ */
+const TAPE_STIFFNESS = 12;
 
 const FALLBACK_FABRIC: FabricPreset = {
   id: '__default-fabric',
@@ -1151,6 +1157,9 @@ export function buildGarmentMesh(
       if (pinned.has(own)) pinned.add(copy);
     }
     const firstFace = faceValues.length;
+    const taped = new Set(
+      sampled.edgeRanges.flatMap((range) => (panel.points[range.edgeIdx]?.edge?.taped ? edgePoints(range, boundaryCount) : [])),
+    );
 
     for (const raw of triangles) {
       let ia = raw.a;
@@ -1193,10 +1202,13 @@ export function buildGarmentMesh(
       facePanelValues.push(panelIndex);
       faceDmValues.push(inv00, inv10, inv01, inv11);
       faceAreaValues.push(area);
-      faceMuValues.push(fabric.triKe);
-      const bulk = fabric.triKa + fabric.triKe;
+      // Tape is as strong on a fine mesh, where the triangles along the edge are narrower.
+      const tape = [ia, ib, ic].some((local) => taped.has(local)) ? 1 + TAPE_STIFFNESS / (step * 0.01 * fabric.triKe) : 1;
+      const mu = fabric.triKe * tape;
+      const bulk = fabric.triKa * tape + mu;
+      faceMuValues.push(mu);
       faceBulkValues.push(bulk);
-      faceSlopeValues.push((bulk * (1e-10 - 1) - fabric.triKe) / 2e-10);
+      faceSlopeValues.push((bulk * (1e-10 - 1) - mu) / 2e-10);
     }
 
     placedPieces.push({
