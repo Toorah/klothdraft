@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- Changed from upstream Atelier 3D: menu bar, 2D and 3D side by side with a side panel; Duplicate piece; Seam colours toggle; snapping and linked mirrored pieces; back icon; reference files; curve tool; inner line tool; sewing marks; choice of design and light or dark; actions menu and shortcut list; link preview tags; build number and list of changes; Edit points switch; message on an upright tablet; share link; import dialog; link between tablet and computer; privacy and cookies; library of patterns; frame rate. -->
+<!-- Changed from upstream Atelier 3D: menu bar, 2D and 3D side by side with a side panel; Duplicate piece; Seam colours toggle; snapping and linked mirrored pieces; back icon; reference files; curve tool; inner line tool; sewing marks; choice of design and light or dark; actions menu and shortcut list; link preview tags; build number and list of changes; Edit points switch; message on an upright tablet; share link; import dialog; link between tablet and computer; privacy and cookies; library of patterns; frame rate; text boxes; fabric layout. -->
 <html lang="en">
 <head>
   <meta charset="utf-8" />
@@ -49,6 +49,7 @@
     <symbol id="i-line" viewBox="0 0 24 24"><path d="M5 3h14v18H5z" /><path d="M9 7v8h6V7" stroke-dasharray="2.5 2" /></symbol>
     <symbol id="i-button" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5" /><path d="M9.5 9.5v.01M14.5 9.5v.01M9.5 14.5v.01M14.5 14.5v.01" stroke-width="2.4" /></symbol>
     <symbol id="i-knot" viewBox="0 0 24 24"><rect x="8.5" y="8" width="7" height="7" rx="2.5" /><path d="M8.5 10 3 6.5M15.5 10 21 6.5M9.5 15 6 21M14.5 15 18 21" /></symbol>
+    <symbol id="i-text" viewBox="0 0 24 24"><path d="M5 8V5h14v3M12 5v14M9 19h6" /></symbol>
     <symbol id="i-pin" viewBox="0 0 24 24"><circle cx="15" cy="8" r="4.5" /><path d="M11.8 11.2 4 20" /></symbol>
     <symbol id="i-seam" viewBox="0 0 24 24"><path d="M8 4v16M16 4v16" /><path d="M8 7h8M8 12h8M8 17h8" stroke-dasharray="2 2" /></symbol>
     <symbol id="i-curve" viewBox="0 0 24 24"><path d="M4 20C4 10 10 4 20 4" /><circle cx="4" cy="20" r="1.8" /><circle cx="8.7" cy="8.7" r="1.8" /><circle cx="20" cy="4" r="1.8" /></symbol>
@@ -110,6 +111,7 @@
             <button class="menu-item" id="mi-export-svg">Export SVG</button>
             <button class="menu-item" id="mi-snapshot">Save picture of 3D view</button>
             <div class="menu-sep"></div>
+            <button class="menu-item" id="mi-fabric-layout">Lay out on fabric…</button>
             <button class="menu-item" id="mi-print-pdf">Print pattern at full size…</button>
           </div>
         </div>
@@ -249,6 +251,7 @@
           <button class="btn quiet tool" data-tool="button" title="Add buttons with their buttonholes"><svg><use href="#i-button" /></svg>Button</button>
           <button class="btn quiet tool" data-tool="knot" title="Knot two ties together"><svg><use href="#i-knot" /></svg>Knot</button>
           <button class="btn quiet tool" data-tool="pin" title="Pin a piece where it is placed in 3D"><svg><use href="#i-pin" /></svg>Pin</button>
+          <button class="btn quiet tool" data-tool="text" title="Write a text box beside the pieces"><svg><use href="#i-text" /></svg>Text</button>
           <button class="btn quiet tool" data-tool="curve" title="Make an edge follow a curve"><svg><use href="#i-curve" /></svg>Curve</button>
           <button class="btn quiet tool" id="btn-sheet" data-tool="sheet" title="Set the size of the reference" hidden><svg><use href="#i-sheet" /></svg>Reference</button>
         </div>
@@ -268,6 +271,8 @@
               <button class="menu-item menu-toggle" data-mark="pleats" aria-pressed="false">Pleats<svg class="check"><use href="#i-check" /></svg></button>
               <button class="menu-item menu-toggle" data-mark="notches" aria-pressed="false">Notches<svg class="check"><use href="#i-check" /></svg></button>
               <button class="menu-item menu-toggle" data-mark="grain" aria-pressed="false">Grainlines<svg class="check"><use href="#i-check" /></svg></button>
+              <div class="menu-sep"></div>
+              <button class="menu-item menu-toggle active" id="btn-show-texts" aria-pressed="true">Text boxes<svg class="check"><use href="#i-check" /></svg></button>
             </div>
           </div>
           <button class="btn desktop-only" data-press="#mi-fit2d">Show all pieces</button>
@@ -432,6 +437,25 @@
     </div>
   </div>
 
+  <!-- Pieces on a roll of fabric, src/ui/FabricLayoutDialog.ts -->
+  <div id="layout-modal" class="modal-backdrop" hidden>
+    <div class="modal-card layout-card" role="dialog" aria-modal="true" aria-labelledby="layout-title">
+      <div class="modal-header">
+        <span id="layout-title">Lay out on fabric</span>
+        <button id="btn-layout-close" class="btn quiet icon" aria-label="Close"><svg><use href="#i-close" /></svg></button>
+      </div>
+      <div class="layout-fields">
+        <label>Fabric <select id="layout-fabric"></select></label>
+        <label>Width (cm) <input id="layout-width" type="number" min="1" max="500" step="1" value="140" /></label>
+        <label>Length (cm) <input id="layout-length" type="number" min="1" max="10000" step="1" placeholder="Calculate" /></label>
+        <label><input id="layout-turn" type="checkbox" /> Pieces may be turned by 180°</label>
+      </div>
+      <p id="layout-result" class="modal-summary" role="status"></p>
+      <div id="layout-picture"></div>
+      <p class="modal-note">Leave the length empty to calculate how much you need. Every piece is cut once, from a single layer, along its seam allowance. The grain runs along the length. Keep pieces the same way up for velvet and for prints with a direction. A shorter layout may exist.</p>
+    </div>
+  </div>
+
   <!-- The library and saving into it, src/ui/LibraryDialog.ts -->
   <div id="library-modal" class="modal-backdrop" hidden>
     <div class="modal-card library-card" role="dialog" aria-modal="true" aria-labelledby="library-title">
@@ -477,7 +501,7 @@
         <button id="btn-share-close" class="btn quiet icon" aria-label="Close"><svg><use href="#i-close" /></svg></button>
       </div>
       <div class="modal-body">
-        <p class="modal-note">Anyone with this link can open a copy of the pattern: pieces, seams, sewing marks and fabrics. The pattern is in the link itself, so later changes need a new link.</p>
+        <p class="modal-note">Anyone with this link can open a copy of the pattern: pieces, seams, sewing marks, text boxes and fabrics. The pattern is in the link itself, so later changes need a new link.</p>
         <p class="modal-note">Left out: imported reference, fabric photos and body measurements. Save project keeps those.</p>
         <div class="modal-field">
           <label for="share-url">Link</label>
@@ -642,7 +666,7 @@
 
         <h3>When you send something</h3>
         <ul>
-          <li><b>Share link:</b> the pattern is in the link itself. Anyone who gets the link can open it, including the service you send it through. Body measurements, references and fabric photos are left out.</li>
+          <li><b>Share link:</b> the pattern, with its text boxes, is in the link itself. Anyone who gets the link can open it, including the service you send it through. Body measurements, references and fabric photos are left out.</li>
           <li><b>Saved projects:</b> the file holds everything in the pattern, including body measurements and the reference file.</li>
           <li><b>Linked tablet and computer:</b> the open pattern and its body measurements go directly from one device to the other, encrypted, over your own network. The codes they show each other contain the devices’ addresses on that network.</li>
           <li><b>Pairing server:</b> to find each other, linked devices leave a short encrypted note at a server that I run. The server cannot read the note, and deletes it once it is collected or after five minutes. Patterns and body measurements never go there. It is contacted only while you link devices, or while they look for each other after a reload or a lost link.</li>
@@ -660,7 +684,7 @@
         <p><b>You can object to the use of your personal data at any time.</b></p>
         <p>You can complain to me at the address above, and to the <a href="https://ico.org.uk/make-a-complaint/" target="_blank" rel="noreferrer">Information Commission (ICO)</a>, which oversees data protection in the UK.</p>
       </div>
-      <p class="modal-note">Last changed on 24 December 2026</p>
+      <p class="modal-note">Last changed on 26 December 2026</p>
     </div>
   </div>
 

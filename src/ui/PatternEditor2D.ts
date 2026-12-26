@@ -4,8 +4,8 @@
 // reference sheet behind the pieces, sized with a reference line; rotating, scaling and choosing several pieces;
 // pieces made from outlines in the reference; point types that link the two curve handles;
 // edges turned into curves through sampled points; seam allowance, darts, pleats, notches and grainlines; lines, holes and darts inside pieces;
-// buttons, buttonholes, zippers, ties with knots, and pins; points only shown while they are edited; two edges of one piece can be sewn together, which rolls it up unless that is turned off; several connected edges sewn as one; cutting a piece in two; pieces switched off in the layers are left out.
-import type { ButtonMark, Dart, EdgeMarks, FabricPreset, InnerLine, PatternPanel, PatternPoint, PlacementZone, Pleat, Seam, SheetReference, Vec2 } from '../types';
+// buttons, buttonholes, zippers, ties with knots, and pins; points only shown while they are edited; two edges of one piece can be sewn together, which rolls it up unless that is turned off; several connected edges sewn as one; cutting a piece in two; pieces switched off in the layers are left out; text boxes.
+import type { ButtonMark, Dart, EdgeMarks, FabricPreset, InnerLine, PatternPanel, PatternPoint, PlacementZone, Pleat, Seam, SheetReference, TextBox, Vec2 } from '../types';
 import { allEdges, allPoints, edgeEnd, flipPoints, mapLines, minPoints, placeOf, setLines } from '../pattern/innerLines';
 import {
   BUTTON_SIZE,
@@ -60,11 +60,13 @@ import {
 import { scaleSheetToLine, sheetSize, CM_PER_POINT } from '../pattern/reference';
 import { seamColor } from '../pattern/seamColors';
 import { drawMarkHandles, drawMarks, markHandles, MARKS_OF, type MarkHandle, type MarkRef } from './markHandles';
+import { MAX_TEXT_LENGTH, TEXT_SIZES } from '../project/storage';
+import { TextBoxes } from './textBoxes';
 import { sheetKey, SheetLayer } from './SheetLayer';
 import { isLightTheme, themeValue, themeFont } from './theme';
 import { TouchPinch, type ClientPoint } from './touchPinch';
 
-export type EditorTool = 'select' | 'draw' | 'line' | 'seam' | 'button' | 'knot' | 'pin' | 'curve' | 'sheet';
+export type EditorTool = 'select' | 'draw' | 'line' | 'seam' | 'button' | 'knot' | 'pin' | 'text' | 'curve' | 'sheet';
 
 export interface PatternEditorCallbacks {
   onSelectPanel(panelId: string | null): void;
@@ -81,7 +83,8 @@ export interface PatternEditorCallbacks {
   onSheetError(error: unknown): void;
   /** The reference has no closed outlines to make pieces from. */
   onNoOutlines(): void;
-  /** Pieces were made from outlines, or a curve or inner line was finished, which ends the work with that tool. */
+  onChangeTexts(texts: TextBox[]): void;
+  /** Pieces were made from outlines, a text box was written, or a curve or inner line was finished, which ends the work with that tool. */
   onToolDone(): void;
 }
 
@@ -120,6 +123,8 @@ export interface EditorContext {
   shownMarks: MarkKind[];
   /** The picked button, buttonhole, knot or pin. `open` is null if it is not paired; `outside` if it is not on the cloth. */
   button: { kind: ButtonMark['kind']; size: string; along: boolean; open: boolean | null; outside: boolean } | null;
+  /** The picked text box, with the size of its text in cm. */
+  text: { size: string } | null;
   /** What the Button or Knot tool has so far. */
   buttonStart: ButtonMark['kind'] | null;
   /** The seam on the picked edge, if it is a zipper; `opening` is how much is undone when it is open. */
@@ -257,6 +262,14 @@ interface ButtonDrag {
   moved: boolean;
 }
 
+/** A text box; `grab` goes from the pointer to its corner (cm). */
+interface TextDrag {
+  kind: 'text';
+  id: string;
+  grab: Vec2;
+  moved: boolean;
+}
+
 /** A whole inner line; `points` are where its points were and `mirrors` the points opposite, by number. */
 interface InnerDrag {
   kind: 'inner';
@@ -324,7 +337,7 @@ interface LineDrag {
   kind: 'line';
 }
 
-type DragState = NoDrag | TapDrag | LineDrag | SampleDrag | PanDrag | VertexDrag | HandleDrag | PanelDrag | TransformDrag | MarkDrag | InnerDrag | ButtonDrag;
+type DragState = NoDrag | TapDrag | LineDrag | SampleDrag | PanDrag | VertexDrag | HandleDrag | PanelDrag | TransformDrag | MarkDrag | InnerDrag | ButtonDrag | TextDrag;
 
 const RULER_TOP = 24;
 const RULER_LEFT = 40;
@@ -359,6 +372,8 @@ const NEW_INNER_DART = { width: 3, length: 24 };
 const MARK_STEP = 0.5;
 const MAX_ALLOWANCE = 10;
 const MAX_BUTTON = 10;
+/** Size on screen of the text in a new box (px). The box then zooms with the pieces. */
+const NEW_TEXT = 14;
 /** A pin has no real size, so it stays easy to see when zoomed out (px across). */
 const MIN_PIN = 13;
 /** Gap between the two pieces of a new mirrored pair (cm). */
@@ -616,6 +631,8 @@ export class PatternEditor2D {
     selectedPanelId: string | null;
     alsoChosen: string[];
     selectedPointIndex: number | null;
+    texts: TextBox[];
+    selectedText: string | null;
   } | null = null;
   private pointerScreen: ScreenPoint | null = null;
   private hoverEdge: EdgeHit | null = null;
@@ -635,6 +652,13 @@ export class PatternEditor2D {
   private selectedEdge: (EdgeHit & { count: number }) | null = null;
   private selectedMark: MarkRef | null = null;
   private selectedButton: string | null = null;
+  /** Replaced, never changed in place. */
+  private texts: readonly TextBox[] = [];
+  private showTexts = true;
+  private selectedText: string | null = null;
+  private readonly textBoxes: TextBoxes;
+  /** The box being written, and the field it is written in. */
+  private textEditor: { box: TextBox; field: HTMLTextAreaElement } | null = null;
   /** First half of a pair for the Button or Knot tool: a button on the piece, or a new one at `at`. */
   private buttonStart: { panelId: string; at: Vec2; button?: ButtonMark } | null = null;
   private shownMarks: ReadonlySet<MarkKind> = new Set();
@@ -696,6 +720,7 @@ export class PatternEditor2D {
       throw new Error('PatternEditor2D requires a 2D canvas context.');
     }
     this.ctx = context;
+    this.textBoxes = new TextBoxes(context);
 
     container.appendChild(canvas);
 
@@ -736,8 +761,11 @@ export class PatternEditor2D {
     selectedPanelId: string | null,
     sheet: SheetReference | null,
     off: ReadonlySet<string> = new Set(),
+    texts: readonly TextBox[] = [],
   ): void {
     if (this.destroyed) return;
+
+    this.texts = texts;
 
     this.off = off;
     this.panels = panels.map(clonePanel);
@@ -751,6 +779,7 @@ export class PatternEditor2D {
       selectedPanelId && this.shownPanels.some((panel) => panel.id === selectedPanelId)
         ? selectedPanelId
         : null;
+    if (this.selectedPanelId || !this.pickedText()) this.selectedText = null;
 
     if ((sheet && sheetKey(sheet)) !== (this.sheet && sheetKey(this.sheet)) || sheet?.hidden) this.stopPicking();
     this.sheet = sheet;
@@ -807,6 +836,7 @@ export class PatternEditor2D {
   /** Redraw in the colours and font now in use. */
   themeChanged(): void {
     this.sheetLayer.setLight(isLightTheme());
+    this.textBoxes.measureAgain();
     this.requestRender();
   }
 
@@ -963,6 +993,7 @@ export class PatternEditor2D {
     this.selectedEdge = null;
     this.selectedMark = null;
     this.selectedButton = null;
+    this.selectedText = null;
     this.requestRender();
   }
 
@@ -1803,6 +1834,7 @@ export class PatternEditor2D {
       pleats: this.pleatContext(),
       shownMarks: [...this.shownMarks],
       button: this.buttonContext(),
+      text: this.textContext(),
       buttonStart: this.buttonStart && (this.buttonStart.button?.kind ?? (this.tool === 'knot' ? 'knot' : 'button')),
       zip: this.zipContext(),
       seam: {
@@ -1902,6 +1934,7 @@ export class PatternEditor2D {
     window.removeEventListener('keydown', this.handleKeyDown);
 
     this.closeEdgeLengthEditor();
+    this.textEditor?.field.remove();
     this.canvas.remove();
     if (this.adjustedContainerPosition) {
       this.container.style.position = '';
@@ -2002,6 +2035,7 @@ export class PatternEditor2D {
       }
     }
     this.drawPanelLabels(ctx);
+    this.drawTexts();
     this.drawSelectedPanelOverlay(ctx);
     this.drawPendingAndHover(ctx);
     if (this.tool === 'draw' || this.tool === 'line') this.snap = this.pointerScreen && this.snapDraft(this.pointerScreen);
@@ -3616,10 +3650,140 @@ export class PatternEditor2D {
       include(this.sheet.x + width, this.sheet.y - height);
     }
 
+    for (const box of this.shownTexts) {
+      const { width, height } = this.textBoxes.layout(box);
+      include(box.x, box.y);
+      include(box.x + width, box.y - height);
+    }
+
     if (!Number.isFinite(minX) || !Number.isFinite(maxX) || !Number.isFinite(minY) || !Number.isFinite(maxY)) {
       return { minX: -30, maxX: 30, minY: -30, maxY: 30 };
     }
     return { minX, maxX, minY, maxY };
+  }
+
+  /* ------------------------------------------------------------------------ */
+  /*  Text boxes                                                              */
+  /* ------------------------------------------------------------------------ */
+
+  public setTextsShown(shown: boolean): void {
+    this.showTexts = shown;
+    this.selectedText = null;
+    this.requestRender();
+  }
+
+  private get shownTexts(): readonly TextBox[] {
+    return this.showTexts ? this.texts : [];
+  }
+
+  private pickedText(): TextBox | undefined {
+    return this.tool === 'select' ? this.texts.find((box) => box.id === this.selectedText) : undefined;
+  }
+
+  private pickText(id: string): void {
+    this.selectPanel(null);
+    this.selectedText = id;
+    this.requestRender();
+  }
+
+  private textContext(): EditorContext['text'] {
+    const box = this.pickedText();
+    return box ? { size: box.size.toFixed(1) } : null;
+  }
+
+  private drawTexts(): void {
+    for (const box of this.shownTexts) {
+      if (box.id !== this.textEditor?.box.id) this.textBoxes.draw(box, this.screenOf(box), this.scale, box.id === this.selectedText);
+    }
+    this.placeTextEditor();
+  }
+
+  /** The box in reach, unless a handle or edge length that is drawn over it is meant. */
+  private hitText(position: ScreenPoint): TextBox | null {
+    if (this.hitTransformHandle(position) || this.hitEdgeLabel(position.x, position.y)) return null;
+    const { x, y } = this.screenToWorld(position.x, position.y);
+    const hit = [...this.shownTexts].reverse().find((box) => {
+      const { width, height } = this.textBoxes.layout(box);
+      return x >= box.x && x <= box.x + width && y <= box.y && y >= box.y - height;
+    });
+    return hit ?? null;
+  }
+
+  private handleTextClick(position: ScreenPoint): void {
+    const at = this.screenToWorld(position.x, position.y);
+    const size = clamp(Math.round((NEW_TEXT / this.scale) * 100) / 100, TEXT_SIZES.min, TEXT_SIZES.max);
+    this.openTextEditor(this.hitText(position) ?? { id: makeId('text'), text: '', ...at, size });
+  }
+
+  public editSelectedText(): void {
+    const box = this.pickedText();
+    if (box) this.openTextEditor(box);
+  }
+
+  /** Leaving the field keeps the text. A box without text is removed. */
+  private openTextEditor(box: TextBox): void {
+    const field = document.createElement('textarea');
+    field.className = 'text-box-editor';
+    field.value = box.text;
+    field.maxLength = MAX_TEXT_LENGTH;
+    field.setAttribute('aria-label', 'Text');
+    const finish = () => {
+      if (this.textEditor?.field !== field) return;
+      this.textEditor = null;
+      field.remove();
+      const text = field.value.trimEnd();
+      if (this.tool === 'text') this.callbacks.onToolDone();
+      if (text !== box.text) this.replaceText(box, text.trim() ? { ...box, text } : null);
+      else this.requestRender();
+    };
+    field.addEventListener('blur', finish);
+    field.addEventListener('input', () => this.placeTextEditor());
+    field.addEventListener('keydown', (event) => {
+      event.stopPropagation();
+      if (event.isComposing || (event.key !== 'Escape' && !(event.key === 'Enter' && (event.metaKey || event.ctrlKey)))) return;
+      event.preventDefault();
+      this.focus();
+    });
+    this.container.appendChild(field);
+    this.textEditor = { box, field };
+    this.placeTextEditor();
+    field.focus({ preventScroll: true });
+    field.setSelectionRange(field.value.length, field.value.length);
+    this.requestRender();
+  }
+
+  private placeTextEditor(): void {
+    if (!this.textEditor) return;
+    const { box, field } = this.textEditor;
+    // Large enough to read while typing, also when zoomed out.
+    this.textBoxes.placeEditor(field, this.screenOf(box), Math.max(NEW_TEXT, box.size * this.scale));
+  }
+
+  /** Puts `next` in the place of a box, or adds it if the box is new. */
+  private replaceText({ id }: TextBox, next: TextBox | null): void {
+    const added = next ? [next] : [];
+    const texts = this.texts.some((box) => box.id === id)
+      ? this.texts.flatMap((box) => (box.id === id ? added : [box]))
+      : [...this.texts, ...added];
+    this.selectPanel(null); // may set the data again, so the new texts come after it
+    this.texts = texts;
+    this.selectedText = next && id;
+    this.callbacks.onChangeTexts(texts);
+    this.requestRender();
+  }
+
+  public editTextSize(): void {
+    const box = this.pickedText();
+    if (!box) return;
+    this.openNumberInput(this.screenOf(box), box.size.toFixed(1), 'Size of the text in cm', (size) => {
+      if (size >= TEXT_SIZES.min && size <= TEXT_SIZES.max) this.replaceText(box, { ...box, size });
+    });
+  }
+
+  public deleteSelectedText(): boolean {
+    const box = this.pickedText();
+    if (box) this.replaceText(box, null);
+    return !!box;
   }
 
   /* ------------------------------------------------------------------------ */
@@ -3813,15 +3977,17 @@ export class PatternEditor2D {
       this.beginPan(event, position);
       return;
     }
+    this.focus();
     this.touchStart = touch
       ? {
           panels: this.panels.map(clonePanel),
           selectedPanelId: this.selectedPanelId,
           alsoChosen: [...this.alsoChosen],
           selectedPointIndex: this.selectedPointIndex,
+          texts: [...this.texts],
+          selectedText: this.selectedText,
         }
       : null;
-    this.focus();
     this.pointerScreen = position;
 
     if (event.button === 1 || (event.button === 0 && event.altKey)) {
@@ -3832,7 +3998,8 @@ export class PatternEditor2D {
     if (event.button !== 0) return;
 
     if (this.tool === 'curve' && this.grabSample(event, position)) return;
-    if (touch && this.tool !== 'select') {
+    // The keyboard of a tablet opens only when the text field gets the cursor on release.
+    if ((touch && this.tool !== 'select') || this.tool === 'text') {
       this.capturePointer(event);
       this.drag = { kind: 'tap' };
       this.requestRender();
@@ -3888,12 +4055,15 @@ export class PatternEditor2D {
     if (touchStart) {
       if (drag.kind === 'vertex' || drag.kind === 'handle' || drag.kind === 'panel' || drag.kind === 'rotate' || drag.kind === 'scale' || drag.kind === 'mark' || drag.kind === 'button' || drag.kind === 'inner') {
         this.panels = touchStart.panels;
+      } else if (drag.kind === 'text') {
+        this.texts = touchStart.texts;
       } else if (drag.kind === 'sample') {
         this.curve!.samples[drag.index] = drag.start;
       }
       this.alsoChosen = touchStart.alsoChosen;
       this.selectPanel(touchStart.selectedPanelId);
       this.selectedPointIndex = touchStart.selectedPointIndex;
+      this.selectedText = touchStart.selectedText;
     }
     this.requestRender();
   }
@@ -4161,6 +4331,18 @@ export class PatternEditor2D {
           return;
         }
       }
+    }
+
+    this.selectedText = null;
+    const text = this.multiPiece ? null : this.hitText(position);
+    if (text) {
+      this.pickText(text.id);
+      const world = this.screenToWorld(position.x, position.y);
+      this.capturePointer(event);
+      this.drag = { kind: 'text', id: text.id, grab: { x: text.x - world.x, y: text.y - world.y }, moved: false };
+      this.canvas.style.cursor = 'grabbing';
+      this.requestRender();
+      return;
     }
 
     this.selectedButton = null;
@@ -5262,7 +5444,7 @@ export class PatternEditor2D {
     if (drag.kind === 'pan' && event.pointerType === 'touch') this.pointerScreen = null;
     else this.pointerScreen = position;
 
-    if ((drag.kind === 'vertex' || drag.kind === 'handle' || drag.kind === 'panel' || drag.kind === 'rotate' || drag.kind === 'scale' || drag.kind === 'sample' || drag.kind === 'mark' || drag.kind === 'button' || drag.kind === 'inner') && !drag.moved) {
+    if ((drag.kind === 'vertex' || drag.kind === 'handle' || drag.kind === 'panel' || drag.kind === 'rotate' || drag.kind === 'scale' || drag.kind === 'sample' || drag.kind === 'mark' || drag.kind === 'button' || drag.kind === 'inner' || drag.kind === 'text') && !drag.moved) {
       // A press that barely moves only selects, so tapping a point never nudges it.
       const travel = pressedAt ? Math.hypot(position.x - pressedAt.x, position.y - pressedAt.y) : Infinity;
       if (travel < (DRAG_START[event.pointerType] ?? 0)) return;
@@ -5381,6 +5563,15 @@ export class PatternEditor2D {
       return;
     }
 
+    if (this.drag.kind === 'text') {
+      const { id, grab } = this.drag;
+      const world = this.screenToWorld(position.x, position.y);
+      this.texts = this.texts.map((box) => (box.id === id ? { ...box, x: world.x + grab.x, y: world.y + grab.y } : box));
+      this.drag.moved = true;
+      this.requestRender();
+      return;
+    }
+
     if (this.drag.kind === 'button') {
       this.dragButton(this.drag, position);
       this.drag.moved = true;
@@ -5452,7 +5643,7 @@ export class PatternEditor2D {
         this.canvas.style.cursor = 'pointer';
         return;
       }
-      if (this.hitMark(position) || this.hitButton(position, [selected])) {
+      if (!this.hitText(position) && (this.hitMark(position) || this.hitButton(position, [selected]))) {
         this.canvas.style.cursor = 'grab';
         return;
       }
@@ -5463,6 +5654,11 @@ export class PatternEditor2D {
     }
     if (this.hitEdgeLabel(position.x, position.y)) {
       this.canvas.style.cursor = 'text';
+      return;
+    }
+    const text = this.multiPiece ? null : this.hitText(position);
+    if (text) {
+      this.canvas.style.cursor = text.id === this.selectedText ? 'move' : 'pointer';
       return;
     }
     const panel = this.hitPanelAt(position.x, position.y);
@@ -5515,6 +5711,7 @@ export class PatternEditor2D {
       else if (this.tool === 'seam') this.handleSeamClick(position, event.shiftKey);
       else if (this.tool === 'button' || this.tool === 'knot') this.handleButtonClick(position);
       else if (this.tool === 'pin') this.addPin(position);
+      else if (this.tool === 'text') this.handleTextClick(position);
     }
     this.hoverEdge = this.edgeToPick(position);
     this.updateCursor(position);
@@ -5560,6 +5757,8 @@ export class PatternEditor2D {
       if (drag.moved) this.emitChange(drag.handle.part === 'grain' || drag.handle.kind !== 'notch');
     } else if (drag.kind === 'button') {
       if (drag.moved) this.emitChange(true);
+    } else if (drag.kind === 'text') {
+      if (drag.moved) this.callbacks.onChangeTexts([...this.texts]);
     } else if (drag.kind === 'panel') {
       if (drag.moved) this.emitChange(false);
     }
@@ -5601,8 +5800,11 @@ export class PatternEditor2D {
   private handleDoubleClick = (event: MouseEvent): void => {
     if (this.destroyed || this.tool !== 'select' || this.multiPiece) return;
     event.preventDefault();
-    if (!this.pointEditing || (this.pointerType === 'touch' && !this.fingerEdits)) return;
+    if (this.pointerType === 'touch' && !this.fingerEdits) return;
     const position = this.eventScreenPosition(event);
+    const text = this.hitText(position);
+    if (text) this.openTextEditor(text);
+    if (text || !this.pointEditing) return;
 
     // Double-clicking a vertex toggles smooth Bezier curve handles <-> sharp corner
     const selected = this.getSelectedPanel();
@@ -5801,10 +6003,16 @@ export class PatternEditor2D {
         this.undoDraftPoint();
         return;
       }
-      if (this.tool === 'select' && (this.deleteSelectedPoint() || this.deleteSelectedMark() || this.deleteSelectedButton() || this.deleteInnerLine())) {
+      if (this.tool === 'select' && (this.deleteSelectedPoint() || this.deleteSelectedMark() || this.deleteSelectedButton() || this.deleteInnerLine() || this.deleteSelectedText())) {
         event.preventDefault();
         return;
       }
+    }
+
+    if (event.key === 'Enter' && this.pickedText()) {
+      event.preventDefault();
+      this.editSelectedText();
+      return;
     }
 
     if (event.key === 'Enter' && this.tool === 'seam' && this.pendingSeam && this.pendingSeamB) {
@@ -5846,6 +6054,7 @@ export class PatternEditor2D {
   }
 
   private selectPanel(panelId: string | null): void {
+    this.selectedText = null;
     if (this.selectedPanelId === panelId) return;
     this.selectedPanelId = panelId;
     this.selectedPointIndex = null;
