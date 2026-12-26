@@ -161,6 +161,7 @@ kbd { color: var(--muted); font: inherit; white-space: nowrap; }
 .menu-field { padding: 3px 10px; color: var(--muted); white-space: nowrap; }
 .menu-field select { max-width: 150px; background: var(--surface); }
 .menu-field input { background: var(--surface); }
+.submenu input[type='range'] { flex: 1; }
 .menu-sep { height: 1px; margin: 6px 0; background: var(--border-strong); }
 .menu-details summary { min-height: var(--control); padding: 0 10px; line-height: var(--control); color: var(--muted); cursor: pointer; }
 

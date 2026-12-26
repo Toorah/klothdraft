@@ -8,7 +8,7 @@
 // choice of design and light or dark; shortcuts run from the table in ui/shortcuts.ts;
 // buttons and zippers that open and close; build number and list of changes; sleeves placed around an arm;
 // a linked tablet sends its pattern to the computer; privacy and cookies; pressure inside closed shapes;
-// library of presets and own patterns; layers; frame rate in the 3D view.
+// library of presets and own patterns; layers; frame rate in the 3D view; wind.
 import type { AvatarMeasurements, FabricPreset, GarmentProject, PatternPanel, PlacementZone, SheetReference } from './types';
 import { PRESETS, type Preset } from './pattern/presets';
 import { closedButtons, closureState, renewButtons, setAllOpen } from './pattern/closures';
@@ -55,6 +55,7 @@ import { NedoSolver, type NedoShaderBundle } from './sim/NedoSolver';
 import { Viewport3D } from './sim/Viewport3D';
 import { FIT_COLORS } from './sim/fitColors';
 import { WIGGLE_STEPS, wigglePush, type WiggleKind } from './sim/wiggle';
+import { windAt, windSide, type WindStrength } from './sim/wind';
 import type { FigureFinishId, StudioSceneId } from './sim/studioScenes';
 import { blobToDataUrl, dataUrlToBlob, getReferenceFile, pruneReferenceFiles, putReferenceFile } from './project/referenceStore';
 import { loadAutosave, parseProjectJson, saveAutosave, serializeProject, STORAGE_KEY } from './project/storage';
@@ -245,7 +246,8 @@ async function main(): Promise<void> {
       submenu.showPopover();
       const at = trigger.getBoundingClientRect();
       submenu.style.left = `${Math.min(at.right, window.innerWidth - submenu.offsetWidth - 8)}px`;
-      submenu.style.top = `${at.top - 7}px`; // its first item level with this one
+      // Its first item is level with this one, if there is room below.
+      submenu.style.top = `${Math.max(8, Math.min(at.top - 7, window.innerHeight - submenu.offsetHeight - 8))}px`;
     };
     trigger.addEventListener('click', open);
     submenu.addEventListener('toggle', (e) => trigger.setAttribute('aria-expanded', String((e as ToggleEvent).newState === 'open')));
@@ -359,6 +361,10 @@ async function main(): Promise<void> {
   let movedAtStep = 0;
   /** The running wiggle with its next step, or null while the garment is not wiggled. */
   let wiggle: { kind: WiggleKind; step: number } | null = null;
+  /** The wind, which blows whenever the garment is simulated, or null while it is off. */
+  let wind: WindStrength | null = null;
+  /** Degrees around the vertical axis from the front of the mannequin. */
+  let windFrom = 0;
   /** A button was closed while paused: the garment hangs as before until the simulation starts, which sews it again. */
   let sewAgainOnRun = false;
   /** How far the order of the layers moved each piece when the garment was last built, and then the body. */
@@ -492,6 +498,26 @@ async function main(): Promise<void> {
   }));
   document.getElementById('wiggle-stop')!.addEventListener('click', () => setWiggle(null));
 
+  const windBtns = document.querySelectorAll<HTMLButtonElement>('[data-wind]');
+  // The menu stays open, so that strength and direction can be tried out.
+  for (const btn of windBtns) {
+    btn.addEventListener('click', () => {
+      wind = btn.dataset.wind === 'off' ? null : (btn.dataset.wind as WindStrength);
+      movedAtStep = simStepsSinceReset; // without wind it settles again
+      for (const other of windBtns) setToggle(other, other === btn);
+      syncStatus();
+    });
+  }
+  const windInput = document.getElementById('inp-wind-from') as HTMLInputElement;
+  function syncWindFrom(): void {
+    windFrom = Number(windInput.value);
+    const text = `${windFrom}°, ${windSide(windFrom)}`;
+    document.getElementById('wind-from')!.textContent = text;
+    windInput.setAttribute('aria-valuetext', text);
+  }
+  windInput.addEventListener('input', syncWindFrom);
+  syncWindFrom();
+
   const fastenBtn = document.getElementById('btn-fasten')!;
   fastenBtn.addEventListener('click', () => {
     pushUndoState();
@@ -552,7 +578,7 @@ async function main(): Promise<void> {
     if (!garmentVisible()) statsEl.textContent = '';
     else if (panels.length === 0) statsEl.textContent = 'No pieces yet. Draw one in the pattern.';
     else if (wornPieces(getProject()).length === 0) statsEl.textContent = 'Every piece is turned off in Layers.';
-    else statsEl.textContent = viewport.arrangeMode ? 'Move and turn the pieces here, or press Simulate to sew them.' : '';
+    else statsEl.textContent = viewport.arrangeMode ? 'Move and turn the pieces here, or press Simulate to sew them.' : wind ? `Wind: ${wind}` : '';
   }
 
   /** Puts the pieces around the body again and simulates if `run`, pauses if it is false, or else goes on as before. */
@@ -2037,6 +2063,7 @@ async function main(): Promise<void> {
           friction: 0.65,
           pressure: (getProject().pressure ?? 0) * sewT,
           wiggle: wiggling ? wigglePush(wiggling.kind, wiggling.step) : undefined,
+          wind: wind && simStepsSinceReset >= SEWN_STEPS ? windAt(wind, windFrom, simStepsSinceReset) : undefined,
           enableDressForm: true,
           enableFloor: true,
           animatedLimbs: false,
@@ -2057,7 +2084,9 @@ async function main(): Promise<void> {
       let steps = 0;
       if (shown && !simPaused) {
         if (shown.pulling || wiggle) movedAtStep = simStepsSinceReset;
-        steps = simStepsSinceReset - movedAtStep < SETTLING_STEPS ? pacer.steps : 1;
+        // Wind keeps the cloth moving, so there is nothing to hurry to: it goes at its real speed where the device can.
+        if (wind && simStepsSinceReset >= SEWN_STEPS) steps = Math.min(pacer.steps, Math.max(1, Math.round((dtMs / 1000) * 140)));
+        else steps = simStepsSinceReset - movedAtStep < SETTLING_STEPS ? pacer.steps : 1;
       } else pacer.idleFrame(dtMs);
       // Each step reads its own settings, so all but the last are sent off by themselves.
       for (let i = 1; i < steps; i++) {

@@ -1,6 +1,6 @@
 // Changed from upstream Atelier 3D: seam line vertex buffer; pieces can be turned as well as moved; position reads are shared;
 // seam lines can be recoloured; cloth layers collide; buttons and zippers; pressure inside closed shapes; hidden pieces;
-// pulling moves a patch of cloth; wiggling; half precision for the network where the device has it.
+// pulling moves a patch of cloth; wiggling; wind; half precision for the network where the device has it.
 // Atelier 3D — Multi-Panel Garment + Stitch + 3D SDF Texture WebGPU NeDO Solver
 import { movePoint, type PieceMove, type Triple } from '../pattern/placement';
 import { recolorSeamLines } from '../pattern/seamColors';
@@ -184,7 +184,7 @@ export class NedoSolver {
     const S = GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC;
     const U = GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST;
 
-    this.simParamsBuf = this._emptyBuf(208, U); // 13 x vec4 (includes mat4x4 inv_pelvis)
+    this.simParamsBuf = this._emptyBuf(224, U); // 14 x vec4 (includes mat4x4 inv_pelvis)
     this.nnParamsBuf = this._buf(new Uint32Array([this.numVerts, this.numParts, 0, 0]), U);
     this.limbCapsulesBuf = this._emptyBuf(8 * 8 * 4, S); // 16 x vec4 (8 limb capsules)
 
@@ -417,6 +417,7 @@ export class NedoSolver {
     ]);
     this.bgStretch0 = this._bg(this.pStretchGrad, 0, [
       [0, this.simParamsBuf],
+      [2, this.velBuf],
       [4, this.candidateBuf],
     ]);
     this.bgStretch1 = this._bg(this.pStretchGrad, 1, [
@@ -719,6 +720,8 @@ export class NedoSolver {
     pressure = 0,
     /** Sideways push on all cloth (m/s²), see wiggle.ts. */
     wiggle = [0, 0, 0] as Triple,
+    /** Wind (m/s), see wind.ts. */
+    wind = [0, 0, 0] as Triple,
     frictionEps = 0.01,
     enableDressForm = true,
     enableFloor = true,
@@ -727,7 +730,7 @@ export class NedoSolver {
     poseVel = [0, 0, 0, 0] as [number, number, number, number],
     invPelvis = null as Float32Array | null,
   } = {}): void {
-    const buf = new ArrayBuffer(208);
+    const buf = new ArrayBuffer(224);
     const u32 = new Uint32Array(buf);
     const f32 = new Float32Array(buf);
 
@@ -776,6 +779,8 @@ export class NedoSolver {
       // Identity mat4x4
       f32[36] = 1; f32[41] = 1; f32[46] = 1; f32[51] = 1;
     }
+
+    f32.set(wind, 52);
 
     this.device.queue.writeBuffer(this.simParamsBuf, 0, buf);
   }

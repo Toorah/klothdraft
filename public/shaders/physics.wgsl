@@ -1,7 +1,7 @@
 // Atelier 3D — Analytical cloth incremental potential + stitch energy
 // + Skeletal Animated MakeHuman 3D SDF (torso) + 8 World-Space Limb Capsules
 // Changed from upstream Atelier 3D: hard body projection moved to collision.wgsl, which is appended to this file; pressure inside closed shapes;
-// pressed folds; the collision field already has the size of the body; pulling moves a patch of cloth and loosens its grip on the body; the whole garment can be wiggled.
+// pressed folds; the collision field already has the size of the body; pulling moves a patch of cloth and loosens its grip on the body; the whole garment can be wiggled; wind.
 // + Bounded 3D Pull + Hard SDF Projection + Velocity Clamp + Smooth Normals & Fit Strain
 
 struct SimParams {
@@ -37,6 +37,8 @@ struct SimParams {
     pose_vel: vec4<f32>,
     // vec4 9..12: inverse pelvis skin matrix (column-major mat4x4)
     inv_pelvis: mat4x4<f32>,
+    // vec4 13: xyz = wind (m/s)
+    wind: vec4<f32>,
 };
 
 @group(0) @binding(0) var<uniform> params: SimParams;
@@ -58,6 +60,7 @@ struct SimParams {
 @group(1) @binding(7) var<storage, read> limb_capsules: array<vec4<f32>>; // 8 pairs: [a.xyz, ra], [b.xyz, rb]
 
 const PI: f32 = 3.14159265;
+const AIR_DENSITY: f32 = 1.2; // kg/m³
 @group(2) @binding(0) var<storage, read> hinges: array<vec4<u32>>;
 @group(2) @binding(1) var<storage, read> hinge_weight: array<vec2<f32>>; // (stiffness, angle that the cloth is pressed to)
 @group(2) @binding(2) var<storage, read> stitches: array<vec2<u32>>;
@@ -240,7 +243,13 @@ fn stretching_gradient(@builtin(global_invocation_id) gid: vec3<u32>) {
     let g1 = p0 * d.x + p1 * d.z;
     let g2 = p0 * d.y + p1 * d.w;
     // Pressure pushes with pressure * area, shared by the three corners.
-    let push = params.pressure * mat.w * cross(a, b) / 6.0;
+    var push = params.pressure * mat.w * cross(a, b) / 6.0;
+    // Wind presses on the cloth it meets head-on, less at an angle, and less on cloth that already moves with it.
+    if (any(params.wind.xyz != vec3<f32>(0.0))) {
+        let air = params.wind.xyz - (vel[tri.x].xyz + vel[tri.y].xyz + vel[tri.z].xyz) / 3.0;
+        let side = cross(a, b);
+        push += 0.5 * AIR_DENSITY * length(air) * dot(air, side) / max(length(side), 1e-12) * side / 6.0;
+    }
 
     let slot = f * 3u;
     elem_grad[slot + 0u] = vec4<f32>(-g1 - g2 - push, 0.0);

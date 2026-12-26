@@ -145,10 +145,23 @@
               <input id="inp-pressure" type="range" min="0" step="1" />
             </div>
             <button class="menu-item menu-toggle" data-press="#btn-grab3d" aria-pressed="false">Pull cloth<svg class="check"><use href="#i-check" /></svg></button>
-            <button class="menu-item submenu-trigger" id="btn-wiggle" aria-haspopup="true" aria-expanded="false" aria-controls="wiggle-menu" disabled>Wiggle<svg class="arrow"><use href="#i-right" /></svg></button>
-            <div class="submenu" id="wiggle-menu" popover role="group" aria-label="Wiggle">
-              <button class="menu-item menu-toggle" id="btn-wiggle-strong" title="Shake the garment with a few wide moves while it simulates, so it settles" aria-pressed="false" disabled>Strong<svg class="check"><use href="#i-check" /></svg></button>
-              <button class="menu-item menu-toggle" id="btn-wiggle-fast" title="Shake the garment with many small moves while it simulates, so it settles" aria-pressed="false" disabled>Fast<svg class="check"><use href="#i-check" /></svg></button>
+            <button class="menu-item submenu-trigger" id="btn-extras" aria-haspopup="true" aria-expanded="false" aria-controls="extras-menu">Extras<svg class="arrow"><use href="#i-right" /></svg></button>
+            <div class="submenu" id="extras-menu" popover role="group" aria-label="Extras">
+              <button class="menu-item submenu-trigger" id="btn-wiggle" aria-haspopup="true" aria-expanded="false" aria-controls="wiggle-menu" disabled>Wiggle<svg class="arrow"><use href="#i-right" /></svg></button>
+              <div class="submenu" id="wiggle-menu" popover role="group" aria-label="Wiggle">
+                <button class="menu-item menu-toggle" id="btn-wiggle-strong" title="Shake the garment with a few wide moves while it simulates, so it settles" aria-pressed="false" disabled>Strong<svg class="check"><use href="#i-check" /></svg></button>
+                <button class="menu-item menu-toggle" id="btn-wiggle-fast" title="Shake the garment with many small moves while it simulates, so it settles" aria-pressed="false" disabled>Fast<svg class="check"><use href="#i-check" /></svg></button>
+              </div>
+              <button class="menu-item submenu-trigger" id="btn-wind" aria-haspopup="true" aria-expanded="false" aria-controls="wind-menu">Wind<svg class="arrow"><use href="#i-right" /></svg></button>
+              <div class="submenu" id="wind-menu" popover role="group" aria-label="Wind">
+                <button class="menu-item menu-toggle active" data-wind="off" aria-pressed="true">Off<svg class="check"><use href="#i-check" /></svg></button>
+                <button class="menu-item menu-toggle" data-wind="light" aria-pressed="false">Light<svg class="check"><use href="#i-check" /></svg></button>
+                <button class="menu-item menu-toggle" data-wind="medium" aria-pressed="false">Medium<svg class="check"><use href="#i-check" /></svg></button>
+                <button class="menu-item menu-toggle" data-wind="strong" aria-pressed="false">Strong<svg class="check"><use href="#i-check" /></svg></button>
+                <div class="menu-sep"></div>
+                <div class="menu-field"><label for="inp-wind-from">Comes from</label><output id="wind-from" for="inp-wind-from"></output></div>
+                <div class="menu-field"><input id="inp-wind-from" type="range" min="0" max="355" step="5" value="0" /></div>
+              </div>
             </div>
             <div class="menu-sep"></div>
             <div class="menu-field">
