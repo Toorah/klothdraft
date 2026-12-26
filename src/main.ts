@@ -52,7 +52,7 @@ import { startAround } from './sim/startAround';
 import { computeSkinMatrices, evaluateSkeletalClip } from './sim/skeleton';
 import { NedoSolver, type NedoShaderBundle } from './sim/NedoSolver';
 import { Viewport3D } from './sim/Viewport3D';
-import { WIGGLE_STEPS, wigglePush } from './sim/wiggle';
+import { WIGGLE_STEPS, wigglePush, type WiggleKind } from './sim/wiggle';
 import type { FigureFinishId, StudioSceneId } from './sim/studioScenes';
 import { blobToDataUrl, dataUrlToBlob, getReferenceFile, pruneReferenceFiles, putReferenceFile } from './project/referenceStore';
 import { loadAutosave, parseProjectJson, saveAutosave, serializeProject, STORAGE_KEY } from './project/storage';
@@ -333,8 +333,8 @@ async function main(): Promise<void> {
   let solver: NedoSolver | null = null;
   let simPaused = true;
   let simStepsSinceReset = 0;
-  /** The next step of the wiggle, or null while the garment is not wiggled. */
-  let wiggleStep: number | null = null;
+  /** The running wiggle with its next step, or null while the garment is not wiggled. */
+  let wiggle: { kind: WiggleKind; step: number } | null = null;
   /** A button was closed while paused: the garment hangs as before until the simulation starts, which sews it again. */
   let sewAgainOnRun = false;
   /** How far the order of the layers moved each piece when the garment was last built, and then the body. */
@@ -440,18 +440,19 @@ async function main(): Promise<void> {
     syncArranging();
   }
 
-  const wiggleBtn = document.getElementById('btn-wiggle') as HTMLButtonElement;
+  const wiggleKinds: readonly WiggleKind[] = ['strong', 'fast'];
+  const wiggleBtns = wiggleKinds.map((kind) => document.getElementById(`btn-wiggle-${kind}`) as HTMLButtonElement);
   const wiggleNotice = document.getElementById('wiggle-notice')!;
   const wiggleBar = document.getElementById('wiggle-progress') as HTMLProgressElement;
   wiggleBar.max = WIGGLE_STEPS;
-  function setWiggle(on: boolean): void {
-    wiggleStep = on ? 0 : null;
+  function setWiggle(kind: WiggleKind | null): void {
+    wiggle = kind && { kind, step: 0 };
     wiggleBar.value = 0;
-    wiggleNotice.hidden = !on;
-    setToggle(wiggleBtn, on);
+    wiggleNotice.hidden = !kind;
+    wiggleBtns.forEach((btn, i) => setToggle(btn, wiggleKinds[i] === kind));
   }
-  wiggleBtn.addEventListener('click', () => setWiggle(wiggleStep === null));
-  document.getElementById('wiggle-stop')!.addEventListener('click', () => setWiggle(false));
+  wiggleBtns.forEach((btn, i) => btn.addEventListener('click', () => setWiggle(wiggle?.kind === wiggleKinds[i] ? null : wiggleKinds[i]!)));
+  document.getElementById('wiggle-stop')!.addEventListener('click', () => setWiggle(null));
 
   const fastenBtn = document.getElementById('btn-fasten')!;
   fastenBtn.addEventListener('click', () => {
@@ -505,8 +506,9 @@ async function main(): Promise<void> {
 
   function syncStatus(): void {
     if (!viewport) return; // it says why there is no 3D view
-    wiggleBtn.disabled = simPaused || !garmentVisible();
-    if (wiggleBtn.disabled) setWiggle(false);
+    const canWiggle = !simPaused && garmentVisible();
+    for (const btn of wiggleBtns) btn.disabled = !canWiggle;
+    if (!canWiggle) setWiggle(null);
     const { panels } = getProject();
     if (!garmentVisible()) statsEl.textContent = '';
     else if (panels.length === 0) statsEl.textContent = 'No pieces yet. Draw one in the pattern.';
@@ -560,7 +562,7 @@ async function main(): Promise<void> {
       viewport.bindSolver(solver);
       hideLayers();
       simStepsSinceReset = 0;
-      setWiggle(false);
+      setWiggle(null);
       if (noticeEl.classList.contains('error')) hideNotice();
 
       // Pieces without seams would only fall down, so they stay in place until the user starts the simulation.
@@ -1958,7 +1960,7 @@ async function main(): Promise<void> {
         const sewT = Math.min(1.0, (simStepsSinceReset + 1) / 35);
         const gravScale = 0.2 + 0.8 * Math.min(1.0, Math.max(0.0, (simStepsSinceReset - 12) / 30));
         // While the seams are still closing, it waits.
-        const wiggling = wiggleStep !== null && simStepsSinceReset >= SEWN_STEPS;
+        const wiggling = simStepsSinceReset >= SEWN_STEPS ? wiggle : null;
         shown.updateLimbCapsules(skin.limbCapsules);
         shown.updateSimParams({
           dt: 1 / 140,
@@ -1969,7 +1971,7 @@ async function main(): Promise<void> {
           stitchStiffness: 20.0 + 180.0 * sewT,
           friction: 0.65,
           pressure: (getProject().pressure ?? 0) * sewT,
-          wiggle: wiggling ? wigglePush(wiggleStep!) : undefined,
+          wiggle: wiggling ? wigglePush(wiggling.kind, wiggling.step) : undefined,
           enableDressForm: true,
           enableFloor: true,
           animatedLimbs: false,
@@ -1980,8 +1982,8 @@ async function main(): Promise<void> {
         shown.encodeSubstep(enc, nedoIters);
         simStepsSinceReset++;
         if (wiggling) {
-          wiggleBar.value = ++wiggleStep!;
-          if (wiggleStep! >= WIGGLE_STEPS) setWiggle(false);
+          wiggleBar.value = ++wiggling.step;
+          if (wiggling.step >= WIGGLE_STEPS) setWiggle(null);
         }
       }
 
