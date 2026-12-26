@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 
-import { getDefaultMeasurements, measurementLimits, type AvatarGender, type MeasurementKey } from '../src/sim/avatar';
+import { FIGURE_KEYS, getDefaultMeasurements, measurementLimits, type AvatarGender, type MeasurementKey } from '../src/sim/avatar';
 import { parseAvatar } from '../src/sim/avatarLoader';
 import { distanceToBody } from '../src/sim/bodySdf';
 import { shapeBody, type ShapedBody } from '../src/sim/bodyShape';
@@ -9,6 +9,7 @@ import { startAround } from '../src/sim/startAround';
 import { DEFAULT_FABRICS } from '../src/fabric/presets';
 import { createBodiceALineDress, STANDARD_ARM, STANDARD_LEG } from '../src/pattern/presets';
 import { buildGarmentMesh } from '../src/pattern/triangulate';
+import { parseMeasurements } from '../src/project/storage';
 import type { AvatarMeasurements } from '../src/types';
 
 const GENDERS = ['female', 'male'] as const;
@@ -96,6 +97,42 @@ describe.each(GENDERS)('%s body', (gender) => {
     }
   });
 
+  it.each(FIGURE_KEYS)('keeps all sizes at both ends of %s', (key) => {
+    const before = make(gender).sizes;
+    for (const amount of [-100, 100]) {
+      const figure = { [key]: amount };
+      const { sizes } = make(gender, { figure });
+      for (const size of Object.keys(sizes) as MeasurementKey[]) {
+        // A back that bends is longer, until its length is typed. Thighs that were not typed go with the hips.
+        if (size === 'backCm' || (size === 'thighCm' && (key === 'seat' || key === 'tummy'))) continue;
+        expect(Math.abs(sizes[size] - before[size]), `${size} at ${key} ${amount}`).toBeLessThan(0.15);
+      }
+      expect(make(gender, { figure, backCm: 42 }).sizes.backCm).toBeCloseTo(42, 1);
+    }
+  });
+
+  it('moves the parts that posture and shape are about', () => {
+    const { mesh } = avatars[gender];
+    const base = new Float32Array(mesh.vertexBytes.slice().buffer);
+    const hip = gender === 'female' ? -0.2 : -0.16;
+    const near = (y: number) => (i: number) => Math.abs(base[i * 11]!) < 0.08 && Math.abs(base[i * 11 + 1]! - y) < 0.02;
+    /** The furthest point to the front (1) or back (-1) of the vertices at a height. */
+    const reach = (figure: AvatarMeasurements['figure'], y: number, side: number) => {
+      const f32 = new Float32Array(make(gender, { figure }).vertexBytes.buffer);
+      return Math.max(...Array.from({ length: mesh.numVerts }, (_, i) => i).filter(near(y)).map((i) => side * f32[i * 11 + 2]!));
+    };
+    const grows = (figure: AvatarMeasurements['figure'], y: number, side: number) => reach(figure, y, side) - reach({}, y, side);
+    expect(grows({ tummy: 100 }, hip + 0.1, 1)).toBeGreaterThan(0.015);
+    expect(grows({ tummy: -100 }, hip + 0.1, 1)).toBeLessThan(-0.005);
+    expect(grows({ seat: 100 }, hip, -1)).toBeGreaterThan(0.01);
+    expect(grows({ seat: -100 }, hip, -1)).toBeLessThan(-0.005);
+    expect(grows({ upperBack: 100 }, 0.27, -1)).toBeGreaterThan(0.01);
+    expect(grows({ lowerBack: 100 }, 0.03, -1)).toBeLessThan(-0.02);
+    const shoulder = (shoulders: number) => make(gender, { figure: { shoulders } }).arms['left-arm'][0][1];
+    expect(shoulder(100)).toBeLessThan(shoulder(0) - 0.02);
+    expect(shoulder(-100)).toBeGreaterThan(shoulder(0) + 0.02);
+  });
+
   it('changes only the parts that a measurement belongs to', () => {
     const { mesh, rig } = avatars[gender];
     const base = new Float32Array(mesh.vertexBytes.slice().buffer);
@@ -113,18 +150,23 @@ describe.each(GENDERS)('%s body', (gender) => {
       else if (x > 0 && y < mesh.floorY + 0.08) parts.foot.push(i);
       else if (x > 0 && y < -0.56) parts.calf.push(i);
     }
-    const allowed: Partial<Record<MeasurementKey, Array<keyof typeof parts>>> = {
+    const allowed: Partial<Record<string, Array<keyof typeof parts>>> = {
       heightCm: ['head', 'neck', 'forearm', 'calf'],
       armCm: ['forearm'],
       legCm: ['calf'],
       neckCm: ['neck'],
       upperArmCm: ['forearm'],
+      upperBack: ['neck'],
     };
     const plain = new Float32Array(make(gender).vertexBytes.buffer);
-    for (const key of ['bustCm', 'waistCm', 'hipCm', 'heightCm', 'shoulderCm', 'backCm', 'armCm', 'legCm', 'neckCm', 'upperArmCm', 'thighCm'] as const) {
+    const sizes = (['bustCm', 'waistCm', 'hipCm', 'heightCm', 'shoulderCm', 'backCm', 'armCm', 'legCm', 'neckCm', 'upperArmCm', 'thighCm'] as const).map((key) => {
       const { min, max } = measurementLimits(gender, key);
-      for (const value of [min, max]) {
-        const changed = new Float32Array(make(gender, { [key]: value }).vertexBytes.buffer);
+      return { key, ends: [min, max].map((value) => ({ value, changes: { [key]: value } })) };
+    });
+    const figures = FIGURE_KEYS.map((key) => ({ key, ends: [-100, 100].map((value) => ({ value, changes: { figure: { [key]: value } } })) }));
+    for (const { key, ends } of [...sizes, ...figures]) {
+      for (const { value, changes } of ends) {
+        const changed = new Float32Array(make(gender, changes).vertexBytes.buffer);
         for (const [part, ids] of Object.entries(parts) as Array<[keyof typeof parts, number[]]>) {
           expect(ids.length, part).toBeGreaterThan(20);
           if (allowed[key]?.includes(part)) continue;
@@ -189,6 +231,13 @@ it('has no small points on the chest that come through cloth', () => {
   expect(around.length).toBeGreaterThan(5);
   const mean = around.reduce((sum, p) => sum + p[2], 0) / around.length;
   expect(tip[2] - mean).toBeLessThan(0.005);
+});
+
+it('reads posture and shape back, without values it does not know', () => {
+  const sizes = getDefaultMeasurements('female');
+  expect(parseMeasurements({ ...sizes, figure: { tummy: 40, seat: -300, upperBack: 0, other: 5, shoulders: 'x' } })).toEqual({ ...sizes, figure: { tummy: 40, seat: -100 } });
+  expect(parseMeasurements({ ...sizes, figure: {} })).toEqual(sizes);
+  expect(parseMeasurements(sizes)).toEqual(sizes);
 });
 
 describe('pieces that start inside a larger body', () => {
