@@ -637,6 +637,10 @@ export class NedoSolver {
     this.pull = [x, y, z, this.pull[3]];
   }
 
+  get pulling(): boolean {
+    return this.pull[3] > 0;
+  }
+
   endPull(): void {
     if (this.pull[3] === 0) return;
     this.pull = [0, 0, 0, 0];
