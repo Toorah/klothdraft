@@ -4,7 +4,7 @@ export const CHANGES: ReadonlyArray<{ date: string; items: readonly string[] }> 
   {
     date: '2026-12-26',
     items: [
-      'Cloth detail, in the Garment menu, has a new level: Very high. Folds and curved edges come out finer, but it is several times slower than Medium and needs a fast device. Medium stays the default.',
+      'Cloth detail, in the Garment menu, has a new level: Very high. Small folds and curved edges come out finer, but it is several times slower than Medium and needs a fast device. Medium stays the default.',
     ],
   },
   {
