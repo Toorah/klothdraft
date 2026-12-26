@@ -153,6 +153,7 @@ function parseInnerLine(value: unknown): InnerLine | null {
   const line: InnerLine = { points };
   if (value.closed === true && points.length >= 3) line.closed = true;
   if (line.closed && (value.cut === 'hole' || (value.cut === 'dart' && canSewShut(line)))) line.cut = value.cut;
+  if (!line.closed && value.cut === 'slit') line.cut = 'slit';
   return line;
 }
 
@@ -386,9 +387,9 @@ export function parseMeasurements(value: unknown): AvatarMeasurements | null {
   }
 
   const measurements: AvatarMeasurements = { bustCm, waistCm, hipCm, heightCm };
-  for (const key of ['shoulderCm', 'backCm', 'armCm', 'legCm'] as const) {
-    const length = asFiniteNumber(value[key]);
-    if (length !== null && length > 0) measurements[key] = length;
+  for (const key of ['shoulderCm', 'backCm', 'armCm', 'legCm', 'neckCm', 'upperArmCm', 'thighCm'] as const) {
+    const size = asFiniteNumber(value[key]);
+    if (size !== null && size > 0) measurements[key] = size;
   }
   return measurements;
 }

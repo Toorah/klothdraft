@@ -26,19 +26,19 @@ const make = (gender: AvatarGender, changes: Partial<AvatarMeasurements> = {}) =
 const distanceAt = ({ sdf }: ShapedBody, p: ArrayLike<number>) => distanceToBody(sdf, p[0]!, p[1]!, p[2]!);
 
 describe.each(GENDERS)('%s body', (gender) => {
-  it('has the standard sizes, and lengths that match the limits', () => {
+  it('has the standard sizes, and others that match the limits', () => {
     const { sizes } = make(gender);
     for (const [key, value] of Object.entries(getDefaultMeasurements(gender))) {
       expect(sizes[key as MeasurementKey]).toBeCloseTo(value, 1);
     }
-    for (const key of ['shoulderCm', 'backCm', 'armCm', 'legCm'] as const) {
+    for (const key of ['shoulderCm', 'backCm', 'armCm', 'legCm', 'neckCm', 'upperArmCm', 'thighCm'] as const) {
       const { min, max } = measurementLimits(gender, key);
       expect(sizes[key]).toBeGreaterThan(min);
       expect(sizes[key]).toBeLessThan(max);
     }
   });
 
-  it.each(['bustCm', 'waistCm', 'hipCm', 'shoulderCm', 'backCm', 'armCm', 'legCm'] as const)(
+  it.each(['bustCm', 'waistCm', 'hipCm', 'shoulderCm', 'backCm', 'armCm', 'legCm', 'neckCm', 'upperArmCm', 'thighCm'] as const)(
     'reaches both ends of %s without changing the other sizes',
     (key) => {
       const before = make(gender).sizes;
@@ -48,6 +48,8 @@ describe.each(GENDERS)('%s body', (gender) => {
         for (const other of Object.keys(sizes) as MeasurementKey[]) {
           // Long legs or a long back can leave too little room for the rest, and then the body gets taller.
           if (other === 'heightCm' && (key === 'backCm' || key === 'legCm')) continue;
+          // Thighs that were not typed go with the hips.
+          if (other === 'thighCm' && key === 'hipCm') continue;
           expect(Math.abs(sizes[other] - (other === key ? value : before[other])), `${other} at ${key} ${value}`).toBeLessThan(0.1);
         }
       }
@@ -73,9 +75,23 @@ describe.each(GENDERS)('%s body', (gender) => {
     }
   });
 
+  it('has every typed girth at once, also with other hips and another height', () => {
+    const wanted = { bustCm: 110, waistCm: 90, hipCm: 112, heightCm: 172, neckCm: 38, upperArmCm: 36, thighCm: 66 };
+    const { sizes } = make(gender, wanted);
+    for (const [key, value] of Object.entries(wanted)) expect(Math.abs(sizes[key as MeasurementKey] - value), key).toBeLessThan(0.1);
+  });
+
+  it('keeps the thighs apart, however thick they are', () => {
+    const plain = new Float32Array(make(gender).vertexBytes.buffer);
+    const thick = new Float32Array(make(gender, { thighCm: measurementLimits(gender, 'thighCm').max }).vertexBytes.buffer);
+    for (let i = 0; i < plain.length; i += 11) {
+      if (Math.abs(plain[i]!) > 0.0001) expect(Math.sign(thick[i]!)).toBe(Math.sign(plain[i]!));
+    }
+  });
+
   it('keeps lengths in proportion when only the height changes', () => {
     const [plain, tall] = [make(gender).sizes, make(gender, { heightCm: 185 }).sizes];
-    for (const key of ['shoulderCm', 'backCm', 'armCm', 'legCm'] as const) {
+    for (const key of ['shoulderCm', 'backCm', 'armCm', 'legCm', 'neckCm'] as const) {
       expect(tall[key] / plain[key]).toBeCloseTo(tall.heightCm / plain.heightCm, 2);
     }
   });
@@ -101,9 +117,11 @@ describe.each(GENDERS)('%s body', (gender) => {
       heightCm: ['head', 'neck', 'forearm', 'calf'],
       armCm: ['forearm'],
       legCm: ['calf'],
+      neckCm: ['neck'],
+      upperArmCm: ['forearm'],
     };
     const plain = new Float32Array(make(gender).vertexBytes.buffer);
-    for (const key of ['bustCm', 'waistCm', 'hipCm', 'heightCm', 'shoulderCm', 'backCm', 'armCm', 'legCm'] as const) {
+    for (const key of ['bustCm', 'waistCm', 'hipCm', 'heightCm', 'shoulderCm', 'backCm', 'armCm', 'legCm', 'neckCm', 'upperArmCm', 'thighCm'] as const) {
       const { min, max } = measurementLimits(gender, key);
       for (const value of [min, max]) {
         const changed = new Float32Array(make(gender, { [key]: value }).vertexBytes.buffer);
@@ -145,7 +163,7 @@ describe.each(GENDERS)('%s body', (gender) => {
     for (let x = 0; x <= shoulder[0]; x += 0.01) expect(distanceAt(wide, [x, 0.2, 0])).toBeLessThan(0);
   });
 
-  it.each(['legCm', 'hipCm', 'heightCm'] as const)('has leg joints inside its legs with any %s', (key) => {
+  it.each(['legCm', 'hipCm', 'heightCm', 'thighCm'] as const)('has leg joints inside its legs with any %s', (key) => {
     const { min, max } = measurementLimits(gender, key);
     for (const value of [min, max]) {
       const body = make(gender, { [key]: value });

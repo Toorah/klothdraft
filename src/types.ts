@@ -71,8 +71,8 @@ export interface InnerLine {
   points: PatternPoint[];
   /** The last point is joined to the first. */
   closed?: boolean;
-  /** Cut out of the piece; a dart is then sewn shut. Only on a closed line. See pattern/holes.ts. */
-  cut?: 'hole' | 'dart';
+  /** A closed line is cut out of the piece, and a dart then sewn shut (pattern/holes.ts). An open one is cut along (pattern/cutPath.ts). */
+  cut?: 'hole' | 'dart' | 'slit';
 }
 
 /** A button, buttonhole, knot or pin on a piece; see pattern/closures.ts. A pin holds its spot where the piece starts in 3D. */
@@ -227,6 +227,8 @@ export interface GarmentMeshData {
   vertElemPtr: Uint32Array;      // numVerts + 1
   vertElemSlots: Uint32Array;    // combined face + hinge + stitch gradient CSR
   stitchesU32: Uint32Array;      // max(numStitches,1) * 2 (vA, vB)
+  /** The two corners at each point of a slit, which start in the same place, one after the other. */
+  slitPairs: Uint32Array;
   seamLines: Uint32Array;        // (sewn edge segments + edge-to-edge connectors) * 3 (vA, vB, seamColorRgba8)
   /** Zipper edges, and dashed lines from where closed buttons are sewn on to their buttonholes; packed as seamLines. */
   closureLines: Uint32Array;
@@ -254,6 +256,10 @@ export interface AvatarMeasurements {
   backCm?: number;     // nape to waist, along the spine
   armCm?: number;      // tip of the shoulder over the elbow to the wrist
   legCm?: number;      // inside leg, crotch to floor
+  // More girths. Left out, the neck follows the height, the upper arms stay as they are and the thighs go with the hips.
+  neckCm?: number;
+  upperArmCm?: number;
+  thighCm?: number;    // just below the crotch
 }
 
 /** The part of a page inside its cut lines, in points from the top-left corner of the page. */

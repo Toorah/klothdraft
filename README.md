@@ -25,7 +25,7 @@ Klothdraft is free and open source. There is nothing to install and no account. 
 - Rotate and scale pieces, also by typing the length an edge should have
 - Mirrored pieces that stay linked, and optional snapping
 - Seam allowance, darts, knife pleats, notches and grainlines, each switched on when needed
-- Lines inside a piece, to sew a pocket to, cut out as a hole or sew as a waist dart
+- Lines inside a piece, to sew a pocket to, cut out as a hole, open as a slit or sew as a waist dart
 
 **Tracing an existing pattern**
 - Show a PDF, SVG or image behind the pieces and set its real size
@@ -33,7 +33,7 @@ Klothdraft is free and open source. There is nothing to install and no account. 
 - Turn the outlines in a PDF into pieces, or follow a curve by tapping points along it
 
 **Fitting in 3D**
-- Female and male mannequins, set by bust, waist, hips, height, shoulder width, back length, arm length and inside leg
+- Female and male mannequins, set by bust, waist, hips, height, shoulder width, back length, arm length, inside leg, neck, upper arm and thigh
 - Eight built-in fabrics, and your own with weight, stretch, stiffness and a photo
 - Layers of fabric that rest on each other
 - Buttons, zippers and ties that open and close
@@ -63,7 +63,7 @@ To join two edges, choose **Sew** (`S`) and pick one after the other. They can b
 
 For trousers, choose **Left leg** or **Right leg** under **Place on body**. The first piece goes in front of the leg and the second behind it; to put a piece behind it yourself, choose **Back** before the leg. A leg in one piece goes around it.
 
-To cut a piece in two, draw a line across it with the **Inner line** tool (`B`), from edge to edge, and choose **Cut in two** or **Cut and sew**. Seams on the piece stay sewn.
+To cut a piece in two, draw a line across it with the **Inner line** tool (`B`), from edge to edge, and choose **Cut in two** or **Cut and sew**. Seams on the piece stay sewn. To open a slit instead, choose **Slit** for a line that lies inside the piece or starts at one edge.
 
 ## Controls
 

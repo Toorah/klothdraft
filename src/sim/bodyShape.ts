@@ -32,6 +32,20 @@ const WEB = 0.012;
 /** How far the part from crotch to waist can stretch so that the other lengths add up to the height. */
 const RISE_LIMITS = [0.6, 1.4] as const;
 
+/** How far below the crotch the thigh is measured (m). */
+const THIGH = 0.03;
+
+/** Thicker thighs fade out up to here above the hips, so that they do not stand out below them (m). */
+const ABOVE_HIP = 0.07;
+
+/** Where along the upper arm and along the neck their girths are measured. */
+const UPPER_ARM = 0.45;
+const NECK = 0.4;
+
+/** How much of a change of the hips the thighs take on, and the other way round. */
+const HIP_TO_THIGH = 0.88;
+const THIGH_TO_HIP = 0.35;
+
 /** Passes of measuring and correcting; the sizes are right to about a millimetre after half of them. */
 const PASSES = 8;
 
@@ -63,6 +77,10 @@ interface Scales {
   /** Nape to top. Only follows the height, in all directions, so that the face is not distorted. */
   head: number;
   arm: number;
+  /** Thickness of the neck, the upper arms and the thighs, on top of what the scales above do to them. */
+  neck: number;
+  upperArm: number;
+  thigh: number;
   /** How far each shoulder moves outward (m). */
   shoulder: number;
 }
@@ -74,6 +92,10 @@ interface BodyBase {
   armShare: Float32Array;
   /** Triangles without the arms, which a tape around the body leaves out. */
   trunk: Uint32Array;
+  /** Triangles of the neck, the left upper arm and the left thigh. */
+  neck: Uint32Array;
+  upperArm: Uint32Array;
+  thigh: Uint32Array;
   /** Vertices along the spine from the waist to the nape. */
   spine: number[];
   /** The vertex at the tip of the left shoulder. */
@@ -82,6 +104,8 @@ interface BodyBase {
   /** The tips of the thumb, the index finger and the little finger of each hand, from the wrist (m). */
   hands: Array<[thumb: Triple, index: Triple, little: Triple]>;
   leg: Leg;
+  /** The joints at the bottom and the top of the neck. */
+  neckJoints: [Triple, Triple];
   nape: number;
   top: number;
   floor: number;
@@ -96,6 +120,9 @@ function smoothstep(from: number, to: number, x: number): number {
 }
 
 const mix = (a: number, b: number, t: number) => a + (b - a) * t;
+const sub = (a: Triple, b: Triple): Triple => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+const dot = (a: Triple, b: Triple) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+const between = (a: Triple, b: Triple, t: number): Triple => [mix(a[0], b[0], t), mix(a[1], b[1], t), mix(a[2], b[2], t)];
 const clamp = (x: number, [lo, hi]: readonly [number, number]) => Math.max(lo, Math.min(hi, x));
 
 function readBase(avatar: LoadedAvatar): BodyBase {
@@ -125,18 +152,23 @@ function readBase(avatar: LoadedAvatar): BodyBase {
 
   if (gender === 'female') flattenNipples(positions, LEVELS[gender].waist);
 
-  const trunk: number[] = [];
-  for (let t = 0; t < mesh.indices.length; t += 3) {
-    const [a, b, c] = [mesh.indices[t]!, mesh.indices[t + 1]!, mesh.indices[t + 2]!];
-    if (!isArm[a] && !isArm[b] && !isArm[c]) trunk.push(a, b, c);
-  }
+  const trianglesOf = (belongs: (i: number) => boolean) => {
+    const found: number[] = [];
+    for (let t = 0; t < mesh.indices.length; t += 3) {
+      const corners = mesh.indices.subarray(t, t + 3);
+      if (corners.every(belongs)) found.push(...corners);
+    }
+    return new Uint32Array(found);
+  };
+  const point = (i: number): Triple => [positions[i * 3]!, positions[i * 3 + 1]!, positions[i * 3 + 2]!];
 
   const head = (name: string) => rig.bones.find((bone) => bone.name === name)!.head as Triple;
   const arms = ['l', 'r'].map((side): Arm => [head(`upperarm_${side}`), head(`lowerarm_${side}`), head(`hand_${side}`)]);
   const hands = arms.map(([, , wrist], side) => fingertips(positions, armShare, side, wrist));
   const leg: Leg = [head('thigh_l'), head('calf_l'), head('foot_l')];
-  const nape = head('neck_01')[1];
-  const { waist } = LEVELS[gender];
+  const neckJoints: [Triple, Triple] = [head('neck_01'), head('head')];
+  const nape = neckJoints[0][1];
+  const { waist, crotch } = LEVELS[gender];
 
   const spine: number[] = [];
   const [joint] = arms[0]!;
@@ -154,9 +186,34 @@ function readBase(avatar: LoadedAvatar): BodyBase {
   }
   spine.sort((a, b) => positions[a * 3 + 1]! - positions[b * 3 + 1]!);
 
-  const base = { positions, armShare, trunk: new Uint32Array(trunk), spine, shoulderTip, arms, hands, leg, nape, top: mesh.headY, floor: mesh.floorY };
+  const base: BodyBase = {
+    positions,
+    armShare,
+    trunk: trianglesOf((i) => !isArm[i]),
+    neck: trianglesOf((i) => !isArm[i] && fromAxis(point(i), neckJoints).far < 0.11),
+    upperArm: trianglesOf((i) => isArm[i] === 1 && point(i)[0] > 0),
+    thigh: trianglesOf((i) => !isArm[i] && point(i)[0] > 0 && point(i)[1] < crotch),
+    spine,
+    shoulderTip,
+    arms,
+    hands,
+    leg,
+    neckJoints,
+    nape,
+    top: mesh.headY,
+    floor: mesh.floorY,
+  };
   bases.set(avatar, base);
   return base;
+}
+
+/** Where `p` lies along the line from `a` to `b` (m), and the way to it straight out from that line. */
+function fromAxis(p: Triple, [a, b]: readonly [Triple, Triple]): { along: number; out: Triple; far: number } {
+  const [v, d] = [sub(p, a), sub(b, a)];
+  const length = Math.hypot(...d);
+  const along = dot(v, d) / length;
+  const out = sub(v, between([0, 0, 0], d, along / length));
+  return { along, out, far: Math.hypot(...out) };
 }
 
 /** Finds the fingertips by where they point: the thumb to the body, the index finger forward, the little finger down and out. */
@@ -256,8 +313,8 @@ function shapeArms({ arms }: BodyBase, trunkPoint: (p: Triple) => Triple, stretc
   });
 }
 
-function shape(base: BodyBase, gender: AvatarGender, s: Scales, out: Float32Array): { arms: Arm[]; leg: Leg; mapY: (y: number) => number } {
-  const { hip, waist, bust } = LEVELS[gender];
+function shape(base: BodyBase, gender: AvatarGender, s: Scales, out: Float32Array): { arms: Arm[]; leg: Leg; mapY: (y: number) => number; neck: [Triple, Triple] } {
+  const { crotch, hip, waist, bust } = LEVELS[gender];
   const mapY = heightMap(base, gender, s);
   const [jointX, jointY] = base.arms[0]![0];
   // `chest`, `belly`: how much the bust and the waist count here.
@@ -270,7 +327,7 @@ function shape(base: BodyBase, gender: AvatarGender, s: Scales, out: Float32Arra
     if (y < base.nape) return mix(bustHere, 1, smoothstep(bust, base.nape, y));
     return mix(1, s.head, smoothstep(base.nape, base.nape + 0.1, y));
   };
-  const trunkPoint = ([x, y, z]: Triple): Triple => {
+  const plainPoint = ([x, y, z]: Triple): Triple => {
     // The bust grows mostly forward, less to the sides, and the back stays as deep as it is.
     // The waist hardly grows backward either.
     const front = smoothstep(-0.02, 0.06, z);
@@ -278,20 +335,45 @@ function shape(base: BodyBase, gender: AvatarGender, s: Scales, out: Float32Arra
     const outward = s.shoulder * smoothstep(jointX * 0.35, jointX, Math.abs(x)) * atShoulder;
     return [x * width(y, mix(BUST_WIDTH.back, BUST_WIDTH.front, front), 1) + Math.sign(x) * outward, mapY(y), z * width(y, front, mix(WAIST_BACK, 1, front))];
   };
+  const [thigh, knee, ankle] = base.leg;
+  const thighAxis = (y: number) => between(thigh, knee, (thigh[1] - y) / (thigh[1] - knee[1]));
+  const trunkPoint = (p: Triple): Triple => {
+    const q = plainPoint(p);
+    const [x, y] = p;
+    if (s.thigh !== 1 && y > KNEE && y < hip + ABOVE_HIP) {
+      // Full below the crotch, nothing at the knees and above the hips. The girth of the hips is corrected for its share.
+      const grow = (s.thigh - 1) * smoothstep(KNEE, crotch - THIGH, y) * (1 - smoothstep(crotch - THIGH, hip + ABOVE_HIP, y));
+      const side = Math.sign(x);
+      const [ax, , az] = plainPoint(thighAxis(y));
+      // The body stays closed between the legs, and thick thighs press against each other there.
+      const across = Math.abs(q[0]) + (Math.abs(q[0]) - ax) * grow * smoothstep(0, 0.03, Math.abs(x));
+      q[0] = side * Math.max(across, Math.min(Math.abs(q[0]), 0.002));
+      q[2] += (q[2] - az) * grow;
+    }
+    if (s.neck !== 1 && y > base.nape - 0.2 && y < base.nape + 0.2) {
+      const { along, out, far } = fromAxis(p, base.neckJoints);
+      // The shoulders, the jaw and the head keep their shape.
+      const grow = (s.neck - 1) * s.head * smoothstep(-0.09, 0.03, along) * (1 - smoothstep(0.05, 0.085, along)) * (1 - smoothstep(0.06, 0.15, far));
+      for (const axis of [0, 1, 2] as const) q[axis] += out[axis] * grow;
+    }
+    return q;
+  };
 
   const arms = shapeArms(base, trunkPoint, s.arm);
-  // Each part of an arm: where it starts before and after, its direction, and its stretch. The arms keep their thickness.
+  // Each part of an arm: where it starts before and after, its direction, its stretch, and how much of a thicker upper arm
+  // it takes on. That fades out at the shoulder and at the wrist.
   const parts = base.arms.flatMap(([shoulder, elbow, wrist], side) => {
     const to = arms[side]!;
+    const [upper, lower] = [Math.hypot(...sub(elbow, shoulder)), Math.hypot(...sub(wrist, elbow))];
     const along = (a: Triple, b: Triple): Triple => {
       const d: Triple = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
       const length = Math.hypot(...d);
       return [d[0] / length, d[1] / length, d[2] / length];
     };
     return [
-      { from: shoulder, to: to[0], d: along(shoulder, elbow), stretch: s.arm },
-      { from: elbow, to: to[1], d: along(elbow, wrist), stretch: s.arm },
-      { from: wrist, to: to[2], d: along(elbow, wrist), stretch: 1 },
+      { from: shoulder, to: to[0], d: along(shoulder, elbow), stretch: s.arm, thicker: (t: number) => smoothstep(0, 0.35, t / upper) * mix(1, 0.6, smoothstep(0.55, 1, t / upper)) },
+      { from: elbow, to: to[1], d: along(elbow, wrist), stretch: s.arm, thicker: (t: number) => 0.6 * (1 - smoothstep(0, 0.9, t / lower)) },
+      { from: wrist, to: to[2], d: along(elbow, wrist), stretch: 1, thicker: () => 0 },
     ];
   });
 
@@ -305,38 +387,48 @@ function shape(base: BodyBase, gender: AvatarGender, s: Scales, out: Float32Arra
       const share = armShare[i * 6 + k]!;
       if (share === 0) continue;
       rest -= share;
-      const { from, to, d, stretch } = parts[k]!;
-      const v = [p[0] - from[0], p[1] - from[1], p[2] - from[2]] as const;
-      const t = v[0] * d[0] + v[1] * d[1] + v[2] * d[2];
+      const { from, to, d, stretch, thicker } = parts[k]!;
+      const v = sub(p, from);
+      const t = dot(v, d);
       // Behind its start a part is not stretched, so the shoulder keeps its roundness.
       const extra = t > 0 ? t * (stretch - 1) : 0;
-      x += share * (to[0] + v[0] + d[0] * extra);
-      y += share * (to[1] + v[1] + d[1] * extra);
-      z += share * (to[2] + v[2] + d[2] * extra);
+      const grow = (s.upperArm - 1) * thicker(t);
+      x += share * (to[0] + v[0] + d[0] * extra + (v[0] - d[0] * t) * grow);
+      y += share * (to[1] + v[1] + d[1] * extra + (v[1] - d[1] * t) * grow);
+      z += share * (to[2] + v[2] + d[2] * extra + (v[2] - d[2] * t) * grow);
     }
     out[i * 3] = x + rest * q[0];
     out[i * 3 + 1] = y + rest * q[1];
     out[i * 3 + 2] = z + rest * q[2];
   }
-  const { crotch } = LEVELS[gender];
-  const [thigh, knee, ankle] = base.leg;
-  const down = (thigh[1] - crotch) / (thigh[1] - knee[1]);
-  const atCrotch: Triple = [mix(thigh[0], knee[0], down), crotch, mix(thigh[2], knee[2], down)];
-  return { arms, leg: [trunkPoint(atCrotch), trunkPoint(knee), trunkPoint(ankle)], mapY };
+  const neck: [Triple, Triple] = [trunkPoint(base.neckJoints[0]), trunkPoint(base.neckJoints[1])];
+  return { arms, leg: [trunkPoint(thighAxis(crotch)), trunkPoint(knee), trunkPoint(ankle)], mapY, neck };
 }
 
-/** Length of a tape pulled tight around the triangles at height `y`, so hollows are bridged (m). */
-export function girth(positions: Float32Array, triangles: Uint32Array, y: number): number {
+/** Length of a tape pulled tight around the triangles, so hollows are bridged (m). It goes through `at`, square to `axis`. */
+function girth(positions: Float32Array, triangles: Uint32Array, at: Triple, axis: Triple): number {
+  const unit = between([0, 0, 0], axis, 1 / Math.hypot(...axis));
+  // Two directions along the tape.
+  const u: Triple = Math.abs(unit[0]) < 0.8 ? [1, 0, 0] : [0, 0, 1];
+  const lean = dot(u, unit);
+  const across = sub(u, between([0, 0, 0], unit, lean));
+  const e1 = between([0, 0, 0], across, 1 / Math.hypot(...across));
+  const e2: Triple = [unit[1] * e1[2] - unit[2] * e1[1], unit[2] * e1[0] - unit[0] * e1[2], unit[0] * e1[1] - unit[1] * e1[0]];
+  const offset = dot(at, unit);
+  // How far a vertex is past the tape. This runs for every triangle, so it makes no arrays.
+  const past = (i: number) => positions[i]! * unit[0] + positions[i + 1]! * unit[1] + positions[i + 2]! * unit[2] - offset;
   const points: Array<[number, number]> = [];
   for (let t = 0; t < triangles.length; t += 3) {
     for (let e = 0; e < 3; e++) {
       const a = triangles[t + e]! * 3;
       const b = triangles[t + ((e + 1) % 3)]! * 3;
-      const [ya, yb] = [positions[a + 1]!, positions[b + 1]!];
+      const ya = past(a);
+      const yb = past(b);
       // Each edge belongs to two triangles; one direction is enough.
-      if (!(ya < y && yb >= y)) continue;
-      const k = (y - ya) / (yb - ya);
-      points.push([mix(positions[a]!, positions[b]!, k), mix(positions[a + 2]!, positions[b + 2]!, k)]);
+      if (!(ya < 0 && yb >= 0)) continue;
+      const k = -ya / (yb - ya);
+      const p: Triple = [mix(positions[a]!, positions[b]!, k), mix(positions[a + 1]!, positions[b + 1]!, k), mix(positions[a + 2]!, positions[b + 2]!, k)];
+      points.push([dot(p, e1), dot(p, e2)]);
     }
   }
   points.sort((p, q) => p[0] - q[0] || p[1] - q[1]);
@@ -361,25 +453,29 @@ function measure(
   base: BodyBase,
   gender: AvatarGender,
   p: Float32Array,
-  { arms, mapY }: { arms: Arm[]; mapY: (y: number) => number },
+  { arms, mapY, neck }: ReturnType<typeof shape>,
   floorY: number,
 ): FullMeasurements {
   const { hip, waist, bust, crotch } = LEVELS[gender];
   const point = (i: number): Triple => [p[i * 3]!, p[i * 3 + 1]!, p[i * 3 + 2]!];
   const apart = (a: Triple, b: Triple) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
   const tip = point(base.shoulderTip);
-  const [, elbow, wrist] = arms[0]!;
+  const [shoulder, elbow, wrist] = arms[0]!;
+  const level = (triangles: Uint32Array, y: number) => girth(p, triangles, [0, mapY(y), 0], [0, 1, 0]) * 100;
   let back = 0;
   for (let i = 1; i < base.spine.length; i++) back += apart(point(base.spine[i - 1]!), point(base.spine[i]!));
   return {
-    bustCm: girth(p, base.trunk, mapY(bust)) * 100,
-    waistCm: girth(p, base.trunk, mapY(waist)) * 100,
-    hipCm: girth(p, base.trunk, mapY(hip)) * 100,
+    bustCm: level(base.trunk, bust),
+    waistCm: level(base.trunk, waist),
+    hipCm: level(base.trunk, hip),
     heightCm: (mapY(base.top) - mapY(floorY)) * 100,
     shoulderCm: tip[0] * 200,
     backCm: back * 100,
     armCm: (apart(tip, elbow) + apart(elbow, wrist)) * 100,
     legCm: (mapY(crotch) - mapY(floorY)) * 100,
+    neckCm: girth(p, base.neck, between(...neck, NECK), sub(neck[1], neck[0])) * 100,
+    upperArmCm: girth(p, base.upperArm, between(shoulder, elbow, UPPER_ARM), sub(elbow, shoulder)) * 100,
+    thighCm: level(base.thigh, crotch - THIGH),
   };
 }
 
@@ -387,7 +483,7 @@ export function shapeBody(avatar: LoadedAvatar, wanted: AvatarMeasurements): Sha
   const { gender, mesh } = avatar;
   const base = readBase(avatar);
   const { crotch, waist } = LEVELS[gender];
-  const scales: Scales = { bust: 1, waist: 1, hip: 1, leg: 1, back: 1, rise: 1, head: 1, arm: 1, shoulder: 0 };
+  const scales: Scales = { bust: 1, waist: 1, hip: 1, leg: 1, back: 1, rise: 1, head: 1, arm: 1, neck: 1, upperArm: 1, thigh: 1, shoulder: 0 };
   const positions = new Float32Array(base.positions.length);
   let shaped = shape(base, gender, scales, positions);
   const plain = measure(base, gender, positions, shaped, mesh.floorY);
@@ -398,10 +494,11 @@ export function shapeBody(avatar: LoadedAvatar, wanted: AvatarMeasurements): Sha
   };
   const bustCm = within('bustCm', wanted.bustCm);
   const heightCm = within('heightCm', wanted.heightCm);
-  // Lengths that were not typed follow the height.
+  // Lengths and a neck that were not typed follow the height.
   const taller = heightCm / plain.heightCm;
-  const length = (key: 'shoulderCm' | 'backCm' | 'armCm' | 'legCm') => (wanted[key] === undefined ? plain[key] * taller : within(key, wanted[key]));
-  const target: FullMeasurements = {
+  const length = (key: 'shoulderCm' | 'backCm' | 'armCm' | 'legCm' | 'neckCm') => (wanted[key] === undefined ? plain[key] * taller : within(key, wanted[key]));
+  // The upper arms keep their thickness then, and the thighs go with the hips.
+  const target: Omit<FullMeasurements, 'thighCm'> & { thighCm?: number } = {
     bustCm,
     heightCm,
     waistCm: within('waistCm', wanted.waistCm),
@@ -410,6 +507,9 @@ export function shapeBody(avatar: LoadedAvatar, wanted: AvatarMeasurements): Sha
     backCm: length('backCm'),
     armCm: length('armCm'),
     legCm: length('legCm'),
+    neckCm: length('neckCm'),
+    upperArmCm: wanted.upperArmCm === undefined ? plain.upperArmCm : within('upperArmCm', wanted.upperArmCm),
+    thighCm: wanted.thighCm === undefined ? undefined : within('thighCm', wanted.thighCm),
   };
 
   let sizes = plain;
@@ -420,9 +520,15 @@ export function shapeBody(avatar: LoadedAvatar, wanted: AvatarMeasurements): Sha
     const before = sizes.bustCm;
     scales.bust *= step;
     scales.waist *= target.waistCm / sizes.waistCm;
-    scales.hip *= target.hipCm / sizes.hipCm;
     scales.back *= target.backCm / sizes.backCm;
     scales.arm *= target.armCm / sizes.armCm;
+    scales.neck *= target.neckCm / sizes.neckCm;
+    scales.upperArm *= target.upperArmCm / sizes.upperArmCm;
+    const hips = target.hipCm / sizes.hipCm;
+    // Hips and thighs are corrected together, because each changes the other.
+    const thighs = target.thighCm === undefined ? 1 : (target.thighCm / sizes.thighCm / hips ** HIP_TO_THIGH) ** (1 / (1 - HIP_TO_THIGH * THIGH_TO_HIP));
+    scales.thigh *= thighs;
+    scales.hip *= hips / thighs ** THIGH_TO_HIP;
     scales.shoulder += (target.shoulderCm - sizes.shoulderCm) / 200;
     scales.leg = target.legCm / plain.legCm;
     scales.head = taller;
