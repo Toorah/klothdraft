@@ -437,17 +437,21 @@ async function main(): Promise<void> {
   function setSimPaused(paused: boolean): void {
     simPaused = paused;
     setToggle(simToggleBtn, !simPaused);
-    wiggleBtn.disabled = simPaused;
-    if (simPaused) setWiggle(false);
     syncArranging();
   }
 
   const wiggleBtn = document.getElementById('btn-wiggle') as HTMLButtonElement;
+  const wiggleNotice = document.getElementById('wiggle-notice')!;
+  const wiggleBar = document.getElementById('wiggle-progress') as HTMLProgressElement;
+  wiggleBar.max = WIGGLE_STEPS;
   function setWiggle(on: boolean): void {
     wiggleStep = on ? 0 : null;
+    wiggleBar.value = 0;
+    wiggleNotice.hidden = !on;
     setToggle(wiggleBtn, on);
   }
   wiggleBtn.addEventListener('click', () => setWiggle(wiggleStep === null));
+  document.getElementById('wiggle-stop')!.addEventListener('click', () => setWiggle(false));
 
   const fastenBtn = document.getElementById('btn-fasten')!;
   fastenBtn.addEventListener('click', () => {
@@ -501,6 +505,8 @@ async function main(): Promise<void> {
 
   function syncStatus(): void {
     if (!viewport) return; // it says why there is no 3D view
+    wiggleBtn.disabled = simPaused || !garmentVisible();
+    if (wiggleBtn.disabled) setWiggle(false);
     const { panels } = getProject();
     if (!garmentVisible()) statsEl.textContent = '';
     else if (panels.length === 0) statsEl.textContent = 'No pieces yet. Draw one in the pattern.';
@@ -1973,7 +1979,10 @@ async function main(): Promise<void> {
         });
         shown.encodeSubstep(enc, nedoIters);
         simStepsSinceReset++;
-        if (wiggling && ++wiggleStep! >= WIGGLE_STEPS) setWiggle(false);
+        if (wiggling) {
+          wiggleBar.value = ++wiggleStep!;
+          if (wiggleStep! >= WIGGLE_STEPS) setWiggle(false);
+        }
       }
 
       if (shown) {

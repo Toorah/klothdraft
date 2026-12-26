@@ -4,7 +4,7 @@ export const CHANGES: ReadonlyArray<{ date: string; items: readonly string[] }> 
   {
     date: '2026-12-26',
     items: [
-      'Wiggle, a button beside Pull cloth: shakes the garment for a moment while it simulates, so cloth that is caught on the mannequin comes loose and settles.',
+      'Wiggle, in the Garment menu: shakes the garment for a moment while it simulates, so cloth that is caught on the mannequin comes loose and settles. A bar shows how far it is, with a button to stop it.',
     ],
   },
   {
