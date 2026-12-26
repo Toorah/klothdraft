@@ -105,7 +105,7 @@ export const SHORTCUTS: ReadonlyArray<{ title: string; items: readonly Shortcut[
       { label: 'Set depth at other end', keys: ',' },
       { label: 'Set number', keys: '9' },
       { label: 'Set spacing', keys: '0' },
-      { label: 'Pressed', keys: '4' },
+      { label: ['Pressed', 'Slit'], keys: '4' },
       { label: 'Cut in two', keys: 'Shift+D' },
       { label: 'Cut and sew', keys: 'Shift+E' },
       { label: ['Delete point', 'Delete notch', 'Delete dart', 'Delete pleats', 'Delete line', 'Delete button', 'Delete knot', 'Delete pin'], keys: 'Backspace' },

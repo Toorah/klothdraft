@@ -3,19 +3,15 @@
 import type { InnerLine, PatternPanel, PatternPoint, Seam, Vec2 } from '../types';
 import { setButtons } from './closures';
 import { insertPoint } from './editEdges';
-import { inPolygon, linePolygon, side, touches } from './holes';
+import { area, distance, endsOnOutline, openPath, pathProblem, placeOnOutline, SAME_POINT, withEnds, type CutProblem, type OutlinePlace } from './cutPath';
+import { inPolygon, linePolygon } from './holes';
 import { setLines } from './innerLines';
-import { dartShape, edgePath, nearestFraction, paramAt, pointOn } from './marks';
-import { pleatFolds, pleatRoom } from './pleats';
+import { edgePath } from './marks';
 import { findTwin, mirrorEdge, syncTwin } from './mirrorLink';
 import { edgeRun, mirrorRun, pathOf, placeOnRun, runCorners, setSeamSide } from './seamRuns';
 import { startsFlat, wrapOf } from './triangulate';
 import { bodyPiece, turnPoints } from './turn';
 
-/** An end of the line this close to the outline is moved onto it (cm). */
-export const CUT_REACH = 1;
-/** An end this close to a point of the outline uses that point, so that no tiny edge is left (cm). */
-const SAME_POINT = 0.3;
 /** The two halves are moved this far apart on the table (cm). */
 const CUT_GAP = 4;
 /** A half has to be larger than this (cm²). */
@@ -23,111 +19,16 @@ const MIN_AREA = 1;
 
 type Side = 'A' | 'B';
 
-/** Why a line cannot cut its piece: it does not go from edge to edge, leaves the piece or crosses itself, or something is in the way. */
-export type CutProblem = 'ends' | 'path' | 'blocked';
-
-/** A place on the outline: curve parameter `t` of an edge, 0 being the point it starts at. */
-interface OutlinePlace {
-  edge: number;
-  t: number;
-  at: Vec2;
-}
-
-const distance = (a: Vec2, b: Vec2): number => Math.hypot(a.x - b.x, a.y - b.y);
-
-const area = (polygon: Vec2[]): number =>
-  polygon.reduce((sum, a, i) => {
-    const b = polygon[(i + 1) % polygon.length]!;
-    return sum + (a.x * b.y - b.x * a.y) / 2;
-  }, 0);
-
-function openPath(points: PatternPoint[]): Vec2[] {
-  return [...points.slice(1).flatMap((_, i) => edgePath(points, i).points.slice(0, -1)), points.at(-1)!];
-}
-
-/** Without a little at both ends, which may lie exactly on another line. */
-function shortened(path: Vec2[], by = 0.05): Vec2[] {
-  const trim = (points: Vec2[]): Vec2[] => {
-    let left = by;
-    let i = 0;
-    while (i < points.length - 2 && distance(points[i]!, points[i + 1]!) <= left) {
-      left -= distance(points[i]!, points[i + 1]!);
-      i += 1;
-    }
-    const [a, b] = [points[i]!, points[i + 1]!];
-    const share = Math.min(left / (distance(a, b) || 1), 0.4);
-    return [{ x: a.x + (b.x - a.x) * share, y: a.y + (b.y - a.y) * share }, ...points.slice(i + 1)];
-  };
-  return trim(trim(path).reverse()).reverse();
-}
-
-/** Whether two open lines cross, or one crosses itself. */
-function crosses(one: Vec2[], two: Vec2[]): boolean {
-  const same = one === two;
-  return one.slice(1).some((b, i) => {
-    const a = one[i]!;
-    return two.slice(same ? i + 3 : 1).some((d, k) => {
-      const c = two[same ? i + 2 + k : k]!;
-      return side(a, b, c) * side(a, b, d) < 0 && side(c, d, a) * side(c, d, b) < 0;
-    });
-  });
-}
-
-function placeOnOutline(points: PatternPoint[], p: Vec2): OutlinePlace | null {
-  let best: OutlinePlace | null = null;
-  let nearest = CUT_REACH;
-  points.forEach((_, edge) => {
-    const path = edgePath(points, edge);
-    const fraction = nearestFraction(path, p);
-    const at = pointOn(path, fraction).point;
-    if (distance(at, p) >= nearest) return;
-    nearest = distance(at, p);
-    best = { edge, t: paramAt(path, fraction), at };
-  });
-  const place = best as OutlinePlace | null;
-  if (!place) return null;
-  const ends = [place.edge, (place.edge + 1) % points.length].sort((a, b) => distance(points[a]!, place.at) - distance(points[b]!, place.at));
-  const corner = ends[0]!;
-  return distance(points[corner]!, place.at) < SAME_POINT ? { edge: corner, t: 0, at: points[corner]! } : place;
-}
-
 /** Where the cut starts and ends on the outline, or why the piece cannot be cut there. */
 function cutEnds(panel: PatternPanel, line: InnerLine): [OutlinePlace, OutlinePlace] | CutProblem {
   const { points: outline } = panel;
-  if (line.closed || line.points.length < 2) return 'ends';
-  const start = placeOnOutline(outline, line.points[0]!);
-  const end = placeOnOutline(outline, line.points.at(-1)!);
+  const [start, end] = endsOnOutline(outline, line);
   if (!start || !end || distance(start.at, end.at) < SAME_POINT) return 'ends';
-
-  const points = line.points.map((p) => ({ ...p }));
-  Object.assign(points[0]!, { x: start.at.x, y: start.at.y });
-  Object.assign(points.at(-1)!, { x: end.at.x, y: end.at.y });
-  const cut = shortened(openPath(points));
-  const border = linePolygon({ points: outline });
-  if (!cut.every((p) => inPolygon(p, border)) || crosses(cut, cut) || crosses(cut, [...border, border[0]!])) return 'path';
-  // Away from its ends it may not touch the outline either, which would leave a half hanging by a thread.
-  if (touches(shortened(cut, 1), border, true, 0.1)) return 'path';
-
-  for (const other of panel.lines ?? []) {
-    if (other === line) continue;
-    const path = other.closed ? linePolygon(other) : openPath(other.points);
-    if (other.cut ? touches(cut, path, true) : crosses(cut, other.closed ? [...path, path[0]!] : shortened(path))) return 'blocked';
-  }
-  for (const [edge, { edge: marks }] of outline.entries()) {
-    if (!marks?.darts?.length && !marks?.pleats?.length) continue;
-    const path = edgePath(outline, edge);
-    const cutsBetween = (from: number, to: number) => [start, end].some(({ edge: e, at }) => {
-      const fraction = nearestFraction(path, at);
-      return e === edge && fraction > from + 1e-6 && fraction < to - 1e-6;
-    });
-    for (const [index, dart] of (marks.darts ?? []).entries()) {
-      const { from, to, start: a, tip, end: b } = dartShape(path, dart, index);
-      if (cutsBetween(from, to) || crosses(cut, [a, tip, b])) return 'blocked';
-    }
-    if (pleatFolds(path, marks).some((fold) => cutsBetween(...pleatRoom(fold)))) return 'blocked';
-  }
+  const problem = pathProblem(panel, line, [start, end]);
+  if (problem) return problem;
 
   // The outline from the start of the cut to its end, and back along the cut.
+  const points = withEnds(line.points, [start, end]);
   const [from, to] = [start.edge + start.t, end.edge + end.t];
   const round = outline.flatMap((_, i) => {
     const { points: path } = edgePath(outline, i);
@@ -137,7 +38,7 @@ function cutEnds(panel: PatternPanel, line: InnerLine): [OutlinePlace, OutlinePl
   const before = round.filter(({ at }) => at < to);
   const between = from < to ? after.filter(({ at }) => at < to) : [...after, ...before];
   const half = area([start.at, ...between.map(({ p }) => p), ...openPath(points).reverse()]);
-  return Math.min(half, area(border) - half) > MIN_AREA ? [start, end] : 'path';
+  return Math.min(half, area(linePolygon({ points: outline })) - half) > MIN_AREA ? [start, end] : 'path';
 }
 
 /** Null if the line can cut its piece in two. */
@@ -274,9 +175,7 @@ export function cutPiece(
   const count = panel.points.length;
   const [a, b] = corners.map((corner) => panel.points.indexOf(corner)) as [number, number];
   const outer = [(a - b + count) % count, (b - a + count) % count] as const; // edges that are not the cut
-  const cut = line.points.map((p) => ({ ...p }));
-  Object.assign(cut[0]!, { x: corners[0].x, y: corners[0].y });
-  Object.assign(cut.at(-1)!, { x: corners[1].x, y: corners[1].y });
+  const cut = withEnds(line.points, [{ at: corners[0] }, { at: corners[1] }]);
   const allowances = new Set(panel.points.map((p) => p.edge?.allowance));
   const allowance = allowances.size === 1 ? [...allowances][0] : undefined;
   const outlines = [halfPoints(panel.points, b, a, cut, allowance), halfPoints(panel.points, a, b, backwards(cut), allowance)];
