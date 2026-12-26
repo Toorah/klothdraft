@@ -6,7 +6,7 @@ import type { Triple } from '../pattern/placement';
 import type { AvatarMeasurements } from '../types';
 import { getDefaultMeasurements, measurementLimits, type AvatarGender, type FullMeasurements, type MeasurementKey } from './avatar';
 import { SKINNED_VERTEX_STRIDE, type LoadedAvatar, type LoadedAvatarSdf } from './avatarLoader';
-import { bakeSdf } from './bodySdf';
+import { addWebs, bakeSdf } from './bodySdf';
 
 /** Heights of the crotch and of the three girths on the unshaped bodies (m, the origin is near the waist). */
 const LEVELS: Record<AvatarGender, { crotch: number; hip: number; waist: number; bust: number }> = {
@@ -25,6 +25,9 @@ const WAIST_BACK = 0.3;
 
 /** The feet up to here above the floor keep their height (m). */
 const FOOT = 0.08;
+
+/** Half the thickness of the webs between the fingers that hold cloth off, a little more than that of a finger (m). */
+const WEB = 0.012;
 
 /** How far the part from crotch to waist can stretch so that the other lengths add up to the height. */
 const RISE_LIMITS = [0.6, 1.4] as const;
@@ -76,6 +79,8 @@ interface BodyBase {
   /** The vertex at the tip of the left shoulder. */
   shoulderTip: number;
   arms: Arm[];
+  /** The tips of the thumb, the index finger and the little finger of each hand, from the wrist (m). */
+  hands: Array<[thumb: Triple, index: Triple, little: Triple]>;
   leg: Leg;
   nape: number;
   top: number;
@@ -128,6 +133,7 @@ function readBase(avatar: LoadedAvatar): BodyBase {
 
   const head = (name: string) => rig.bones.find((bone) => bone.name === name)!.head as Triple;
   const arms = ['l', 'r'].map((side): Arm => [head(`upperarm_${side}`), head(`lowerarm_${side}`), head(`hand_${side}`)]);
+  const hands = arms.map(([, , wrist], side) => fingertips(positions, armShare, side, wrist));
   const leg: Leg = [head('thigh_l'), head('calf_l'), head('foot_l')];
   const nape = head('neck_01')[1];
   const { waist } = LEVELS[gender];
@@ -148,9 +154,29 @@ function readBase(avatar: LoadedAvatar): BodyBase {
   }
   spine.sort((a, b) => positions[a * 3 + 1]! - positions[b * 3 + 1]!);
 
-  const base = { positions, armShare, trunk: new Uint32Array(trunk), spine, shoulderTip, arms, leg, nape, top: mesh.headY, floor: mesh.floorY };
+  const base = { positions, armShare, trunk: new Uint32Array(trunk), spine, shoulderTip, arms, hands, leg, nape, top: mesh.headY, floor: mesh.floorY };
   bases.set(avatar, base);
   return base;
+}
+
+/** Finds the fingertips by where they point: the thumb to the body, the index finger forward, the little finger down and out. */
+function fingertips(p: Float32Array, armShare: Float32Array, side: number, wrist: Triple): [Triple, Triple, Triple] {
+  const hand: Triple[] = [];
+  for (let i = 0; i < p.length / 3; i++) {
+    if (armShare[i * 6 + side * 3 + 2]! > 0.9) hand.push([p[i * 3]! - wrist[0], p[i * 3 + 1]! - wrist[1], p[i * 3 + 2]! - wrist[2]]);
+  }
+  const outward = Math.sign(wrist[0]);
+  const tip = (points: Triple[], reach: (q: Triple) => number): Triple => {
+    const end = points.reduce((a, b) => (reach(b) > reach(a) ? b : a));
+    // The middle of the finger near its end, not a point on its skin.
+    const near = points.filter((q) => Math.hypot(q[0] - end[0], q[1] - end[1], q[2] - end[2]) < 0.012);
+    return [0, 1, 2].map((axis) => near.reduce((sum, q) => sum + q[axis]!, 0) / near.length) as unknown as Triple;
+  };
+  return [
+    tip(hand.filter((q) => q[2] > 0.06), (q) => -outward * q[0]),
+    tip(hand, (q) => q[2]),
+    tip(hand, (q) => outward * q[0] - q[1] - q[2]),
+  ];
 }
 
 /**
@@ -430,7 +456,15 @@ export function shapeBody(avatar: LoadedAvatar, wanted: AvatarMeasurements): Sha
     legs: { 'left-leg': leg, 'right-leg': leg.map(([x, y, z]): Triple => [-x, y, z]) as unknown as Leg },
     shoulderRise: left![0][1] - standardJointY,
     get sdf() {
-      return (sdf ??= bakeSdf(positions, mesh.indices));
+      if (sdf) return sdf;
+      sdf = bakeSdf(positions, mesh.indices);
+      // Held off only at the corners of its triangles, cloth would slip between spread fingers. Hands keep their shape.
+      const webs = shaped.arms.flatMap(([, , wrist], side) => {
+        const [thumb, index, little] = base.hands[side]!.map((q): Triple => [wrist[0] + q[0], wrist[1] + q[1], wrist[2] + q[2]]) as [Triple, Triple, Triple];
+        return [[wrist, thumb, index], [wrist, index, little]] as const;
+      });
+      addWebs(sdf, webs, WEB);
+      return sdf;
     },
   };
 }
