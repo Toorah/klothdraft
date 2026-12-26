@@ -16,7 +16,7 @@ const unit = (a: Triple): Triple => along([0, 0, 0], a, 1 / (Math.hypot(...a) ||
 
 /** From the wrist to the fingertips of the left hand, which hang down a little, and the room that the hand needs (m). */
 const HAND: Triple = [0.03, -0.095, 0.115];
-const HAND_RADIUS = 0.085;
+const HAND_RADIUS = 0.095;
 
 /** The outline of a piece as it is put on the body, as points along its edges (cm). */
 export function outlinePoints(panel: PatternPanel): Vec2[] {

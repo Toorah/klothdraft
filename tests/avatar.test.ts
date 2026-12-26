@@ -54,6 +54,25 @@ describe.each(GENDERS)('%s body', (gender) => {
     },
   );
 
+  it.each([{}, { armCm: 60, heightCm: 185 }])('holds cloth off whole fingers and off the gap beside the thumb, with sizes %o', (changes) => {
+    const body = make(gender, changes);
+    const skin = new Float32Array(body.vertexBytes.buffer);
+    for (const [, elbow, wrist] of Object.values(body.arms)) {
+      const outward = Math.sign(wrist[0]);
+      const hand: number[][] = [];
+      for (let i = 0; i < skin.length; i += 11) {
+        const p = [skin[i]!, skin[i + 1]!, skin[i + 2]!];
+        const past = p.reduce((sum, v, k) => sum + (v - wrist[k]!) * (wrist[k]! - elbow[k]!), 0);
+        if (past > 0 && p[0]! * outward > 0.3 && p[2]! > wrist[2]) hand.push(p);
+      }
+      expect(hand.length).toBeGreaterThan(1000);
+      for (const p of hand) expect(distanceAt(body, p)).toBeLessThan(0.004);
+      const thumb = hand.filter((p) => p[2]! > wrist[2] + 0.06).reduce((a, b) => (b[0]! * outward < a[0]! * outward ? b : a));
+      const index = hand.reduce((a, b) => (b[2]! > a[2]! ? b : a));
+      expect(distanceAt(body, thumb.map((v, k) => (v + index[k]!) / 2))).toBeLessThan(0);
+    }
+  });
+
   it('keeps lengths in proportion when only the height changes', () => {
     const [plain, tall] = [make(gender).sizes, make(gender, { heightCm: 185 }).sizes];
     for (const key of ['shoulderCm', 'backCm', 'armCm', 'legCm'] as const) {

@@ -2015,7 +2015,7 @@ async function main(): Promise<void> {
           dt: 1 / 140,
           gravity: 9.81 * gravScale,
           dampingRate: sewT < 1.0 ? 1.8 : 0.7,
-          bodyRadius: 0.011,
+          bodyRadius: 0.005,
           bodyStiffness: 2200.0,
           stitchStiffness: 20.0 + 180.0 * sewT,
           friction: 0.65,
