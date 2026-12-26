@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- Changed from upstream Atelier 3D: menu bar, 2D and 3D side by side with a side panel; Duplicate piece; Seam colours toggle; snapping and linked mirrored pieces; back icon; reference files; curve tool; inner line tool; sewing marks; choice of design and light or dark; actions menu and shortcut list; link preview tags; build number and list of changes; Edit points switch; message on an upright tablet; share link; import dialog; link between tablet and computer; privacy and cookies; library of patterns; frame rate. -->
+<!-- Changed from upstream Atelier 3D: menu bar, 2D and 3D side by side with a side panel; Duplicate piece; Seam colours toggle; snapping and linked mirrored pieces; back icon; reference files; curve tool; inner line tool; sewing marks; choice of design and light or dark; actions menu and shortcut list; link preview tags; build number and list of changes; Edit points switch; message on an upright tablet; share link; import dialog; link between tablet and computer; privacy and cookies; library of patterns; frame rate; fabric layout. -->
 <html lang="en">
 <head>
   <meta charset="utf-8" />
@@ -110,6 +110,7 @@
             <button class="menu-item" id="mi-export-svg">Export SVG</button>
             <button class="menu-item" id="mi-snapshot">Save picture of 3D view</button>
             <div class="menu-sep"></div>
+            <button class="menu-item" id="mi-fabric-layout">Lay out on fabric…</button>
             <button class="menu-item" id="mi-print-pdf">Print pattern at full size…</button>
           </div>
         </div>
@@ -429,6 +430,25 @@
         <button id="btn-print-cancel" class="btn">Cancel</button>
         <button id="btn-print-download" class="btn primary">Download PDF</button>
       </div>
+    </div>
+  </div>
+
+  <!-- Pieces on a roll of fabric, src/ui/FabricLayoutDialog.ts -->
+  <div id="layout-modal" class="modal-backdrop" hidden>
+    <div class="modal-card layout-card" role="dialog" aria-modal="true" aria-labelledby="layout-title">
+      <div class="modal-header">
+        <span id="layout-title">Lay out on fabric</span>
+        <button id="btn-layout-close" class="btn quiet icon" aria-label="Close"><svg><use href="#i-close" /></svg></button>
+      </div>
+      <div class="layout-fields">
+        <label>Fabric <select id="layout-fabric"></select></label>
+        <label>Width (cm) <input id="layout-width" type="number" min="1" max="500" step="1" value="140" /></label>
+        <label>Length (cm) <input id="layout-length" type="number" min="1" max="10000" step="1" placeholder="Calculate" /></label>
+        <label><input id="layout-turn" type="checkbox" /> Pieces may be turned by 180°</label>
+      </div>
+      <p id="layout-result" class="modal-summary" role="status"></p>
+      <div id="layout-picture"></div>
+      <p class="modal-note">Leave the length empty to calculate how much you need. Every piece is cut once, from a single layer, along its seam allowance. The grain runs along the length. Keep pieces the same way up for velvet and for prints with a direction. A shorter layout may exist.</p>
     </div>
   </div>
 

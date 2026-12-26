@@ -44,6 +44,7 @@ Klothdraft is free and open source. There is nothing to install and no account. 
 - Pressure inside closed shapes, such as a pillow
 
 **Saving and sharing**
+- A layout of the pieces on a roll of fabric, with the length you need
 - Print at full size as a PDF, with a page overlap for gluing
 - Project files, SVG export and pictures of the 3D view
 - A library with presets and your own patterns

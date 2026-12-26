@@ -4,6 +4,7 @@ export const CHANGES: ReadonlyArray<{ date: string; items: readonly string[] }> 
   {
     date: '2026-12-26',
     items: [
+      'Lay out on fabric, in the File menu, places the pieces on a roll with their grain along it. Enter the width to see what length you need, or the length too, to see whether they fit.',
       'Stay tape: choose an edge and press Stay tape to keep it from stretching, as tape or a waistband would. The trousers under New project have it at the waist, so they stay up when you wiggle them.',
       'New project has Shirt over Trousers, two garments worn over each other. Each one is a group in the Layers tab, so it can be moved, hidden or turned off as a whole.',
       'The mannequin has three more measurements: neck, upper arm and thigh. While they are empty, the body looks as before.',
