@@ -4,7 +4,7 @@
 // is selected.
 import type { PlacementZone } from '../types';
 import type { PointType } from '../pattern/pointType';
-import type { CutProblem } from '../pattern/cutPiece';
+import type { CutProblem, SlitProblem } from '../pattern/cutPath';
 import type { MarkKind } from '../pattern/marks';
 import type { EditorContext, PatternEditor2D } from './PatternEditor2D';
 import { attachKeys } from './shortcuts';
@@ -58,6 +58,13 @@ const CUT_PROBLEMS: Record<CutProblem, string> = {
   ends: 'To cut the piece in two, both ends of the line have to be on its edge.',
   path: 'Cannot cut the piece here: the line leaves it, crosses itself or cuts off almost nothing.',
   blocked: 'Cannot cut the piece here: another line, a hole or a dart is in the way.',
+};
+
+const SLIT_PROBLEMS: Record<SlitProblem, string> = {
+  ends: 'Not a slit: the line goes from edge to edge. Use Cut in two instead.',
+  path: 'Not a slit: the line leaves the piece, crosses itself or runs along the edge.',
+  blocked: 'Not a slit: another line, a hole or a dart is in the way.',
+  sewn: 'Not a slit: something is sewn to this line.',
 };
 
 const UNITS = { mm: 0.1, cm: 1, in: 2.54 } as const;
@@ -431,16 +438,16 @@ export class ActionBar {
       this.button({ notch: 'Delete notch', dart: 'Delete dart', pleat: 'Delete pleats' }[mark.kind], () => editor.deleteSelectedMark());
     } else if (edge?.inner) {
       if (shape?.cut === 'dart') this.text(`Dart, ${shape.width} cm wide, ${shape.length} cm long. Drag it to move it.`, true);
-      else this.text(`${shape?.cut ? 'Hole, edge' : 'Line,'} ${edge.length} cm. Drag it to move it.`, true);
+      else this.text(`${shape?.cut ? 'Hole, edge' : openLine?.slit && !openLine.slitProblem ? 'Slit,' : 'Line,'} ${edge.length} cm. Drag it to move it.`, true);
       if (shape?.blocked) {
         this.text('Not cut out: it must be 0.5 cm clear of the edge of the piece and of other holes, and not cross itself.', true);
       }
       if (shape) {
-        this.button('Cut out', () => editor.setShapeCut(shape.cut === 'hole' ? null : 'hole'), {
+        this.button('Cut out', () => editor.setLineCut(shape.cut === 'hole' ? null : 'hole'), {
           pressed: shape.cut === 'hole',
           title: 'Make this shape a hole in the piece',
         });
-        this.button('Dart', () => editor.setShapeCut(shape.cut === 'dart' ? null : 'dart'), {
+        this.button('Dart', () => editor.setLineCut(shape.cut === 'dart' ? null : 'dart'), {
           pressed: shape.cut === 'dart',
           disabled: !shape.canSew,
           title: shape.canSew
@@ -458,7 +465,7 @@ export class ActionBar {
         if (zip) this.zipButtons(zip);
         this.edgeButtons(edge);
       }
-      if (openLine) this.cutButtons(openLine.problem);
+      if (openLine) this.cutButtons(openLine);
       this.deleteLineButton();
     } else if (edge) {
       const sewn = edge.sewn ? `${edge.sewn} cm once sewn` : '';
@@ -579,11 +586,17 @@ export class ActionBar {
     });
   }
 
-  private cutButtons(problem: CutProblem | null): void {
+  private cutButtons({ problem, slit, slitProblem }: NonNullable<EditorContext['openLine']>): void {
     const reason = problem ? CUT_PROBLEMS[problem] : undefined;
     this.separator();
     // Most lines are not meant to cut, so in the bar only say what is wrong with one that goes from edge to edge.
-    if (reason && (problem !== 'ends' || this.place === 'details')) this.text(reason, true);
+    if (reason && !slit && (problem !== 'ends' || this.place === 'details')) this.text(reason, true);
+    if (slit && slitProblem) this.text(SLIT_PROBLEMS[slitProblem], true);
+    this.button('Slit', () => this.editor.setLineCut(slit ? null : 'slit'), {
+      pressed: slit,
+      disabled: !slit && !!slitProblem,
+      title: slitProblem ? SLIT_PROBLEMS[slitProblem] : 'Let the fabric come apart along this line, inside the piece or from one edge inwards',
+    });
     this.button('Cut in two', () => this.editor.cutAlongLine(false), {
       disabled: !!problem,
       title: reason ?? 'Cut the piece along this line and leave the halves loose',

@@ -1,5 +1,5 @@
 // Changed from upstream Atelier 3D: emits coloured seam lines and connectors; tilted placements;
-// darts are cut out and sewn shut; pleats start folded and are held at their edge; the mesh follows inner lines and leaves out holes; the print follows the grainline; stacked start layers; buttons, zippers, knots and pins; a piece sewn to itself starts rolled up, unless that is turned off; seams of several edges; halves of a cut piece start where it was; the curve can be turned off;
+// darts are cut out and sewn shut; pleats start folded and are held at their edge; the mesh follows inner lines, leaves out holes and comes apart at slits; the print follows the grainline; stacked start layers; buttons, zippers, knots and pins; a piece sewn to itself starts rolled up, unless that is turned off; seams of several edges; halves of a cut piece start where it was; the curve can be turned off;
 // which way is out of a closed shape; how far layers moved the pieces.
 // Pattern outline sampling, constrained Delaunay triangulation and garment
 // mesh assembly for the Atelier 3D solver.
@@ -11,6 +11,7 @@
 //     as [dm00, dm10, dm01, dm11] (matching ModelBuilder._build_geometry).
 
 import { BUTTON_SIZE, fastenings, isJoinedAt, sliderAt } from './closures';
+import { openSlits } from './cutPath';
 import { dartSides, openHoles, linePolygon } from './holes';
 import { allPoints, edgeEnd, placeOf } from './innerLines';
 import { aroundAxis, multiply, NO_ROTATION, placementRotation, rotate, turnBetween, type Mat3, type Triple } from './placement';
@@ -735,6 +736,41 @@ function forceEdge(points: Vec2[], triangles: Triangle[], u: number, v: number):
   }
 }
 
+/**
+ * Take the triangulation apart along `cuts`: each corner on them gets a copy for every part of the fabric around it that
+ * the cuts separate, so the end of a cut inside the piece stays one corner. Returns the corner that each copy is of; the
+ * first copy is numbered `count`.
+ */
+function openCuts(triangles: Triangle[], cuts: Array<[number, number]>, count: number): number[] {
+  const cut = new Set(cuts.map(([u, v]) => hingeKey(u, v)));
+  const copies: number[] = [];
+  const around = new Map<number, Triangle[]>([...cuts.flat()].map((v) => [v, []]));
+  for (const t of triangles) for (const v of [t.a, t.b, t.c]) around.get(v)?.push(t);
+  // Which parts there are has to be known before the triangles get new corners.
+  const parts = [...around].map(([v, left]) => {
+    const own: Triangle[][] = [];
+    while (left.length > 0) {
+      const part = [left.pop()!];
+      for (const t of part) { // also visits the triangles added on the way
+        for (const w of [t.a, t.b, t.c]) {
+          if (w === v || cut.has(hingeKey(v, w))) continue;
+          const next = left.findIndex((o) => o.a === w || o.b === w || o.c === w);
+          if (next >= 0) part.push(...left.splice(next, 1));
+        }
+      }
+      own.push(part);
+    }
+    return { v, own };
+  });
+  for (const { v, own } of parts) {
+    for (const part of own.slice(1)) {
+      const copy = count + copies.push(v) - 1;
+      for (const t of part) for (const k of ['a', 'b', 'c'] as const) if (t[k] === v) t[k] = copy;
+    }
+  }
+  return copies;
+}
+
 /* ------------------------------------------------------------------ */
 /* 3D placement                                                        */
 /* ------------------------------------------------------------------ */
@@ -949,6 +985,7 @@ function emptyMesh(): GarmentMeshData {
     vertElemPtr: new Uint32Array(1),
     vertElemSlots: new Uint32Array(0),
     stitchesU32: new Uint32Array(2),
+    slitPairs: new Uint32Array(0),
     seamLines: new Uint32Array(0),
     closureLines: new Uint32Array(0),
     buttons: new Uint32Array(0),
@@ -1012,6 +1049,9 @@ export function buildGarmentMesh(
   const faceSlopeValues: number[] = [];
   /** Mesh edges along pressed folds. */
   const creases = new Set<string>();
+  /** Both sides of the slits, and by corner the copies of it on other sides. */
+  const slitPairs: number[] = [];
+  const copiesOf = new Map<number, number[]>();
 
   const stretches = runStretches(panels, seams, step);
   divideAlongPleats(panels, seams, step, stretches);
@@ -1019,6 +1059,9 @@ export function buildGarmentMesh(
     const source = panels[panelIndex];
     if (!source || source.points.length < 3) continue;
     const panel = bodyPiece(source);
+    const slits = openSlits(panel, seams);
+    const slitEdges = new Set(allPoints(panel).flatMap((_, i) => (slits.has(placeOf(panel, i)!.line!) ? [i] : [])));
+    if (slits.size > 0) panel.lines = panel.lines!.map((line) => ({ ...line, points: slits.get(line) ?? line.points }));
 
     const sampled = samplePanelOutline(panel, step, stretches.get(panel.id));
     const boundary = sampled.pts;
@@ -1088,9 +1131,28 @@ export function buildGarmentMesh(
         if (kind === 'pressed') creases.add(hingeKey(globalStart + locals[k]!, globalStart + local));
       });
     }
+    const cuts = sampled.edgeRanges.flatMap(({ edgeIdx, sewn = [] }) =>
+      slitEdges.has(edgeIdx) ? sewn.slice(1).map((s, k): [number, number] => [sewn[k]!.local, s.local]) : [],
+    );
+    for (const [u, v] of cuts) forceEdge(localPoints, rawTriangles, u, v);
+    const isFabric = ({ a, b, c }: Triangle): boolean => {
+      const [pa, pb, pc] = [localPoints[a]!, localPoints[b]!, localPoints[c]!];
+      const centroid: Vec2 = { x: (pa.x + pb.x + pc.x) / 3, y: (pa.y + pb.y + pc.y) / 3 };
+      return pointInPolygon(centroid, boundary) && !holes.some((hole) => pointInPolygon(centroid, hole));
+    };
+    const triangles = rawTriangles.filter(isFabric);
+    for (const local of openCuts(triangles, cuts, localPoints.length)) {
+      const copy = globalStart + localPoints.length;
+      localPoints.push(localPoints[local]!);
+      addVertex(localPoints[local]!);
+      const own = globalStart + local;
+      slitPairs.push(own, copy);
+      copiesOf.set(own, [...(copiesOf.get(own) ?? []), copy]);
+      if (pinned.has(own)) pinned.add(copy);
+    }
     const firstFace = faceValues.length;
 
-    for (const raw of rawTriangles) {
+    for (const raw of triangles) {
       let ia = raw.a;
       let ib = raw.b;
       let ic = raw.c;
@@ -1098,13 +1160,6 @@ export function buildGarmentMesh(
       const pb = localPoints[ib];
       const pc = localPoints[ic];
       if (!pa || !pb || !pc) continue;
-
-      // Keep only triangles whose centroid is inside the panel.
-      const centroid: Vec2 = {
-        x: (pa.x + pb.x + pc.x) / 3,
-        y: (pa.y + pb.y + pc.y) / 3,
-      };
-      if (!pointInPolygon(centroid, boundary) || holes.some((hole) => pointInPolygon(centroid, hole))) continue;
 
       // CCW winding in plan view.
       if (orient2D(pa, pb, pc) < 0) {
@@ -1205,6 +1260,10 @@ export function buildGarmentMesh(
 
   const addStitch = (idxA: number, idxB: number): void => {
     if (idxA === idxB) return;
+    // Where a slit reaches a seam, both its sides are sewn.
+    for (const a of [idxA, ...(copiesOf.get(idxA) ?? [])]) for (const b of [idxB, ...(copiesOf.get(idxB) ?? [])]) stitch(a, b);
+  };
+  const stitch = (idxA: number, idxB: number): void => {
     const key = idxA < idxB ? `${idxA}:${idxB}` : `${idxB}:${idxA}`;
     if (seenStitches.has(key)) return;
     seenStitches.add(key);
@@ -1286,7 +1345,7 @@ export function buildGarmentMesh(
       const own = cornerOf(panel, id);
       if (own === undefined || kind === 'knot') continue;
       if (kind === 'pin') {
-        pinned.add(own);
+        for (const v of [own, ...(copiesOf.get(own) ?? [])]) pinned.add(v);
         drawButton(own, DRAWN.pin, size);
         continue;
       }
@@ -1584,6 +1643,7 @@ export function buildGarmentMesh(
     vertElemPtr,
     vertElemSlots,
     stitchesU32,
+    slitPairs: new Uint32Array(slitPairs),
     seamLines: new Uint32Array(seamLineValues),
     closureLines: new Uint32Array(closureLineValues),
     buttons: new Uint32Array(buttonValues),

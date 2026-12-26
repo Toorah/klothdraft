@@ -153,6 +153,7 @@ function parseInnerLine(value: unknown): InnerLine | null {
   const line: InnerLine = { points };
   if (value.closed === true && points.length >= 3) line.closed = true;
   if (line.closed && (value.cut === 'hole' || (value.cut === 'dart' && canSewShut(line)))) line.cut = value.cut;
+  if (!line.closed && value.cut === 'slit') line.cut = 'slit';
   return line;
 }
 

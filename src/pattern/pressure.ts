@@ -14,7 +14,7 @@ const isClockwise = ({ points }: PatternPanel): boolean =>
     return sum + p.x * q.y - q.x * p.y;
   }, 0) < 0;
 
-/** Every group of sewn pieces without an unsewn outline edge, a hole or an open zipper. */
+/** Every group of sewn pieces without an unsewn outline edge, a hole, a slit or an open zipper. */
 export function closedShapes(panels: PatternPanel[], seams: Seam[]): ClosedShape[] {
   const byId = new Map(panels.map((panel) => [panel.id, panel]));
   const shapes: ClosedShape[] = [];
@@ -42,7 +42,7 @@ export function closedShapes(panels: PatternPanel[], seams: Seam[]): ClosedShape
         else if (shape.get(other.id) !== otherSide) closed = false; // twisted: it has no inside
       }
       if (panel.points.length < 3 || panel.points.some((_, edge) => !sewn.has(edge))) closed = false;
-      if (panel.lines?.some((line) => line.cut === 'hole')) closed = false;
+      if (panel.lines?.some((line) => line.cut === 'hole' || line.cut === 'slit')) closed = false;
     }
     if (closed) shapes.push(shape);
   }
