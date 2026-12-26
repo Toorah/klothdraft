@@ -253,6 +253,7 @@ kbd { color: var(--muted); font: inherit; white-space: nowrap; }
   pointer-events: none;
 }
 .pane-status:empty { display: none; }
+.pane-status.fps { top: auto; right: auto; bottom: 12px; font-variant-numeric: tabular-nums; }
 
 /* Side panel */
 .side-panel { width: 340px; border-left: 1px solid var(--border); background: var(--surface); }
