@@ -26,8 +26,8 @@ const WAIST_BACK = 0.3;
 /** The feet up to here above the floor keep their height (m). */
 const FOOT = 0.08;
 
-/** Half the thickness of the webs between the fingers that hold cloth off, about that of a finger (m). */
-const WEB = 0.009;
+/** Half the thickness of the webs between the fingers that hold cloth off, a little more than that of a finger (m). */
+const WEB = 0.012;
 
 /** How far the part from crotch to waist can stretch so that the other lengths add up to the height. */
 const RISE_LIMITS = [0.6, 1.4] as const;
