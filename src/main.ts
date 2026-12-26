@@ -8,7 +8,7 @@
 // choice of design and light or dark; shortcuts run from the table in ui/shortcuts.ts;
 // buttons and zippers that open and close; build number and list of changes; sleeves placed around an arm;
 // a linked tablet sends its pattern to the computer; privacy and cookies; pressure inside closed shapes;
-// library of presets and own patterns; layers.
+// library of presets and own patterns; layers; frame rate in the 3D view.
 import type { AvatarMeasurements, FabricPreset, GarmentProject, PatternPanel, PlacementZone, SheetReference } from './types';
 import { PRESETS, type Preset } from './pattern/presets';
 import { closedButtons, closureState, renewButtons, setAllOpen } from './pattern/closures';
@@ -1905,6 +1905,17 @@ async function main(): Promise<void> {
     setToggle(turnBtn, viewport.turntable);
   });
 
+  const FPS_KEY = 'atelier-3d-show-fps';
+  const fpsBtn = document.getElementById('btn-fps')!;
+  const fpsEl = document.getElementById('fps-3d')!;
+  function setShowFps(on: boolean): void {
+    fpsEl.hidden = !on;
+    setToggle(fpsBtn, on);
+    localStorage.setItem(FPS_KEY, on ? '1' : '0');
+  }
+  setShowFps(localStorage.getItem(FPS_KEY) === '1');
+  fpsBtn.addEventListener('click', () => setShowFps(fpsEl.hidden));
+
   simToggleBtn.addEventListener('click', () => {
     if (viewport?.arrangeMode || remeshTimer !== null || sewAgainOnRun) rebuildSimulation(true);
     else setSimPaused(!simPaused);
@@ -1967,9 +1978,10 @@ async function main(): Promise<void> {
       viewport.flushSnapshotIfPending();
     }
 
-    if (fpsAccum >= 450 && solver) {
-      const fps = (fpsFrames * 1000) / fpsAccum;
-      simStatsEl.textContent = `${fps.toFixed(0)} frames per second, ${solver.numFaces} triangles`;
+    if (fpsAccum >= 450) {
+      const fps = ((fpsFrames * 1000) / fpsAccum).toFixed(0);
+      if (viewport) fpsEl.textContent = `${fps} FPS`;
+      if (solver) simStatsEl.textContent = `${fps} frames per second, ${solver.numFaces} triangles`;
       fpsFrames = 0;
       fpsAccum = 0;
     }

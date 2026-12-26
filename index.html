@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- Changed from upstream Atelier 3D: menu bar, 2D and 3D side by side with a side panel; Duplicate piece; Seam colours toggle; snapping and linked mirrored pieces; back icon; reference files; curve tool; inner line tool; sewing marks; choice of design and light or dark; actions menu and shortcut list; link preview tags; build number and list of changes; Edit points switch; message on an upright tablet; share link; import dialog; link between tablet and computer; privacy and cookies; library of patterns. -->
+<!-- Changed from upstream Atelier 3D: menu bar, 2D and 3D side by side with a side panel; Duplicate piece; Seam colours toggle; snapping and linked mirrored pieces; back icon; reference files; curve tool; inner line tool; sewing marks; choice of design and light or dark; actions menu and shortcut list; link preview tags; build number and list of changes; Edit points switch; message on an upright tablet; share link; import dialog; link between tablet and computer; privacy and cookies; library of patterns; frame rate. -->
 <html lang="en">
 <head>
   <meta charset="utf-8" />
@@ -187,6 +187,7 @@
             <button class="menu-item menu-toggle active" id="btn-seam-colors" aria-pressed="true">Seam colours<svg class="check"><use href="#i-check" /></svg></button>
             <button class="menu-item menu-toggle" id="btn-heatmap" aria-pressed="false">Tight and loose areas<svg class="check"><use href="#i-check" /></svg></button>
             <button class="menu-item menu-toggle" id="btn-turntable" aria-pressed="false">Turn slowly<svg class="check"><use href="#i-check" /></svg></button>
+            <button class="menu-item menu-toggle" id="btn-fps" title="Frames per second of the 3D view" aria-pressed="false">Show FPS<svg class="check"><use href="#i-check" /></svg></button>
             <div class="menu-field">
               <label for="scene-select">Background</label>
               <select id="scene-select">
@@ -289,6 +290,7 @@
             <button class="btn" data-view="side">Side</button>
             <button class="btn" data-view="back">Back</button>
           </div>
+          <p class="pane-status fps" id="fps-3d" hidden></p>
           <p class="pane-status" id="stats-3d">Loading the 3D view…</p>
         </div>
       </section>
