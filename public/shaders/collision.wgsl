@@ -5,7 +5,7 @@
 //   1. put the triangles in a hashed grid
 //   2. find cut-through edges and pull them back out (intersection contour minimisation, Volino 2006)
 //   3. find vertex-triangle and edge-edge pairs and store a separating plane for each
-//   4. solve all planes together, a few rounds, with friction and with the body
+//   4. solve all planes together, a few rounds, with friction and with the body, also between the corners of triangles
 //   5. cut short any movement that would still cross to the other side
 
 struct CollisionParams {
@@ -49,6 +49,7 @@ const UNTANGLE_STEP: f32 = 0.002;
 const MIN_GAP: f32 = 0.0005;       // pressing layers together harder than the planes can hold stops here
 const CONTACT_SLACK: f32 = 0.004;
 const ALLOWED_ALL: f32 = 65536.0;
+const FACE_CLEARANCE: f32 = 0.8;   // part of the body radius kept between the corners of a triangle
 
 fn grid_cell(p: vec3<f32>) -> vec3<i32> {
     return vec3<i32>(floor(p / col.cell_size));
@@ -353,6 +354,31 @@ fn collide_solve(@builtin(global_invocation_id) gid: vec3<u32>) {
         atomicAdd(&shift[i + 1u], d.y);
         atomicAdd(&shift[i + 2u], d.z);
         atomicAdd(&shift[i + 3u], 1);
+    }
+}
+
+/// Keeps the middle of triangles and of their edges out of the body. The corners alone would let narrow parts through.
+@compute @workgroup_size(64)
+fn collide_faces_with_body(@builtin(global_invocation_id) gid: vec3<u32>) {
+    if (gid.x >= params.num_faces || (params.flags & 1u) == 0u) { return; }
+    let t = faces[gid.x];
+    let x = array<vec3<f32>, 3>(candidate[t.x].xyz, candidate[t.y].xyz, candidate[t.z].xyz);
+    for (var s = 0u; s < 4u; s++) {
+        // The middle of the triangle, then of the edge across from each corner.
+        var on = vec3<f32>(1.0);
+        if (s > 0u) { on[s - 1u] = 0.0; }
+        let p = (x[0] * on.x + x[1] * on.y + x[2] * on.z) / dot(on, on);
+        let missing = params.body_radius * FACE_CLEARANCE - avatar_sdf(p);
+        if (missing <= 0.0) { continue; }
+        let d = vec3<i32>(round(missing * avatar_normal(p) * SHIFT_SCALE));
+        for (var k = 0u; k < 3u; k++) {
+            if (on[k] == 0.0 || pin_targets[t[k]].w > 0.5) { continue; }
+            let i = t[k] * 4u;
+            atomicAdd(&shift[i], d.x);
+            atomicAdd(&shift[i + 1u], d.y);
+            atomicAdd(&shift[i + 2u], d.z);
+            atomicAdd(&shift[i + 3u], 1);
+        }
     }
 }
 

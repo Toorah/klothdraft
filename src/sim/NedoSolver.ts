@@ -1,8 +1,8 @@
 // Changed from upstream Atelier 3D: seam line vertex buffer; pieces can be turned as well as moved; position reads are shared;
 // seam lines can be recoloured; cloth layers collide; buttons and zippers; pressure inside closed shapes; hidden pieces;
-// pulling moves a patch of cloth; half precision for the network where the device has it.
+// pulling moves a patch of cloth; wiggling; half precision for the network where the device has it.
 // Atelier 3D — Multi-Panel Garment + Stitch + 3D SDF Texture WebGPU NeDO Solver
-import { movePoint, type PieceMove } from '../pattern/placement';
+import { movePoint, type PieceMove, type Triple } from '../pattern/placement';
 import { recolorSeamLines } from '../pattern/seamColors';
 import type { GarmentMeshData } from '../types';
 import type { LoadedAvatarSdf } from './avatarLoader';
@@ -16,7 +16,7 @@ const COLLISION_ROUNDS = 10;
 const CLOTH_FRICTION = 0.4;
 /** Stiffness of all pulled cloth together (N/m). */
 const PULL_STIFFNESS = 150;
-/** Part of the friction on the body that is left outside the pulled cloth. */
+/** Part of the friction on the body that is left outside the pulled cloth, and while wiggling. */
 const PULL_GRIP = 0.3;
 
 export interface NedoShaderBundle {
@@ -298,15 +298,17 @@ export class NedoSolver {
     );
     this.bgVertGrad1 = this._bodyGroup(this.pVertGrad);
     this.bgFinish1 = this._bodyGroup(this.pFinish);
+    this.bgSmoothNorm1 = this._bodyGroup(this.pSmoothNormals, [{ binding: 4, resource: { buffer: this.elemGradBuf } }]);
   }
 
-  private _bodyGroup(pipeline: GPUComputePipeline): GPUBindGroup {
+  private _bodyGroup(pipeline: GPUComputePipeline, more: GPUBindGroupEntry[] = []): GPUBindGroup {
     return this.device.createBindGroup({
       layout: pipeline.getBindGroupLayout(1),
       entries: [
         { binding: 5, resource: this.sdfTex!.createView() },
         { binding: 6, resource: this.sdfSampler },
         { binding: 7, resource: { buffer: this.limbCapsulesBuf } },
+        ...more,
       ],
     });
   }
@@ -465,9 +467,9 @@ export class NedoSolver {
     ]);
     this.bgSmoothNorm0 = this._bg(this.pSmoothNormals, 0, [
       [0, this.simParamsBuf],
+      [1, this.posBuf],
       [3, this.inertialBuf],
     ]);
-    this.bgSmoothNorm1 = this._bg(this.pSmoothNormals, 1, [[4, this.elemGradBuf]]);
     this.bgSmoothNorm2 = this._bg(this.pSmoothNormals, 2, [
       [3, this.vertElemPtrBuf],
       [4, this.vertElemSlotsBuf],
@@ -565,7 +567,10 @@ export class NedoSolver {
       if (bindings3.length > 0) groups.push([3, this._bg(pipeline, 3, bindings3.map((b) => [b, group3[b]!]))]);
       return { pipeline, groups, workgroups: Math.ceil(count / 64) };
     };
-    const withBody = (p: CollisionPass): CollisionPass => ({ ...p, groups: [...p.groups, [1, this._bodyGroup(p.pipeline)]] });
+    const withBody = (p: CollisionPass, bindsFaces = false): CollisionPass => ({
+      ...p,
+      groups: [...p.groups, [1, this._bodyGroup(p.pipeline, bindsFaces ? [{ binding: 0, resource: { buffer: this.facesBuf } }] : [])]],
+    });
     this.collisionSearch = [
       pass('collide_clear_grid', tableSize, [], [0, 3, 4]),
       withBody(pass('collide_prepare', this.numVerts, [0, 1, 4], [0, 6, 7])),
@@ -576,6 +581,7 @@ export class NedoSolver {
     ];
     this.collisionRound = [
       pass('collide_solve', maxContacts, [1, 4, 5, 6], [0, 4, 5]),
+      withBody(pass('collide_faces_with_body', this.numFaces, [0, 4, 5], [5]), true),
       withBody(pass('collide_apply', this.numVerts, [0, 4], [5])),
     ];
     this.collisionLimit = [
@@ -648,6 +654,10 @@ export class NedoSolver {
     this.pull = [x, y, z, this.pull[3]];
   }
 
+  get pulling(): boolean {
+    return this.pull[3] > 0;
+  }
+
   endPull(): void {
     if (this.pull[3] === 0) return;
     this.pull = [0, 0, 0, 0];
@@ -707,6 +717,8 @@ export class NedoSolver {
     stitchStiffness = 18.0,
     friction = 0.55,
     pressure = 0,
+    /** Sideways push on all cloth (m/s²), see wiggle.ts. */
+    wiggle = [0, 0, 0] as Triple,
     frictionEps = 0.01,
     enableDressForm = true,
     enableFloor = true,
@@ -740,7 +752,8 @@ export class NedoSolver {
     f32[15] = pressure;
 
     f32.set(this.pull, 16);
-    f32[20] = PULL_GRIP;
+    f32.set(wiggle, 20);
+    f32[23] = PULL_GRIP;
 
     f32[24] = this.sdfMin[0];
     f32[25] = this.sdfMin[1];
