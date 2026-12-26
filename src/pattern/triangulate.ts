@@ -1,6 +1,6 @@
 // Changed from upstream Atelier 3D: emits coloured seam lines and connectors; tilted placements;
 // darts are cut out and sewn shut; pleats start folded and are held at their edge; the mesh follows inner lines, leaves out holes and comes apart at slits; the print follows the grainline; stacked start layers; buttons, zippers, knots and pins; a piece sewn to itself starts rolled up, unless that is turned off; seams of several edges; halves of a cut piece start where it was; the curve can be turned off;
-// edges with stay tape; which way is out of a closed shape; how far layers moved the pieces.
+// edges with stay tape; which way is out of a closed shape; how far layers moved the pieces; print in cm; strips along the edges for the thickness of the fabric.
 // Pattern outline sampling, constrained Delaunay triangulation and garment
 // mesh assembly for the Atelier 3D solver.
 //
@@ -19,6 +19,7 @@ import { curvePoint, edgeCurve, type EdgeCurve } from './curve';
 import { foldPleats, lineAcross, pleatLean, pleatSpacing, type PleatFold, type PleatLine } from './pleats';
 import { closedShapes } from './pressure';
 import { edgePath, fractionAt, grainOf, pointOn, takenOn, toSewn, type EdgePath } from './marks';
+import { clothLook, edgeThickness } from '../fabric/surface';
 import { separateStartLayers, type ButtonPair, type PlacedPiece } from './startLayers';
 import { bodyPiece, turnPoints } from './turn';
 import { edgeRun, pathOf, runCorners, runStretches, type Stretch } from './seamRuns';
@@ -88,6 +89,9 @@ const BUTTON_LINE_COLOR = 0x66000000; // so thin that seam_line_vs dashes it
  */
 const TAPE = { width: 4, stiffness: 150 };
 
+/** In metres. Sewn edges come to lie about 1 mm apart, and what is behind them would show through as a dotted line. */
+const SEAM_COVER = 0.0015;
+
 const FALLBACK_FABRIC: FabricPreset = {
   id: '__default-fabric',
   name: 'Default Fabric',
@@ -102,6 +106,7 @@ const FALLBACK_FABRIC: FabricPreset = {
   sheen: 0,
   roughness: 0.8,
   weaveScale: 20,
+  weave: 'plain',
 };
 
 /* ------------------------------------------------------------------ */
@@ -993,6 +998,7 @@ function emptyMesh(): GarmentMeshData {
     stitchesU32: new Uint32Array(2),
     slitPairs: new Uint32Array(0),
     seamLines: new Uint32Array(0),
+    edgeStrips: new Uint32Array(0),
     closureLines: new Uint32Array(0),
     buttons: new Uint32Array(0),
     faceMu: new Float32Array(0),
@@ -1078,21 +1084,13 @@ export function buildGarmentMesh(
 
     let bboxMinX = Infinity;
     let bboxMinY = Infinity;
-    let bboxMaxX = -Infinity;
-    let bboxMaxY = -Infinity;
     // The print runs along the grainline.
     const printTurn = Math.PI / 2 - (grainOf(source) - (source.placement.turn ?? 0));
     const onFabric = (p: Vec2): Vec2 => (Math.abs(printTurn) < 1e-9 ? p : turnPoints([p], printTurn)[0]!);
     for (const p of boundary.map(onFabric)) {
       if (p.x < bboxMinX) bboxMinX = p.x;
       if (p.y < bboxMinY) bboxMinY = p.y;
-      if (p.x > bboxMaxX) bboxMaxX = p.x;
-      if (p.y > bboxMaxY) bboxMaxY = p.y;
     }
-    const bboxW = bboxMaxX - bboxMinX;
-    const bboxH = bboxMaxY - bboxMinY;
-    const invW = bboxW > 1e-9 ? 1 / bboxW : 0;
-    const invH = bboxH > 1e-9 ? 1 / bboxH : 0;
 
     const map3D = make3DMapper(panel, seams, boundary);
 
@@ -1100,7 +1098,7 @@ export function buildGarmentMesh(
       const p3 = map3D(p);
       positionValues.push(p3.x, p3.y, p3.z, 1);
       const print = onFabric(p);
-      uvValues.push((print.x - bboxMinX) * invW, (print.y - bboxMinY) * invH);
+      uvValues.push(print.x - bboxMinX, print.y - bboxMinY);
       panelIdValues.push(panelIndex);
     };
 
@@ -1268,8 +1266,9 @@ export function buildGarmentMesh(
   const seamLineValues: number[] = [];
   const closureLineValues: number[] = [];
   const buttonValues: number[] = [];
+  const floatBits = (value: number): number => new Uint32Array(new Float32Array([value]).buffer)[0]!;
   const drawButton = (vertex: number, kind: number, sizeCm: number): void => {
-    buttonValues.push(vertex, kind, new Uint32Array(new Float32Array([sizeCm * 0.01]).buffer)[0]!);
+    buttonValues.push(vertex, kind, floatBits(sizeCm * 0.01));
   };
 
   const addStitch = (idxA: number, idxB: number): void => {
@@ -1408,11 +1407,21 @@ export function buildGarmentMesh(
     record(c, a, b);
   }
 
+  const sewn = new Set(stitchValues);
+  const edgeStripValues: number[] = [];
   const hingeValues: number[] = [];
   const hingeWeights: number[] = [];
   const hingeRests: number[] = [];
   for (const [key, record] of hingeMap) {
-    if (record.opp1 === undefined) continue;
+    if (record.opp1 === undefined) {
+      // In the order in which its triangle has them, which tells the sides of the fabric apart.
+      const corners = faceValues.slice(record.face0 * 3, record.face0 * 3 + 3);
+      const first = corners[(corners.indexOf(record.opp0) + 1) % 3]!;
+      const isSewn = sewn.has(record.u) && sewn.has(record.v);
+      const thickness = isSewn ? -SEAM_COVER : edgeThickness(panelFabric[facePanelValues[record.face0] ?? 0] ?? FALLBACK_FABRIC);
+      edgeStripValues.push(first, first === record.u ? record.v : record.u, floatBits(thickness));
+      continue;
+    }
     hingeValues.push(record.opp0, record.opp1, record.u, record.v);
     const fabric = panelFabric[facePanelValues[record.face0] ?? 0] ?? FALLBACK_FABRIC;
     const ux = positionValues[record.u * 4];
@@ -1459,11 +1468,7 @@ export function buildGarmentMesh(
     const pIndex = panelIdValues[v] ?? 0;
     const fabric = panelFabric[pIndex] ?? FALLBACK_FABRIC;
     vertexMass[v] = (vertexArea[v] ?? 0) * fabric.density;
-    const color = fabric.color;
-    vertexColors[v * 4] = color[0];
-    vertexColors[v * 4 + 1] = color[1];
-    vertexColors[v * 4 + 2] = color[2];
-    vertexColors[v * 4 + 3] = fabric.sheen;
+    vertexColors.set(clothLook(fabric), v * 4);
   }
 
   /* -------- CSR mesh graph (self loops + mesh + stitch edges) -------- */
@@ -1659,6 +1664,7 @@ export function buildGarmentMesh(
     stitchesU32,
     slitPairs: new Uint32Array(slitPairs),
     seamLines: new Uint32Array(seamLineValues),
+    edgeStrips: new Uint32Array(edgeStripValues),
     closureLines: new Uint32Array(closureLineValues),
     buttons: new Uint32Array(buttonValues),
     faceMu,

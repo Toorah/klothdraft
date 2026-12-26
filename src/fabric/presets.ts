@@ -1,4 +1,4 @@
-// Changed from upstream Atelier 3D: isBuiltInFabric.
+// Changed from upstream Atelier 3D: isBuiltInFabric, weave of each fabric.
 import type { FabricPreset } from '../types';
 
 /**
@@ -24,6 +24,7 @@ export const DEFAULT_FABRICS: FabricPreset[] = [
     sheen: 0.85,
     roughness: 0.28,
     weaveScale: 10,
+    weave: 'satin',
   },
   {
     id: 'cotton-poplin',
@@ -40,6 +41,7 @@ export const DEFAULT_FABRICS: FabricPreset[] = [
     sheen: 0.12,
     roughness: 0.72,
     weaveScale: 16,
+    weave: 'plain',
   },
   {
     id: 'belgian-linen',
@@ -56,6 +58,7 @@ export const DEFAULT_FABRICS: FabricPreset[] = [
     sheen: 0.18,
     roughness: 0.78,
     weaveScale: 18,
+    weave: 'slub',
   },
   {
     id: 'raw-indigo-denim',
@@ -72,6 +75,7 @@ export const DEFAULT_FABRICS: FabricPreset[] = [
     sheen: 0.04,
     roughness: 0.9,
     weaveScale: 22,
+    weave: 'twill',
   },
   {
     id: 'cotton-jersey',
@@ -88,6 +92,7 @@ export const DEFAULT_FABRICS: FabricPreset[] = [
     sheen: 0.08,
     roughness: 0.82,
     weaveScale: 12,
+    weave: 'knit',
   },
   {
     id: 'silk-organza',
@@ -104,6 +109,7 @@ export const DEFAULT_FABRICS: FabricPreset[] = [
     sheen: 0.65,
     roughness: 0.32,
     weaveScale: 24,
+    weave: 'sheer',
   },
   {
     id: 'wool-crepe',
@@ -120,6 +126,7 @@ export const DEFAULT_FABRICS: FabricPreset[] = [
     sheen: 0.06,
     roughness: 0.86,
     weaveScale: 20,
+    weave: 'crepe',
   },
   {
     id: 'scuba-neoprene',
@@ -136,6 +143,7 @@ export const DEFAULT_FABRICS: FabricPreset[] = [
     sheen: 0.03,
     roughness: 0.92,
     weaveScale: 8,
+    weave: 'smooth',
   },
 ];
 

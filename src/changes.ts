@@ -4,6 +4,7 @@ export const CHANGES: ReadonlyArray<{ date: string; items: readonly string[] }> 
   {
     date: '2026-12-26',
     items: [
+      'Fabrics look more like themselves in 3D: denim has ribs, linen uneven threads, jersey stitches, charmeuse a silky shine, and organza is see-through. Threads follow the grainline and show when you zoom in. Folds are darker inside, edges are smooth and show how thick the fabric is, and the dotted gaps along seams are mostly gone.',
       'The mannequin has three more measurements: underbust, wrist and calf. While they are empty, the body looks as before.',
       'Lay out on fabric, in the File menu, places the pieces on a roll with their grain along it. Enter the width to see what length you need, or the length too, to see whether they fit.',
       'Text boxes: with the new Text tool, tap beside the pieces and type. Add as many as you like, drag them to move them, and double-click one to change it. Text boxes under Marks hides them. They go along in share links, but are not printed.',
