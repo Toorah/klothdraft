@@ -50,8 +50,10 @@ import { loadAvatar, type LoadedAvatar } from './sim/avatarLoader';
 import { shapeBody, type ShapedBody } from './sim/bodyShape';
 import { startAround } from './sim/startAround';
 import { computeSkinMatrices, evaluateSkeletalClip } from './sim/skeleton';
+import { StepPacer } from './sim/stepPacer';
 import { NedoSolver, type NedoShaderBundle } from './sim/NedoSolver';
 import { Viewport3D } from './sim/Viewport3D';
+import { FIT_COLORS } from './sim/fitColors';
 import { WIGGLE_STEPS, wigglePush, type WiggleKind } from './sim/wiggle';
 import type { FigureFinishId, StudioSceneId } from './sim/studioScenes';
 import { blobToDataUrl, dataUrlToBlob, getReferenceFile, pruneReferenceFiles, putReferenceFile } from './project/referenceStore';
@@ -352,6 +354,9 @@ async function main(): Promise<void> {
   let solver: NedoSolver | null = null;
   let simPaused = true;
   let simStepsSinceReset = 0;
+  let pacer = new StepPacer();
+  /** The step at which the cloth was last set in motion: for some time after it, frames do as many steps as they can. */
+  let movedAtStep = 0;
   /** The running wiggle with its next step, or null while the garment is not wiggled. */
   let wiggle: { kind: WiggleKind; step: number } | null = null;
   /** A button was closed while paused: the garment hangs as before until the simulation starts, which sews it again. */
@@ -361,6 +366,8 @@ async function main(): Promise<void> {
   let bodyShifts: Map<string, Triple> = new Map();
   /** From this step on, seams and gravity have their full strength. */
   const SEWN_STEPS = 42;
+  /** Cloth has nearly settled this long after it was set in motion. One step per frame is enough then, and saves power. */
+  const SETTLING_STEPS = 900;
 
   const qualityConfig = {
     fast: { edgeCm: 3.0, iters: 16 },
@@ -499,6 +506,7 @@ async function main(): Promise<void> {
     if (!changingPressure) pushUndoState(); // one step for the whole drag
     changingPressure = true;
     getProject().pressure = Number(pressureInput.value); // the next simulation step uses it
+    movedAtStep = simStepsSinceReset;
     scheduleAutosave();
   });
   pressureInput.addEventListener('change', () => {
@@ -591,6 +599,8 @@ async function main(): Promise<void> {
       viewport.bindSolver(solver);
       hideLayers();
       simStepsSinceReset = 0;
+      movedAtStep = 0;
+      pacer = pacer.restarted();
       setWiggle(null);
       if (noticeEl.classList.contains('error')) hideNotice();
 
@@ -1892,6 +1902,7 @@ async function main(): Promise<void> {
     if (!Number.isFinite(val)) return;
     nedoIters = Math.max(2, Math.min(64, val));
     nedoItersInput.value = String(nedoIters);
+    pacer = pacer.restarted();
   };
   meshCmInput.addEventListener('change', applyMeshCm);
   nedoItersInput.addEventListener('input', applyNedoIters);
@@ -1917,10 +1928,13 @@ async function main(): Promise<void> {
   });
 
   const heatBtn = document.getElementById('btn-heatmap')!;
+  const fitLegend = document.getElementById('fit-legend')!;
+  fitLegend.style.setProperty('--fit-colors', FIT_COLORS.join(', '));
   heatBtn.addEventListener('click', () => {
     if (!viewport) return;
     viewport.heatmapMode = !viewport.heatmapMode;
     setToggle(heatBtn, viewport.heatmapMode);
+    fitLegend.hidden = !viewport.heatmapMode;
   });
 
   const seamColorsBtn = document.getElementById('btn-seam-colors')!;
@@ -1982,6 +1996,7 @@ async function main(): Promise<void> {
   let lastNow = performance.now();
   let fpsFrames = 0;
   let fpsAccum = 0;
+  let stepsDone = 0;
 
   function frame(now: number): void {
     const dtMs = now - lastNow;
@@ -1995,8 +2010,8 @@ async function main(): Promise<void> {
       const skin = computeSkinMatrices(av.rig, evaluateSkeletalClip('idle', 0));
       viewport.updateBoneMatrices(skin.skinMatrices);
 
-      const enc = device.createCommandEncoder({ label: 'atelier_frame' });
-      if (shown && !simPaused) {
+      const { floorY } = body;
+      const encodeStep = (enc: GPUCommandEncoder, shown: NedoSolver) => {
         const sewT = Math.min(1.0, (simStepsSinceReset + 1) / 35);
         const gravScale = 0.2 + 0.8 * Math.min(1.0, Math.max(0.0, (simStepsSinceReset - 12) / 30));
         // While the seams are still closing, it waits.
@@ -2006,7 +2021,7 @@ async function main(): Promise<void> {
           dt: 1 / 140,
           gravity: 9.81 * gravScale,
           dampingRate: sewT < 1.0 ? 1.8 : 0.7,
-          bodyRadius: 0.011,
+          bodyRadius: 0.005,
           bodyStiffness: 2200.0,
           stitchStiffness: 20.0 + 180.0 * sewT,
           friction: 0.65,
@@ -2015,32 +2030,52 @@ async function main(): Promise<void> {
           enableDressForm: true,
           enableFloor: true,
           animatedLimbs: false,
-          floorY: body.floorY,
+          floorY,
           poseVel: [0, 0, 0, 0],
           invPelvis: skin.invPelvisMat,
         });
         shown.encodeSubstep(enc, nedoIters);
         simStepsSinceReset++;
+        stepsDone++;
         if (wiggling) {
           wiggleBar.value = ++wiggling.step;
           if (wiggling.step >= WIGGLE_STEPS) setWiggle(null);
         }
+      };
+
+      const started = performance.now();
+      let steps = 0;
+      if (shown && !simPaused) {
+        if (shown.pulling || wiggle) movedAtStep = simStepsSinceReset;
+        steps = simStepsSinceReset - movedAtStep < SETTLING_STEPS ? pacer.steps : 1;
+      } else pacer.idleFrame(dtMs);
+      // Each step reads its own settings, so all but the last are sent off by themselves.
+      for (let i = 1; i < steps; i++) {
+        const stepEnc = device.createCommandEncoder({ label: 'atelier_step' });
+        encodeStep(stepEnc, shown!);
+        device.queue.submit([stepEnc.finish()]);
       }
+      const enc = device.createCommandEncoder({ label: 'atelier_frame' });
+      if (steps > 0) encodeStep(enc, shown!);
 
       if (shown) {
         shown.encodeNormals(enc);
       }
       viewport.render(enc, shown, dtMs / 1000);
       device.queue.submit([enc.finish()]);
+      const timed = pacer;
+      if (steps > 0) void device.queue.onSubmittedWorkDone().then(() => timed.frameDone(steps, started, performance.now()));
       viewport.flushSnapshotIfPending();
     }
 
     if (fpsAccum >= 450) {
-      const fps = ((fpsFrames * 1000) / fpsAccum).toFixed(0);
-      if (viewport) fpsEl.textContent = `${fps} FPS`;
-      if (solver) simStatsEl.textContent = `${fps} frames per second, ${solver.numFaces} triangles`;
+      const perSecond = (n: number) => ((n * 1000) / fpsAccum).toFixed(0);
+      const steps = stepsDone > 0 ? ` and ${perSecond(stepsDone)} steps` : '';
+      if (viewport) fpsEl.textContent = `${perSecond(fpsFrames)} FPS`;
+      if (solver) simStatsEl.textContent = `${perSecond(fpsFrames)} frames${steps} per second, ${solver.numFaces} triangles`;
       fpsFrames = 0;
       fpsAccum = 0;
+      stepsDone = 0;
     }
 
     requestAnimationFrame(frame);

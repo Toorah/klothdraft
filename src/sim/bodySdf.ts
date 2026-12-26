@@ -1,5 +1,6 @@
 // Distance from the surface of a body on a grid, for the collision of cloth with it. Moved here from the upstream script
 // scripts/bake_avatars.mjs, so that it is made for the body that is shown.
+import type { Triple } from '../pattern/placement';
 import type { LoadedAvatarSdf } from './avatarLoader';
 
 // IEEE 754 float32 -> float16 encoder
@@ -107,7 +108,8 @@ function edt1d(f: Float64Array, n: number, stepSq: number, out: Float64Array, vB
   }
 }
 
-export function bakeSdf(positions: Float32Array, indices: Uint32Array, nx = 64, ny = 112, nz = 48): LoadedAvatarSdf {
+/** The grid has cells of 6 to 11 mm. With cells twice as wide, fingers were too thin in it and came through sleeves. */
+export function bakeSdf(positions: Float32Array, indices: Uint32Array, nx = 128, ny = 224, nz = 96): LoadedAvatarSdf {
   const numVerts = positions.length / 3;
   let minX = Infinity, minY = Infinity, minZ = Infinity;
   let maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
@@ -247,6 +249,29 @@ export function bakeSdf(positions: Float32Array, indices: Uint32Array, nx = 64, 
     }
   }
   return { nx, ny, nz, min: [minX, minY, minZ], max: [maxX, maxY, maxZ], dataF16: sdfF16 };
+}
+
+/** Adds flat triangles, `thickness` (m) thick to either side, to the field. Cloth stays out of them, but they are not drawn. */
+export function addWebs(sdf: LoadedAvatarSdf, webs: ReadonlyArray<readonly [Triple, Triple, Triple]>, thickness: number): void {
+  const { min, max, dataF16 } = sdf;
+  const size = [sdf.nx, sdf.ny, sdf.nz] as const;
+  const step = size.map((n, axis) => (max[axis]! - min[axis]!) / (n - 1));
+  // Far enough for all cloth that touches a web.
+  const margin = thickness + 0.04;
+  for (const [a, b, c] of webs) {
+    const from = step.map((d, axis) => Math.max(0, Math.floor((Math.min(a[axis]!, b[axis]!, c[axis]!) - margin - min[axis]!) / d)));
+    const to = step.map((d, axis) => Math.min(size[axis]! - 1, Math.ceil((Math.max(a[axis]!, b[axis]!, c[axis]!) + margin - min[axis]!) / d)));
+    for (let iz = from[2]!; iz <= to[2]!; iz++) {
+      for (let iy = from[1]!; iy <= to[1]!; iy++) {
+        for (let ix = from[0]!; ix <= to[0]!; ix++) {
+          const [x, y, z] = [min[0] + ix * step[0]!, min[1] + iy * step[1]!, min[2] + iz * step[2]!];
+          const distance = Math.sqrt(pointTriDistSq(x, y, z, ...a, ...b, ...c)) - thickness;
+          const cell = (iz * sdf.ny + iy) * sdf.nx + ix;
+          if (distance < f16ToF32(dataF16[cell]!)) dataF16[cell] = f32ToF16(distance);
+        }
+      }
+    }
+  }
 }
 
 function f16ToF32(half: number): number {
