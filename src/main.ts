@@ -2,7 +2,7 @@
 // Atelier 3D — Multi-tab studio wiring 2D Pattern Editor, Avatar Measurements, Fabric Inspector,
 // Dropdown Menus, Project Storage, and 3D WebGPU NeDO Solver
 // Changed from upstream Atelier 3D: Seam Colours toggle; snapping and linked mirrored pieces; 2D and 3D side by side
-// with a side panel; menus; piece names; undo for the body; editing the pattern resets the garment; pen and finger controls; piece actions in ActionBar.ts; fabric library shared by all
+// with a side panel; menus; piece names; undo for the body; editing the pattern resets the garment; pen and finger controls; piece actions in ActionBar.ts; Setup menu with pages for mannequin and fabrics; fabric library shared by all
 // open projects; reference file behind the pieces, and pieces made from it; move and turn handles in 3D;
 // switches for the sewing marks, also when printing; all open tabs return after a reload;
 // choice of design and light or dark; shortcuts run from the table in ui/shortcuts.ts;
@@ -33,7 +33,10 @@ import {
   loadLibrary,
   saveLibrary,
 } from './fabric/library';
+import { FabricDialog } from './ui/FabricDialog';
 import { FabricPanel } from './ui/FabricPanel';
+import { FabricPictures } from './sim/FabricPictures';
+import { FabricSheet } from './sim/FabricSheet';
 import { ActionBar } from './ui/ActionBar';
 import { AvatarPanel } from './ui/AvatarPanel';
 import { initChangeList } from './ui/changeList';
@@ -41,6 +44,7 @@ import { initTextDialog } from './ui/textDialog';
 import { ImportDialog, type ImportChoice } from './ui/ImportDialog';
 import { LayersPanel } from './ui/LayersPanel';
 import { initFabricLayout } from './ui/FabricLayoutDialog';
+import { MannequinList } from './ui/MannequinList';
 import { LibraryDialog } from './ui/LibraryDialog';
 import { LinkDialog } from './ui/LinkDialog';
 import { openReference } from './ui/referenceSource';
@@ -269,6 +273,7 @@ async function main(): Promise<void> {
   window.addEventListener('click', closeMenus);
   window.addEventListener('keydown', (e) => {
     if (e.key !== 'Escape') return;
+    if (!(e.target instanceof HTMLInputElement) && !document.querySelector('.dropdown.open, .modal-backdrop:not([hidden])')) setPage('');
     closeMenus();
     for (const modal of document.querySelectorAll<HTMLElement>('.modal-backdrop')) modal.hidden = true;
   });
@@ -360,6 +365,8 @@ async function main(): Promise<void> {
   let body: ShapedBody | null = null;
   let bodySizes = '';
   let viewport: Viewport3D | null = null;
+  let fabricPictures: FabricPictures | null = null;
+  let fabricSheet: FabricSheet | null = null;
   let solver: NedoSolver | null = null;
   let simPaused = true;
   let simStepsSinceReset = 0;
@@ -588,7 +595,10 @@ async function main(): Promise<void> {
   const FULL_KEY = 'atelier-3d-fullscreen';
   let fullView = (['2d', '3d'].find((view) => view === localStorage.getItem(FULL_KEY)) ?? '') as FullView;
   let showGarment = true;
-  const garmentVisible = () => fullView !== '2d' && showGarment;
+  /** The page of the Setup menu that takes the place of the pattern, if any. */
+  type SetupPage = '' | 'mannequin' | 'fabrics';
+  let page: SetupPage = '';
+  const garmentVisible = () => page === '' && fullView !== '2d' && showGarment;
   /** Set when the garment must be rebuilt the next time it is on screen. */
   let pendingRebuild: { run?: boolean } | null = null;
 
@@ -764,6 +774,7 @@ async function main(): Promise<void> {
     layersPanel.render(project);
     syncBodyVisible();
     avatarPanel.render(avatarGender, measurements, body?.sizes ?? null);
+    mannequinList.render({ gender: avatarGender, measurements });
     fabricPanel.render(library, new Set(fabricTargets().map((p) => p.fabricId)), sel?.name ?? null, project.panels.length);
     const closures = closureState({ panels: worn, seams: project.seams.filter((s) => !off.has(s.panelA) && !off.has(s.panelB)) });
     for (const button of [fastenBtn, document.getElementById('btn-fasten3d')!]) {
@@ -776,6 +787,7 @@ async function main(): Promise<void> {
   }
 
   function switchTab(tabId: string): void {
+    setPage('');
     activeTabId = tabId;
     loadBody();
     syncUI();
@@ -828,6 +840,7 @@ async function main(): Promise<void> {
     normalizePanelFabrics(project.panels, project.fabrics);
     const after = read();
     if (after.body !== before.body) loadBody();
+    else setPage(''); // to show what changed in the pattern
     syncUI();
     scheduleAutosave();
     if (after.shape !== before.shape) scheduleRemesh(80, false);
@@ -960,6 +973,7 @@ async function main(): Promise<void> {
   const applyScene = () => {
     const chosen = sceneSelect.value;
     if (viewport) viewport.sceneId = chosen === 'match' ? (isLightTheme() ? 'daylight-loft' : 'daylight-dark') : (chosen as StudioSceneId);
+    if (fabricPictures) fabricPanel.picturesReady();
   };
   const applyTheme = () => {
     applyScene();
@@ -991,7 +1005,7 @@ async function main(): Promise<void> {
       input.focus();
       input.select();
     },
-    onChooseFabric: () => showPanelTab('fabrics'),
+    onChooseFabric: chooseFabric,
     onNeedCanvas(run) {
       if (fullView !== '3d') {
         run();
@@ -1097,6 +1111,15 @@ async function main(): Promise<void> {
     },
   });
 
+  const mannequinList = new MannequinList({
+    onLoad(mannequin) {
+      pushUndoState();
+      changeBody(mannequin.gender, { ...mannequin.measurements });
+    },
+    onDeleted: ({ name }, undo) => showNotice(`Deleted ${name}.`, { label: 'Undo', run: undo }),
+    onError: showError,
+  });
+
   function changeBody(gender: AvatarGender, next: AvatarMeasurements): void {
     const project = getProject();
     project.avatarGender = gender;
@@ -1180,6 +1203,29 @@ async function main(): Promise<void> {
     },
     onError: showError,
   });
+
+  const pictureOf = (fabric: FabricPreset) => fabricPictures?.pictureOf(fabric);
+  const fabricDialog = new FabricDialog(
+    pictureOf,
+    (fabricId) => {
+      applyFabric(fabricTargets(), fabricId);
+      syncUI();
+    },
+    () => setPage('fabrics'),
+  );
+  function chooseFabric(): void {
+    const { panels, selectedPanelId } = getProject();
+    const piece = panels.find((p) => p.id === selectedPanelId);
+    fabricDialog.open(library, new Set(fabricTargets().map((p) => p.fabricId)), piece?.name ?? 'every piece');
+  }
+
+  if (viewport) {
+    fabricPictures = new FabricPictures(viewport, () => {
+      fabricPanel.picturesReady();
+      fabricDialog.picturesReady();
+    });
+    fabricPanel.setPictures(pictureOf);
+  }
 
   avatarSelect.value = avatarGender;
   syncUI();
@@ -1757,6 +1803,7 @@ async function main(): Promise<void> {
   const workspace = document.getElementById('workspace')!;
   const fullButtons = Array.from(document.querySelectorAll<HTMLButtonElement>('[data-fullscreen]'));
   function setFullView(next: FullView): void {
+    setPage('');
     fullView = next;
     workspace.dataset.full = next;
     localStorage.setItem(FULL_KEY, next);
@@ -1768,6 +1815,47 @@ async function main(): Promise<void> {
     b.addEventListener('click', () => setFullView(b.dataset.fullscreen === fullView ? '' : (b.dataset.fullscreen as FullView)));
   }
   setFullView(fullView);
+
+  /** Opens a page of the Setup menu, or goes back to the pattern. */
+  function setPage(next: SetupPage): void {
+    if (next === page && workspace.dataset.page !== undefined) return;
+    pauseFor2D(); // it stays off until Simulate is pressed, also when the body changed meanwhile
+    page = next;
+    workspace.dataset.page = next;
+    for (const el of document.querySelectorAll<HTMLElement>('[data-pattern-only]')) el.inert = next !== '';
+    for (const b of document.querySelectorAll<HTMLElement>('[data-setup]')) setToggle(b, b.dataset.setup === next);
+    document.getElementById('setup-mannequin')!.hidden = next !== 'mannequin';
+    for (const id of ['setup-fabrics', 'pane-fabric']) document.getElementById(id)!.hidden = next !== 'fabrics';
+    if (viewport) viewport.bodyOnly = next === 'mannequin' || !showGarment;
+    if (next === 'fabrics') {
+      if (!fabricSheet && viewport && shaders && weightsF32) {
+        fabricSheet = new FabricSheet(viewport, shaders, weightsF32, () => halfPrecision);
+        document.getElementById('fabric-sheet')!.prepend(fabricSheet.canvas);
+      }
+      fabricPanel.picturesReady();
+    }
+    if (next) document.querySelector<HTMLElement>(`#setup-${next} [data-setup-close]`)!.focus();
+    syncStatus();
+    if (pendingRebuild && garmentVisible()) rebuildSimulation();
+  }
+  for (const b of document.querySelectorAll<HTMLElement>('[data-setup]')) {
+    b.addEventListener('click', () => {
+      closeMenus();
+      setPage(b.dataset.setup === page ? '' : (b.dataset.setup as SetupPage));
+    });
+  }
+  for (const b of document.querySelectorAll('[data-setup-close]')) b.addEventListener('click', () => setPage(''));
+  for (const b of document.querySelectorAll<HTMLElement>('[data-sheet]')) {
+    const setting = b.dataset.sheet as 'pull' | 'rotateLight' | 'wind' | 'wiggle';
+    b.addEventListener('click', () => {
+      if (!fabricSheet) return;
+      fabricSheet[setting] = !fabricSheet[setting];
+      setToggle(b, fabricSheet[setting]);
+    });
+  }
+  document.getElementById('btn-sheet-reset')!.addEventListener('click', () => fabricSheet?.reset());
+  document.getElementById('btn-sheet-closer')!.addEventListener('click', () => fabricSheet?.zoom(1.25));
+  document.getElementById('btn-sheet-farther')!.addEventListener('click', () => fabricSheet?.zoom(1 / 1.25));
 
   const PANEL_KEY = 'atelier-3d-panel';
   const panelBtn = document.getElementById('btn-panel')!;
@@ -1783,8 +1871,8 @@ async function main(): Promise<void> {
   panelBtn.addEventListener('click', () => choosePanelOpen(!workspace.classList.contains('panel-open')));
   setPanelOpen(savedPanelOpen());
 
-  type PanelTab = 'details' | 'layers' | 'fabrics' | 'mannequin';
-  const PANEL_TABS: readonly PanelTab[] = ['details', 'layers', 'fabrics', 'mannequin'];
+  type PanelTab = 'details' | 'layers';
+  const PANEL_TABS: readonly PanelTab[] = ['details', 'layers'];
   const panelTab = (tab: PanelTab) => document.getElementById(`tab-${tab}`)!;
   function setPanelTab(tab: PanelTab): void {
     workspace.dataset.tab = tab;
@@ -1888,6 +1976,7 @@ async function main(): Promise<void> {
     const mod = e.metaKey || e.ctrlKey;
     if (mod && !e.altKey) {
       const k = e.key.toLowerCase();
+      if (page && 'cv'.includes(k)) return;
       if (k === 'c' && !e.shiftKey) {
         if (getProject().selectedPanelId) {
           e.preventDefault();
@@ -2082,7 +2171,7 @@ async function main(): Promise<void> {
     fpsFrames++;
     fpsAccum += dtMs;
 
-    if (fullView !== '2d' && device && viewport && avatars && body) {
+    if ((page === 'mannequin' || (page === '' && fullView !== '2d')) && device && viewport && avatars && body) {
       const shown = garmentVisible() ? solver : null;
       const av = avatars[avatarGender];
       const skin = computeSkinMatrices(av.rig, evaluateSkeletalClip('idle', 0));
@@ -2148,6 +2237,8 @@ async function main(): Promise<void> {
       if (steps > 0) void device.queue.onSubmittedWorkDone().then(() => timed.frameDone(steps, started, performance.now()));
       viewport.flushSnapshotIfPending();
     }
+
+    if (page === 'fabrics') fabricSheet?.frame(fabricPanel.shown, dtMs);
 
     if (fpsAccum >= 450) {
       const perSecond = (n: number) => ((n * 1000) / fpsAccum).toFixed(0);

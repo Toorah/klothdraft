@@ -15,8 +15,17 @@ export type WiggleKind = keyof typeof WIGGLES;
 
 /** The sideways push on the cloth at a step of the wiggle. It goes around the body and starts and ends gently. */
 export function wigglePush(kind: WiggleKind, step: number): Triple {
+  return pushAt(kind, step, Math.sin((Math.PI * step) / WIGGLE_STEPS));
+}
+
+/** The same push for as long as it is on: it starts gently and doesn't end. */
+export function steadyPush(kind: WiggleKind, step: number): Triple {
+  return pushAt(kind, step, Math.min(1, (2 * step) / WIGGLE_STEPS));
+}
+
+function pushAt(kind: WiggleKind, step: number, strength: number): Triple {
   const { turns, push } = WIGGLES[kind];
-  const now = push * Math.sin((Math.PI * step) / WIGGLE_STEPS);
+  const now = push * strength;
   const angle = (2 * Math.PI * turns * step) / WIGGLE_STEPS;
   return [now * Math.cos(angle), 0, now * Math.sin(angle)];
 }

@@ -8,6 +8,10 @@ input[type="range"] { width: 100%; height: calc(var(--control) * 0.75); margin: 
 .measure-group { padding-top: 12px; border-top: 1px solid var(--border); }
 .measure-group, .measure-hint, .figure-ends { color: var(--muted); font-size: var(--text-s); line-height: 1.4; }
 
+.mannequin-save { display: flex; gap: 8px; }
+.mannequin-save input { flex: 1; min-width: 0; }
+#mannequin-list:empty { display: none; }
+
 /* Fabric manager */
 #fabric-panel-host { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; line-height: 1.4; }
 #fabric-panel-host h3 { margin-top: 8px; font-size: var(--text-m); font-weight: 600; }
@@ -18,7 +22,7 @@ input[type="range"] { width: 100%; height: calc(var(--control) * 0.75); margin: 
 
 .fabric-list { list-style: none; }
 .fabric-row { display: flex; align-items: center; border-bottom: 1px solid var(--border); }
-.fabric-row.worn { background: var(--accent-bg); }
+.fabric-row.picked { background: var(--accent-bg); }
 .fabric-use {
   display: flex;
   align-items: center;
@@ -36,8 +40,7 @@ input[type="range"] { width: 100%; height: calc(var(--control) * 0.75); margin: 
   touch-action: manipulation;
 }
 .fabric-use:hover { background: var(--surface-2); }
-.fabric-row.worn .fabric-use:hover { background: none; }
-.fabric-use:disabled { cursor: default; }
+.fabric-row.picked .fabric-use:hover { background: none; }
 .fabric-chip {
   flex: none;
   width: 36px;
@@ -47,11 +50,19 @@ input[type="range"] { width: 100%; height: calc(var(--control) * 0.75); margin: 
   background-position: center;
   background-size: cover;
 }
+.fabric-list .fabric-chip { width: 56px; height: 56px; }
 .fabric-text { flex: 1; min-width: 0; }
 .fabric-name, .fabric-sub { display: block; }
 .fabric-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .fabric-sub { color: var(--muted); font-size: var(--text-s); }
 .fabric-check { color: var(--accent); }
+
+/* Dialog that puts a fabric on a piece */
+.fabric-choices { width: 760px; max-height: calc(100vh - 48px); grid-template-rows: auto minmax(0, 1fr) auto; }
+.fabric-choices .library-grid { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); }
+.fabric-choices .library-open { width: 100%; }
+.fabric-choices .library-open[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-bg); }
+.fabric-choices .fabric-chip { width: 100%; height: auto; aspect-ratio: 1; }
 
 .fabric-use-row { display: flex; align-items: center; gap: 8px; min-width: 0; overflow-wrap: anywhere; }
 .fabric-use-row:empty { display: none; }

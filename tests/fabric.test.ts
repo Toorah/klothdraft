@@ -3,10 +3,9 @@ import { describe, expect, it } from 'vitest';
 import { DEFAULT_FABRICS, hexToRgb, rgbToHex } from '../src/fabric/presets';
 
 describe('DEFAULT_FABRICS', () => {
-  it('ships eight unique, physically valid presets', () => {
-    expect(DEFAULT_FABRICS).toHaveLength(8);
-    expect(new Set(DEFAULT_FABRICS.map((fabric) => fabric.id)).size).toBe(8);
-    expect(new Set(DEFAULT_FABRICS.map((fabric) => fabric.name)).size).toBe(8);
+  it('ships unique, physically valid presets', () => {
+    expect(new Set(DEFAULT_FABRICS.map((fabric) => fabric.id)).size).toBe(DEFAULT_FABRICS.length);
+    expect(new Set(DEFAULT_FABRICS.map((fabric) => fabric.name)).size).toBe(DEFAULT_FABRICS.length);
 
     for (const fabric of DEFAULT_FABRICS) {
       expect(fabric.id.length).toBeGreaterThan(0);

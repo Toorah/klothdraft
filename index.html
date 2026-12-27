@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- Changed from upstream Atelier 3D: menu bar, 2D and 3D side by side with a side panel; Duplicate piece; Seam colours toggle; snapping and linked mirrored pieces; back icon; reference files; curve tool; inner line tool; sewing marks; choice of design and light or dark; actions menu and shortcut list; link preview tags; build number and list of changes; Edit points switch; message on an upright tablet; share link; import dialog; link between tablet and computer; privacy and cookies; library of patterns; frame rate; text boxes; fabric layout. -->
+<!-- Changed from upstream Atelier 3D: menu bar, 2D and 3D side by side with a side panel; Duplicate piece; Seam colours toggle; snapping and linked mirrored pieces; back icon; reference files; curve tool; inner line tool; sewing marks; choice of design and light or dark; actions menu and shortcut list; link preview tags; build number and list of changes; Edit points switch; message on an upright tablet; share link; import dialog; link between tablet and computer; privacy and cookies; library of patterns; frame rate; text boxes; fabric layout; Setup menu with pages for mannequin and fabrics; fabric browser. -->
 <html lang="en">
 <head>
   <meta charset="utf-8" />
@@ -106,10 +106,10 @@
             <button class="menu-item desktop-only" id="mi-link-tablet">Link a tablet…</button>
             <button class="menu-item tablet-only" id="mi-link-computer">Link to a computer…</button>
             <div class="menu-sep"></div>
-            <button class="menu-item" id="mi-import-svg">Import SVG as pieces…</button>
-            <button class="menu-item" id="mi-import-reference">Import Reference…</button>
+            <button class="menu-item" data-pattern-only id="mi-import-svg">Import SVG as pieces…</button>
+            <button class="menu-item" data-pattern-only id="mi-import-reference">Import Reference…</button>
             <button class="menu-item" id="mi-export-svg">Export SVG</button>
-            <button class="menu-item" id="mi-snapshot">Save picture of 3D view</button>
+            <button class="menu-item" data-pattern-only id="mi-snapshot">Save picture of 3D view</button>
             <div class="menu-sep"></div>
             <button class="menu-item" id="mi-fabric-layout">Lay out on fabric…</button>
             <button class="menu-item" id="mi-print-pdf">Print pattern at full size…</button>
@@ -121,22 +121,22 @@
             <button class="menu-item" data-press="#mi-undo">Undo</button>
             <button class="menu-item" data-press="#mi-redo">Redo</button>
             <div class="menu-sep"></div>
-            <button class="menu-item" id="mi-copy">Copy</button>
-            <button class="menu-item" id="mi-paste" disabled>Paste</button>
+            <button class="menu-item" data-pattern-only id="mi-copy">Copy</button>
+            <button class="menu-item" data-pattern-only id="mi-paste" disabled>Paste</button>
             <div class="menu-sep"></div>
-            <button class="menu-item menu-toggle" data-press="#btn-points" aria-pressed="false">Edit points<svg class="check"><use href="#i-check" /></svg></button>
-            <button class="menu-item menu-toggle" data-press="#btn-symmetry" aria-pressed="false">Symmetry<svg class="check"><use href="#i-check" /></svg></button>
-            <button class="menu-item menu-toggle" data-press="#btn-mirror-pair" aria-pressed="false">Mirror pair<svg class="check"><use href="#i-check" /></svg></button>
-            <button class="menu-item menu-toggle" data-press="#btn-snap" aria-pressed="false">Snap<svg class="check"><use href="#i-check" /></svg></button>
+            <button class="menu-item menu-toggle" data-pattern-only data-press="#btn-points" aria-pressed="false">Edit points<svg class="check"><use href="#i-check" /></svg></button>
+            <button class="menu-item menu-toggle" data-pattern-only data-press="#btn-symmetry" aria-pressed="false">Symmetry<svg class="check"><use href="#i-check" /></svg></button>
+            <button class="menu-item menu-toggle" data-pattern-only data-press="#btn-mirror-pair" aria-pressed="false">Mirror pair<svg class="check"><use href="#i-check" /></svg></button>
+            <button class="menu-item menu-toggle" data-pattern-only data-press="#btn-snap" aria-pressed="false">Snap<svg class="check"><use href="#i-check" /></svg></button>
             <div class="menu-sep"></div>
             <button class="menu-item" id="mi-preferences">Preferences…</button>
           </div>
         </div>
-        <div class="dropdown">
+        <div class="dropdown" data-pattern-only>
           <button class="btn quiet menu-trigger" aria-expanded="false">Piece</button>
           <div class="dropdown-menu" id="piece-menu"></div>
         </div>
-        <div class="dropdown">
+        <div class="dropdown" data-pattern-only>
           <button class="btn quiet menu-trigger" aria-expanded="false">Garment</button>
           <div class="dropdown-menu">
             <button class="menu-item menu-toggle" data-press="#btn-sim-toggle" aria-pressed="false">Simulate<svg class="check"><use href="#i-check" /></svg></button>
@@ -176,6 +176,13 @@
           </div>
         </div>
         <div class="dropdown">
+          <button class="btn quiet menu-trigger" aria-expanded="false">Setup</button>
+          <div class="dropdown-menu">
+            <button class="menu-item menu-toggle" id="mi-page-mannequin" data-setup="mannequin" aria-pressed="false">Mannequin<svg class="check"><use href="#i-check" /></svg></button>
+            <button class="menu-item menu-toggle" id="mi-page-fabrics" data-setup="fabrics" aria-pressed="false">Fabrics<svg class="check"><use href="#i-check" /></svg></button>
+          </div>
+        </div>
+        <div class="dropdown" data-pattern-only>
           <button class="btn quiet menu-trigger" aria-expanded="false">View</button>
           <div class="dropdown-menu">
             <button class="menu-item menu-toggle" data-fullscreen="2d" aria-pressed="false">2D fullscreen<svg class="check"><use href="#i-check" /></svg></button>
@@ -200,7 +207,7 @@
             <button class="menu-item menu-toggle active" id="btn-show-garment" aria-pressed="true">Show garment<svg class="check"><use href="#i-check" /></svg></button>
             <button class="menu-item menu-toggle active" id="btn-seam-colors" aria-pressed="true">Seam colours<svg class="check"><use href="#i-check" /></svg></button>
             <button class="menu-item menu-toggle" id="btn-heatmap" aria-pressed="false">Tight and loose areas<svg class="check"><use href="#i-check" /></svg></button>
-            <button class="menu-item menu-toggle" id="btn-turntable" aria-pressed="false">Turn slowly<svg class="check"><use href="#i-check" /></svg></button>
+            <button class="menu-item menu-toggle" id="btn-turntable" aria-pressed="false">Turntable<svg class="check"><use href="#i-check" /></svg></button>
             <button class="menu-item menu-toggle" id="btn-fps" title="Frames per second of the 3D view" aria-pressed="false">Show FPS<svg class="check"><use href="#i-check" /></svg></button>
             <div class="menu-field">
               <label for="scene-select">Background</label>
@@ -233,7 +240,7 @@
         <button class="btn toggle touch-only" id="btn-finger" aria-label="Finger editing" aria-pressed="false" title="Let a finger draw and edit like the pen. Two fingers always move and zoom."><svg class="when-off"><use href="#i-pen" /></svg><span class="when-off">Pen editing</span><svg class="when-on"><use href="#i-finger" /></svg><span class="when-on">Finger editing</span></button>
         <button class="btn icon tablet-only" id="mi-undo" aria-label="Undo" title="Undo"><svg><use href="#i-undo" /></svg></button>
         <button class="btn icon tablet-only" id="mi-redo" aria-label="Redo" title="Redo"><svg><use href="#i-redo" /></svg></button>
-        <button class="btn toggle" id="btn-panel" aria-pressed="false" title="Show or hide the side panel">Panel</button>
+        <button class="btn toggle" data-pattern-only id="btn-panel" aria-pressed="false" title="Show or hide the side panel">Panel</button>
       </div>
 
       <input id="svg-file-input" type="file" accept=".svg,image/svg+xml" hidden />
@@ -242,7 +249,7 @@
     </header>
 
     <main class="workspace" id="workspace">
-      <div class="tool-rail" id="tool-rail">
+      <div class="tool-rail" id="tool-rail" data-pattern-only>
         <div id="tool-group">
           <button class="btn quiet tool" data-tool="select" title="Select and edit"><svg><use href="#i-select" /></svg>Select</button>
           <button class="btn quiet tool" data-tool="draw" title="Draw a new piece"><svg><use href="#i-draw" /></svg>Draw</button>
@@ -293,7 +300,7 @@
       </div>
 
       <section class="pane pane-3d" aria-label="3D view">
-        <div class="pane-toolbar">
+        <div class="pane-toolbar" data-pattern-only>
           <button id="btn-sim-toggle" class="btn toggle labelled" aria-label="Simulate" aria-pressed="false" title="Simulate"><svg class="when-off"><use href="#i-play" /></svg><svg class="when-on"><use href="#i-pause" /></svg><span>Simulate</span></button>
           <button id="btn-sim-arrange" class="btn labelled" aria-label="Reset" title="Reset: stop and put the pieces back around the body"><svg><use href="#i-reset" /></svg><span>Reset</span></button>
           <button id="btn-grab3d" class="btn toggle labelled" aria-label="Pull cloth" aria-pressed="false" title="Pull cloth: drag the garment on the body"><svg><use href="#i-pull" /></svg><span>Pull cloth</span></button>
@@ -307,7 +314,7 @@
             <button class="btn" data-view="side">Side</button>
             <button class="btn" data-view="back">Back</button>
           </div>
-          <figure class="fit-legend" id="fit-legend" aria-label="Tight and loose areas" hidden>
+          <figure data-pattern-only class="fit-legend" id="fit-legend" aria-label="Tight and loose areas" hidden>
             <div class="fit-legend-bar"></div>
             <figcaption>
               <span><b>Loose</b>6 cm or more off the body</span>
@@ -315,12 +322,12 @@
               <span><b>Tight</b>stretched 10% or more</span>
             </figcaption>
           </figure>
-          <div class="notice wiggle-notice" id="wiggle-notice" hidden>
+          <div data-pattern-only class="notice wiggle-notice" id="wiggle-notice" hidden>
             <label for="wiggle-progress">Wiggling the fabric</label>
             <progress id="wiggle-progress"></progress>
             <button class="btn" id="wiggle-stop">Stop</button>
           </div>
-          <div class="wind-controls" id="wind-controls" role="group" aria-label="Wind" hidden>
+          <div data-pattern-only class="wind-controls" id="wind-controls" role="group" aria-label="Wind" hidden>
             <div class="wind-row"><b>Wind</b><button class="btn icon quiet" id="wind-close" aria-label="Turn wind off" title="Turn wind off"><svg><use href="#i-close" /></svg></button></div>
             <div class="wind-strengths" role="group" aria-label="Strength">
               <button class="btn toggle" data-wind="light" aria-pressed="false">Light</button>
@@ -335,12 +342,10 @@
         </div>
       </section>
 
-      <aside class="pane side-panel" aria-label="Panel">
+      <aside class="pane side-panel" data-pattern-only aria-label="Panel">
         <div class="panel-tabs" role="tablist" aria-label="Panel">
           <button role="tab" id="tab-details" aria-controls="page-details">Details</button>
           <button role="tab" id="tab-layers" aria-controls="page-layers">Layers</button>
-          <button role="tab" id="tab-fabrics" aria-controls="page-fabrics">Fabrics</button>
-          <button role="tab" id="tab-mannequin" aria-controls="page-mannequin">Mannequin</button>
         </div>
         <div class="panel-page" id="page-details" role="tabpanel" aria-labelledby="tab-details"></div>
         <div class="panel-page" id="page-layers" role="tabpanel" aria-labelledby="tab-layers">
@@ -354,27 +359,51 @@
           <p class="details-note">A layer goes over the ones below it, on the body and in the pattern.</p>
           <ul class="layer-list"></ul>
         </div>
-        <div class="panel-page" id="page-fabrics" role="tabpanel" aria-labelledby="tab-fabrics">
-          <div id="fabric-panel-host"></div>
+      </aside>
+
+      <section class="pane pane-fabric" id="pane-fabric" aria-label="Sheet of fabric" hidden>
+        <div class="pane-toolbar">
+          <button class="btn" id="btn-sheet-reset" title="Reset: hang the sheet up again">Reset</button>
+          <button class="btn toggle" data-sheet="pull" aria-pressed="false" title="Pull: drag the fabric">Pull</button>
+          <button class="btn toggle" data-sheet="rotateLight" aria-pressed="false">Rotate light</button>
+          <button class="btn toggle" data-sheet="wind" aria-pressed="false">Wind</button>
+          <button class="btn toggle" data-sheet="wiggle" aria-pressed="false">Wiggle</button>
         </div>
-        <div class="panel-page" id="page-mannequin" role="tabpanel" aria-labelledby="tab-mannequin">
-          <div class="field">
-            <label for="avatar-select">Body</label>
-            <select id="avatar-select">
-              <option value="female" selected>Female</option>
-              <option value="male">Male</option>
-            </select>
+        <div class="pane-body" id="fabric-sheet">
+          <div class="zoom-controls" role="group" aria-label="Zoom">
+            <button class="btn icon" id="btn-sheet-closer" aria-label="Zoom in" title="Zoom in"><svg><use href="#i-plus" /></svg></button>
+            <button class="btn icon" id="btn-sheet-farther" aria-label="Zoom out" title="Zoom out"><svg><use href="#i-minus" /></svg></button>
           </div>
-          <div id="avatar-panel-host"></div>
-          <div class="field">
-            <label for="figure-select">Surface</label>
-            <select id="figure-select">
-              <option value="bisque" selected>Warm bisque</option>
-              <option value="porcelain">Porcelain</option>
-              <option value="linen-form">Linen</option>
-              <option value="warm-skin">Warm skin</option>
-            </select>
-          </div>
+        </div>
+      </section>
+      <aside class="setup-panel" id="setup-fabrics" aria-labelledby="setup-fabrics-title" hidden>
+        <div class="setup-head"><h2 id="setup-fabrics-title">Fabrics</h2><button class="btn" data-setup-close><svg><use href="#i-back" /></svg>Back to pattern</button></div>
+        <div id="fabric-panel-host"></div>
+      </aside>
+      <aside class="setup-panel" id="setup-mannequin" aria-labelledby="setup-mannequin-title" hidden>
+        <div class="setup-head"><h2 id="setup-mannequin-title">Mannequin</h2><button class="btn" data-setup-close><svg><use href="#i-back" /></svg>Back to pattern</button></div>
+        <ul class="fabric-list" id="mannequin-list" aria-label="Saved mannequins"></ul>
+        <form class="mannequin-save" id="mannequin-form">
+          <input id="mannequin-name" type="text" maxlength="60" required autocomplete="off" aria-label="Name of this mannequin" placeholder="Name of this mannequin" />
+          <button class="btn" id="btn-save-mannequin">Save</button>
+        </form>
+        <p class="measure-hint">Saved in this browser only. Loading one copies its sizes into the open pattern, which does not follow later changes.</p>
+        <div class="field">
+          <label for="avatar-select">Body</label>
+          <select id="avatar-select">
+            <option value="female" selected>Female</option>
+            <option value="male">Male</option>
+          </select>
+        </div>
+        <div id="avatar-panel-host"></div>
+        <div class="field">
+          <label for="figure-select">Surface</label>
+          <select id="figure-select">
+            <option value="bisque" selected>Warm bisque</option>
+            <option value="porcelain">Porcelain</option>
+            <option value="linen-form">Linen</option>
+            <option value="warm-skin">Warm skin</option>
+          </select>
         </div>
       </aside>
     </main>
@@ -470,6 +499,17 @@
         <div class="library-grid" id="library-own"></div>
         <p class="modal-note" id="library-note"></p>
       </div>
+    </div>
+  </div>
+
+  <div id="fabric-modal" class="modal-backdrop" hidden>
+    <div class="modal-card fabric-choices" role="dialog" aria-modal="true" aria-labelledby="fabric-modal-title">
+      <div class="modal-header">
+        <span id="fabric-modal-title"></span>
+        <button id="btn-fabric-close" class="btn quiet icon" aria-label="Close"><svg><use href="#i-close" /></svg></button>
+      </div>
+      <div class="library-list" id="fabric-choices" tabindex="0"></div>
+      <div class="modal-footer"><button class="btn" id="btn-fabrics-page">Open Fabrics page</button></div>
     </div>
   </div>
 
@@ -657,14 +697,16 @@
         <ul>
           <li>Your open patterns, including body measurements</li>
           <li>Patterns you saved to the library, including their body measurements, reference files and a picture</li>
+          <li>Mannequins you saved, with the names you gave them and their body measurements</li>
           <li>Fabrics you added, with their photos</li>
           <li>Reference files you imported</li>
           <li>Your settings, such as design, layout, finger editing and which marks are shown</li>
           <li>While devices are linked, what they need to link again after a reload. This goes when you close the window.</li>
         </ul>
-        <p>The rest has no expiry date. An open pattern is removed when you close its tab, and its reference file the next time the app starts. A pattern in the library stays until you delete it there. To remove everything, delete the data for this site in your browser’s settings. That also deletes your open patterns and your library, so use Save project first. Your browser may delete the data too, for example when storage runs low.</p>
+        <p>The rest has no expiry date. An open pattern is removed when you close its tab, and its reference file the next time the app starts. A pattern in the library and a saved mannequin stay until you delete them there. To remove everything, delete the data for this site in your browser’s settings. That also deletes your open patterns, your library and your saved mannequins, so use Save project first. It saves the measurements of that pattern, not the list of mannequins. Your browser may delete the data too, for example when storage runs low.</p>
 
         <h3>When you send something</h3>
+        <p>The list of saved mannequins, with its names, is never sent and is not part of any file. A pattern only holds a copy of the measurements it uses.</p>
         <ul>
           <li><b>Share link:</b> the pattern, with its text boxes, is in the link itself. Anyone who gets the link can open it, including the service you send it through. Body measurements, references and fabric photos are left out.</li>
           <li><b>Saved projects:</b> the file holds everything in the pattern, including body measurements and the reference file.</li>
@@ -684,7 +726,7 @@
         <p><b>You can object to the use of your personal data at any time.</b></p>
         <p>You can complain to me at the address above, and to the <a href="https://ico.org.uk/make-a-complaint/" target="_blank" rel="noreferrer">Information Commission (ICO)</a>, which oversees data protection in the UK.</p>
       </div>
-      <p class="modal-note">Last changed on 26 December 2026</p>
+      <p class="modal-note">Last changed on 27 December 2026</p>
     </div>
   </div>
 

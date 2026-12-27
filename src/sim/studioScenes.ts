@@ -1,4 +1,4 @@
-// Changed from upstream Atelier 3D: daylight scene with dark surroundings, for dark designs.
+// Changed from upstream Atelier 3D: daylight scene with dark surroundings, for dark designs; the lights can go round the scene.
 // Atelier 3D — Studio Scenes & Figure Finishes
 //
 // Curated photographic studio presets for the WebGPU viewport. Every scene is
@@ -385,16 +385,21 @@ function writeVec3(out: Float32Array, offset: number, value: Vec3Tuple): void {
  *   [56..59] floor_color.rgb, floor_roughness
  *   [60..63] figure.roughness, figure.subsurface, figure.clearcoat, 0
  */
+/** `lightTurn` takes all lights round the vertical axis (radians). */
 export function packStudioUniforms(
   sceneId: StudioSceneId,
   finishId: FigureFinishId,
   floorY: number,
+  lightTurn = 0,
 ): Float32Array {
+  const sin = Math.sin(lightTurn);
+  const cos = Math.cos(lightTurn);
+  const turned = ([x, y, z]: Vec3Tuple): Vec3Tuple => [x * cos + z * sin, y, z * cos - x * sin];
   const scene = STUDIO_SCENES[sceneId];
   const finish = FIGURE_FINISHES[finishId];
   const out = new Float32Array(64);
 
-  const shadowMatrix = buildDirectionalShadowMatrix(scene.key.direction, floorY);
+  const shadowMatrix = buildDirectionalShadowMatrix(turned(scene.key.direction), floorY);
   out.set(shadowMatrix, 0);
 
   writeVec3(out, 16, scene.backgroundTop);
@@ -403,15 +408,15 @@ export function packStudioUniforms(
   writeVec3(out, 20, scene.backgroundBottom);
   out[23] = floorY;
 
-  writeVec3(out, 24, scene.key.direction);
+  writeVec3(out, 24, turned(scene.key.direction));
   out[27] = scene.shadowStrength;
 
   writeVec3(out, 28, scene.key.color);
 
-  writeVec3(out, 32, scene.fill.direction);
+  writeVec3(out, 32, turned(scene.fill.direction));
   writeVec3(out, 36, scene.fill.color);
 
-  writeVec3(out, 40, scene.rim.direction);
+  writeVec3(out, 40, turned(scene.rim.direction));
   writeVec3(out, 44, scene.rim.color);
 
   writeVec3(out, 48, scene.hemisphereSky);

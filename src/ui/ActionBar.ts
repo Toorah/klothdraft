@@ -16,7 +16,7 @@ export interface ActionBarCallbacks {
   onRename(panelId: string, name: string): void;
   /** Put the cursor in the name field of the Details tab. */
   onAskName(): void;
-  /** Open the list of fabrics. */
+  /** Let the user choose a fabric for the piece. */
   onChooseFabric(): void;
   /** Run an action that needs the 2D view, and show that view first if it is hidden. */
   onNeedCanvas(run: () => void): void;

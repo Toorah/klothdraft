@@ -196,12 +196,19 @@ kbd { color: var(--muted); font: inherit; white-space: nowrap; }
 .tool-rail { grid-area: tools; }
 .pane-2d { grid-area: two; }
 .pane-3d { container-type: inline-size; grid-area: three; border-left: 1px solid var(--border); }
-.side-panel { grid-area: panel; }
+.side-panel, .setup-panel { grid-area: panel; }
+.pane-fabric { grid-area: three; }
 .action-bar { grid-area: bar; }
 [data-full="2d"] > .pane-3d,
 [data-full="3d"] > :is(.tool-rail, .pane-2d, .action-bar),
 .workspace:not(.panel-open) > .side-panel { display: none; }
 [data-full="3d"] > .pane-3d { border-left: 0; }
+/* A page of the Setup menu takes the place of the pattern and all that belongs to it. */
+.workspace:not([data-page=""]) { grid-template-columns: 0 0 minmax(0, 1fr) auto; }
+.workspace:not([data-page=""]) :is([data-pattern-only], .pane-2d, .action-bar),
+.workspace[data-page="fabrics"] > .pane-3d { display: none !important; }
+.workspace[data-page="mannequin"] > .pane-3d { display: flex; border-left: 0; }
+[data-pattern-only][inert] { opacity: 0.45; }
 .pane { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 .pane-body { position: relative; flex: 1; min-height: 0; overflow: hidden; }
 
@@ -309,7 +316,9 @@ kbd { color: var(--muted); font: inherit; white-space: nowrap; }
 .pane-status.fps { top: auto; right: auto; bottom: 12px; font-variant-numeric: tabular-nums; }
 
 /* Side panel */
-.side-panel { width: 340px; border-left: 1px solid var(--border); background: var(--surface); }
+.side-panel, .setup-panel { width: 340px; border-left: 1px solid var(--border); background: var(--surface); }
+.setup-panel { display: flex; flex-direction: column; gap: 16px; min-height: 0; padding: 0 16px 16px; overflow-y: auto; }
+.setup-head { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 0 -16px; padding: 8px 16px; background: var(--surface); border-bottom: 1px solid var(--border); }
 .panel-tabs { display: flex; flex: none; }
 .panel-tabs button {
   flex: auto; /* wider for longer names */
@@ -341,6 +350,9 @@ kbd { color: var(--muted); font: inherit; white-space: nowrap; }
 #page-details .choices .menu-item { width: auto; margin: 0; border: 1px solid transparent; }
 #page-details .choices .active { border-color: var(--accent); background: var(--accent-bg); }
 
+#fabric-sheet canvas { display: block; width: 100%; height: 100%; cursor: grab; touch-action: none; }
+#fabric-sheet canvas:active { cursor: grabbing; }
+#fabric-sheet .zoom-controls { top: 12px; }
 #viewport-3d {
   width: 100%;
   height: 100%;
@@ -543,12 +555,11 @@ kbd { color: var(--muted); font: inherit; white-space: nowrap; }
   .action-bar, .pane-toolbar { padding-block: 4px; }
   .action-bar { height: calc(var(--control) + 9px); }
   .action-items { margin-block: -4px; padding-block: 4px; }
-  .side-panel { width: 290px; }
+  .side-panel, .setup-panel { width: 290px; }
   .panel-page { gap: 12px; padding: 12px; }
-  .fabric-list .fabric-chip { width: 20px; height: 20px; border-radius: 4px; }
+  .fabric-list .fabric-chip { width: 44px; height: 44px; }
   .fabric-list .fabric-use { min-height: 32px; padding-block: 2px; }
   .fabric-list .fabric-check { display: none; } /* the row is highlighted */
-  .fabric-list .fabric-text { display: flex; align-items: center; justify-content: space-between; gap: 8px; white-space: nowrap; }
 }
 
 /* Narrow window: the tabs and the side panel get a row of their own. */
@@ -560,6 +571,6 @@ kbd { color: var(--muted); font: inherit; white-space: nowrap; }
     .tabbar { order: 1; flex: 0 0 100%; margin-left: 0; border-left: 0; border-top: 1px solid var(--border); }
     .tab { min-height: var(--control); }
     .workspace { grid-template-areas: "tools two three three" "tools bar three three" "panel panel panel panel"; grid-template-rows: minmax(0, 1fr) auto auto; }
-    .side-panel { width: auto; height: 40vh; border-left: 0; border-top: 1px solid var(--border); }
+    .side-panel, .setup-panel { width: auto; height: 40vh; border-left: 0; border-top: 1px solid var(--border); }
   }
 }

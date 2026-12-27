@@ -1,4 +1,5 @@
-// Changed from upstream Atelier 3D: rewritten as a fabric manager with a list view and an edit view.
+// Changed from upstream Atelier 3D: rewritten as a fabric manager with a list view and an edit view; pictures of the fabrics.
+// It is the panel of the Fabrics page, where FabricSheet shows the fabric picked here.
 import type { FabricPreset } from '../types';
 import { hexToRgb, isBuiltInFabric, rgbToHex } from '../fabric/presets';
 
@@ -11,6 +12,26 @@ export interface FabricPanelCallbacks {
   onEdit(fabric: FabricPreset, physical: boolean): void;
   onDelete(fabric: FabricPreset): void;
   onError(message: string): void;
+}
+
+/** A picture of a fabric as a data URL, or undefined while there is none; see FabricPictures. */
+export type PictureOf = (fabric: FabricPreset) => string | undefined;
+
+/** Headings of the built-in fabrics. */
+const GROUPS: ReadonlyArray<[FabricPreset['category'], string]> = [
+  ['sheer', 'Light and sheer'],
+  ['woven', 'Woven'],
+  ['knit', 'Knits'],
+  ['heavy', 'Heavy'],
+];
+
+/** All fabrics under their headings. */
+export function groupFabrics(fabrics: FabricPreset[]): Array<[string, FabricPreset[]]> {
+  const groups: Array<[string, FabricPreset[]]> = [['Your fabrics', fabrics.filter((f) => !isBuiltInFabric(f.id))]];
+  for (const [category, heading] of GROUPS) {
+    groups.push([heading, fabrics.filter((f) => isBuiltInFabric(f.id) && f.category === category)]);
+  }
+  return groups.filter(([, members]) => members.length > 0);
 }
 
 const WEIGHT_MIN = 20;
@@ -74,16 +95,18 @@ const FEEL: readonly FeelSpec[] = [
 
 const HTML_ESCAPES: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
 
-function escapeHtml(value: string): string {
+export function escapeHtml(value: string): string {
   return value.replace(/[&<>"']/g, (character) => HTML_ESCAPES[character] ?? character);
 }
 
-function weightOf(fabric: FabricPreset): number {
+export function weightOf(fabric: FabricPreset): number {
   return Math.round(fabric.density * 1000);
 }
 
-function chipStyle(fabric: FabricPreset): string {
-  const photo = fabric.textureUrl ? `;background-image:url("${encodeURI(fabric.textureUrl)}")` : '';
+/** Its photo, or else its picture in 3D, on its colour. */
+export function chipStyle(fabric: FabricPreset, picture?: string): string {
+  const url = fabric.textureUrl ?? picture;
+  const photo = url ? `;background-image:url("${encodeURI(url)}")` : '';
   return `background-color:${rgbToHex(fabric.color)}${photo}`;
 }
 
@@ -106,8 +129,12 @@ export class FabricPanel {
   private pieceCount = 0;
   /** The fabric open in the edit view, or null for the list. */
   private openId: string | null = null;
+  /** The fabric on the sheet: the open one, or the one picked in the list. */
+  private shownId = '';
   private listScroll = 0;
   private shownHtml = '';
+  /** Missing until the 3D view has started, and where there is none. */
+  private pictureOf: PictureOf = () => undefined;
 
   constructor(
     private readonly container: HTMLElement,
@@ -129,6 +156,21 @@ export class FabricPanel {
     else this.renderList();
   }
 
+  setPictures(pictureOf: PictureOf): void {
+    this.pictureOf = pictureOf;
+    this.renderList();
+  }
+
+  /** New pictures are there, they have to be made again for another light, or the page was opened. */
+  picturesReady(): void {
+    if (!this.openId) this.renderList();
+  }
+
+  /** The fabric that the sheet is made of: until one is picked, one that is used on the garment. */
+  get shown(): FabricPreset {
+    return this.fabrics.find((f) => f.id === this.shownId) ?? this.fabrics.find((f) => this.worn.has(f.id)) ?? this.fabrics[0]!;
+  }
+
   private openFabric(): FabricPreset | undefined {
     return this.fabrics.find((f) => f.id === this.openId);
   }
@@ -140,12 +182,13 @@ export class FabricPanel {
 
   /** Switch between the list (null) and the edit view, keeping keyboard focus and the list's scroll position. */
   private show(id: string | null): void {
-    const scroller = this.container.closest<HTMLElement>('.panel-page');
+    const scroller = this.container.closest<HTMLElement>('.setup-panel');
     const previous = this.openId;
     if (!previous && scroller) this.listScroll = scroller.scrollTop;
     this.openId = id;
     const fabric = this.openFabric();
     if (fabric) {
+      this.shownId = fabric.id;
       this.shownHtml = '';
       this.container.innerHTML = this.editMarkup(fabric);
       this.syncUseRow();
@@ -159,18 +202,14 @@ export class FabricPanel {
   }
 
   private renderList(): void {
-    const own = this.fabrics.filter((f) => !isBuiltInFabric(f.id));
-    const builtIn = this.fabrics.filter((f) => isBuiltInFabric(f.id));
-    const target = this.targetText();
+    if (this.container.closest('[hidden]')) return; // opening the page does it, so no pictures are made for nothing
     const html = `
       <div class="fabric-head">
-        <p class="fabric-hint">${
-          target ? `Tap one to use it on <strong>${escapeHtml(target)}</strong>.` : 'There are no pieces to put a fabric on yet.'
-        }</p>
-        <button type="button" class="btn" data-action="new" aria-label="New fabric"><svg><use href="#i-plus" /></svg>New</button>
+        <button type="button" class="btn" data-action="new" aria-label="New fabric"><svg><use href="#i-plus" /></svg>New fabric</button>
       </div>
-      ${own.length > 0 ? `<h3>Your fabrics</h3><ul class="fabric-list">${own.map((f) => this.rowMarkup(f)).join('')}</ul><h3>Built in</h3>` : ''}
-      <ul class="fabric-list">${builtIn.map((f) => this.rowMarkup(f)).join('')}</ul>`;
+      ${groupFabrics(this.fabrics)
+        .map(([heading, members]) => `<h3>${heading}</h3><ul class="fabric-list">${members.map((f) => this.rowMarkup(f)).join('')}</ul>`)
+        .join('')}`;
     if (html === this.shownHtml) return;
 
     const focused = document.activeElement instanceof HTMLElement && this.container.contains(document.activeElement)
@@ -187,14 +226,13 @@ export class FabricPanel {
   }
 
   private rowMarkup(fabric: FabricPreset): string {
-    const worn = this.worn.has(fabric.id);
+    const shown = fabric === this.shown;
     const name = escapeHtml(fabric.name);
     const verb = isBuiltInFabric(fabric.id) ? 'View' : 'Edit';
-    return `<li class="fabric-row${worn ? ' worn' : ''}" data-id="${escapeHtml(fabric.id)}">
-      <button type="button" class="fabric-use" data-action="use" aria-pressed="${worn}"${this.pieceCount === 0 ? ' disabled' : ''}>
-        <span class="fabric-chip" style="${escapeHtml(chipStyle(fabric))}"></span>
+    return `<li class="fabric-row${shown ? ' picked' : ''}" data-id="${escapeHtml(fabric.id)}">
+      <button type="button" class="fabric-use" data-action="pick" aria-pressed="${shown}">
+        <span class="fabric-chip" style="${escapeHtml(chipStyle(fabric, this.pictureOf(fabric)))}"></span>
         <span class="fabric-text"><span class="fabric-name">${name}</span><span class="fabric-sub">${weightOf(fabric)} g/m²</span></span>
-        ${worn ? '<svg class="fabric-check"><use href="#i-check" /></svg>' : ''}
       </button>
       <button type="button" class="btn quiet" data-action="open" aria-label="${verb}: ${name}">${verb}</button>
     </li>`;
@@ -220,7 +258,7 @@ export class FabricPanel {
       ${
         builtIn
           ? `<p class="fabric-hint">${escapeHtml(fabric.description)}</p>
-             <p class="fabric-hint">Built-in fabrics stay as they are. Make a copy to change the colour or feel.</p>
+             <p class="fabric-hint">Built-in fabrics stay as they are. Make a copy to change the colour or feel. Their weight, stretch and stiffness are estimates, not measurements.</p>
              <button type="button" class="btn primary" data-action="copy">Copy and edit</button>`
           : ''
       }
@@ -295,6 +333,10 @@ export class FabricPanel {
         break;
       case 'open':
         if (fabric) this.show(fabric.id);
+        break;
+      case 'pick':
+        if (fabric) this.shownId = fabric.id;
+        this.renderList();
         break;
       case 'use':
         if (fabric) this.callbacks.onUse(fabric.id);
