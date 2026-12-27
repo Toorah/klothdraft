@@ -4,6 +4,7 @@ export const CHANGES: ReadonlyArray<{ date: string; items: readonly string[] }> 
   {
     date: '2026-12-27',
     items: [
+      'Phones, and tablets held upright, have a layout of their own: one view at a time with a small switch for 2D and 3D, tools at the bottom, and a panel that comes up from below. While a finger places or moves a point, a magnifier shows the spot under it.',
       'New menu Setup with a full page for the mannequin and one for fabrics. They replace the Mannequin and Fabrics tabs of the side panel. Back to pattern, or Esc, closes a page.',
       'The Fabrics page shows a fabric as a large sheet that hangs from two corners and falls over a stone. Turn it, zoom in, or pull it, and switch on Wind or Wiggle to see how it moves.',
       'Choosing a fabric for a piece opens a window with pictures of all fabrics. There are 12 more of them, sorted into groups.',

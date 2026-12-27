@@ -63,7 +63,7 @@ import { drawMarkHandles, drawMarks, markHandles, MARKS_OF, type MarkHandle, typ
 import { MAX_TEXT_LENGTH, TEXT_SIZES } from '../project/storage';
 import { TextBoxes } from './textBoxes';
 import { sheetKey, SheetLayer } from './SheetLayer';
-import { isLightTheme, themeValue, themeFont } from './theme';
+import { isLightTheme, isUpright, themeValue, themeFont } from './theme';
 import { TouchPinch, type ClientPoint } from './touchPinch';
 
 export type EditorTool = 'select' | 'draw' | 'line' | 'seam' | 'button' | 'knot' | 'pin' | 'text' | 'curve' | 'sheet';
@@ -881,6 +881,20 @@ export class PatternEditor2D {
     this.panX = left + availableWidth / 2 - centerX * this.scale;
     this.panY = top + availableHeight / 2 + centerY * this.scale;
     this.userAdjustedView = false;
+    this.requestRender();
+  }
+
+  /** After the view got smaller: moves the selected piece back into it. */
+  public keepSelectedInView(): void {
+    const panel = this.getSelectedPanel();
+    this.handleResize();
+    if (!panel || !this.userAdjustedView) return;
+    const points = panel.points.map((p) => this.screenOfPoint(panel, p));
+    const middle = (values: number[]) => (Math.min(...values) + Math.max(...values)) / 2;
+    const x = middle(points.map((p) => p.x));
+    const y = middle(points.map((p) => p.y));
+    this.panX += clamp(x, RULER_LEFT + 60, this.cssWidth - 60) - x;
+    this.panY += clamp(y, RULER_TOP + 60, this.cssHeight - 60) - y;
     this.requestRender();
   }
 
@@ -2047,7 +2061,36 @@ export class PatternEditor2D {
     this.drawSnap(ctx);
     this.drawRulers(ctx, width, height);
     this.drawHud(ctx, width, height);
+    this.drawLoupe(ctx);
     this.callbacks.onContext(this.context());
+  }
+
+  /** On an upright phone or tablet: what is under a finger that places or moves a point, twice as large and beside it. */
+  private drawLoupe(ctx: CanvasRenderingContext2D): void {
+    const at = this.pointerScreen;
+    const { kind } = this.drag;
+    const placing = kind === 'tap' && this.tool !== 'pin' && this.tool !== 'text';
+    if (!at || this.pointerType !== 'touch' || !isUpright()) return;
+    if (!placing && kind !== 'vertex' && kind !== 'handle' && kind !== 'inner' && kind !== 'sample' && kind !== 'line') return;
+    const r = 66;
+    const x = RULER_LEFT + 22 + r;
+    const top = RULER_TOP + 20 + r;
+    // Away from the finger: in the lower corner while it is near the upper one.
+    const y = Math.hypot(at.x - x, at.y - top) < r + 50 ? this.cssHeight - 20 - r : top;
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(x, y, r, 0, Math.PI * 2);
+    ctx.fillStyle = themeValue('draft-bg');
+    ctx.fill();
+    ctx.save();
+    ctx.clip();
+    const { dpr } = this;
+    ctx.drawImage(this.canvas, (at.x - r / 2) * dpr, (at.y - r / 2) * dpr, r * dpr, r * dpr, x - r, y - r, r * 2, r * 2);
+    ctx.restore();
+    ctx.lineWidth = 2;
+    ctx.strokeStyle = themeValue('text');
+    ctx.stroke();
+    ctx.restore();
   }
 
   private gridSteps(): { major: number; minor: number } {

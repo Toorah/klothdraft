@@ -13,7 +13,7 @@ Klothdraft is free and open source. There is nothing to install and no account. 
 ## What you need
 
 - **A browser with WebGPU** for the 3D view: a current version of Chrome or Edge, or Safari 26 or later. In other browsers, drafting still works.
-- **A computer or a tablet.** Tablets get larger buttons and are held sideways. A pen is supported.
+- **A computer or a tablet.** Tablets get larger buttons. Held upright, they show one view at a time, and so do phones. A pen is supported.
 
 > [!IMPORTANT]
 > The 3D fit has not been compared with real garments yet. Sew a test garment before you cut good fabric.
