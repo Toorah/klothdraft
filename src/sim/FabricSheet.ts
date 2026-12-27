@@ -1,6 +1,7 @@
 // The large view on the Fabrics page: a sheet of the fabric that falls over a stone, simulated like a garment.
 // It can be turned, zoomed and pulled, and wind or a steady wiggle keep it moving. It is drawn by the 3D view, in the same light.
 import { clothLook } from '../fabric/surface';
+import type { Triple } from '../pattern/placement';
 import type { FabricPreset } from '../types';
 import { TouchPinch } from '../ui/touchPinch';
 import { bakeSdf } from './bodySdf';
@@ -17,6 +18,8 @@ const STEPS_PER_SECOND = 140;
 const ROUNDS = 12;
 /** As many as the real speed needs on a screen that shows 60 pictures a second. */
 const MOST_STEPS = 3;
+/** Making a sheet holds the graphics device up for a moment (ms), which says nothing about its speed. */
+const MAKING = 1500;
 /** With so many pictures still on their way, the device is too slow. */
 const MOST_WAITING = 3;
 /** After so many pictures in time, it tries one step more again. */
@@ -25,6 +28,8 @@ const IN_TIME = 60;
 const SETTLING_STEPS = 10 * STEPS_PER_SECOND;
 /** From behind, so that it lifts the cloth off the stone. */
 const WIND_FROM = 160;
+/** Part of the light wind for garments, which would blow a loose sheet of chiffon off the stone. */
+const WIND_PART = 0.8;
 /** While a slider moves, the sheet waits this long (ms) before it falls again. */
 const EDIT_PAUSE = 250;
 const NEAREST = 0.35;
@@ -59,6 +64,7 @@ export class FabricSheet {
 
   /** The fabric that the sheet was made of, and the one it has to be made of. */
   private madeOf = '';
+  private madeAt = 0;
   private wanted = '';
   private wantedSince = 0;
   private shownLook = '';
@@ -94,7 +100,7 @@ export class FabricSheet {
   frame(fabric: FabricPreset, dtMs: number): void {
     const now = performance.now();
     if (this.waiting >= MOST_WAITING) {
-      this.mostSteps = Math.max(1, this.mostSteps - 1);
+      if (now - this.madeAt > MAKING) this.mostSteps = Math.max(1, this.mostSteps - 1);
       this.inTime = 0;
       return;
     }
@@ -155,6 +161,8 @@ export class FabricSheet {
     this.solver?.destroy();
     this.solver = new NedoSolver(this.viewport.device, this.shaders, this.weights, makeSheet(fabric), this.sdf, this.halfPrecision());
     this.madeOf = this.wanted;
+    this.madeAt = performance.now();
+    this.mostSteps = MOST_STEPS;
     this.shownLook = '';
     this.step = 0;
     this.movedAt = 0;
@@ -171,7 +179,7 @@ export class FabricSheet {
         bodyStiffness: 2200,
         friction: 0.65,
         wiggle: this.wiggle ? steadyPush('strong', this.wiggleStep++) : undefined,
-        wind: this.wind ? windAt('light', WIND_FROM, this.step) : undefined,
+        wind: this.wind ? (windAt('light', WIND_FROM, this.step).map((v) => v * WIND_PART) as Triple) : undefined,
         floorY: PREVIEW_FLOOR,
       });
       const encoder = device.createCommandEncoder({ label: 'fabric_sheet_step' });
