@@ -80,8 +80,6 @@ interface PanelInfo {
 const BUTTON_STITCHES = 4;
 /** Round cords are as hard to stretch, and as heavy, as a strip of the fabric this wide (cm). */
 const CORD_CLOTH = 2.5;
-/** Around a knot, the two ties do not push each other apart (cm). */
-const HELD_ROOM = 2;
 /** Part of its speed that a cord loses in each step. It weighs so little that it would never hang still. */
 const CORD_SLOWING = 0.15;
 /** Kinds of `GarmentMeshData.buttons`. */
@@ -1009,7 +1007,6 @@ function emptyMesh(): GarmentMeshData {
     vertElemSlots: new Uint32Array(0),
     stitchesU32: new Uint32Array(2),
     slitPairs: new Uint32Array(0),
-    heldPairs: new Uint32Array(0),
     heldCorners: new Uint32Array(0),
     seamLines: new Uint32Array(0),
     flatCorners: 0,
@@ -1363,15 +1360,6 @@ export function buildGarmentMesh(
 
   // A closed button is drawn on top of its buttonhole, which shows past its sides.
   // A line joins it to the place where it is sewn on.
-  const heldPairs: number[] = [];
-  /** Lets two ties lie against each other around their knot. */
-  const hold = (corners: number[]): void => {
-    const near = panelIdValues.flatMap((piece, v) =>
-      corners.some((c) => piece === panelIdValues[c] && Math.hypot(uvValues[v * 2]! - uvValues[c * 2]!, uvValues[v * 2 + 1]! - uvValues[c * 2 + 1]!) <= HELD_ROOM) ? [v] : [],
-    );
-    for (const v of near) heldPairs.push(near[0]!, v);
-  };
-
   const closed = new Map<string, number>();
   for (const { button, hole, open, id, knot } of buttonPairs) {
     if (open || button === hole) continue;
@@ -1379,7 +1367,6 @@ export function buildGarmentMesh(
     if (!knot) closed.set(id, hole);
     closureLineValues.push(button, hole, BUTTON_LINE_COLOR);
     if (!knot) continue;
-    hold([button, hole]);
     heldCorners.push(button, hole);
     // Rings show the two spots until they meet, and then the knot takes their place.
     const { size } = panels.flatMap((panel) => panel.buttons ?? []).find((b) => b.id === id)!;
@@ -1719,7 +1706,6 @@ export function buildGarmentMesh(
     vertElemSlots,
     stitchesU32,
     slitPairs: new Uint32Array(slitPairs),
-    heldPairs: new Uint32Array(heldPairs),
     heldCorners: new Uint32Array(heldCorners),
     seamLines: new Uint32Array(seamLineValues),
     flatCorners: flat.length,
