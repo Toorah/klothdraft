@@ -47,10 +47,12 @@ import { initFabricLayout } from './ui/FabricLayoutDialog';
 import { MannequinList } from './ui/MannequinList';
 import { LibraryDialog } from './ui/LibraryDialog';
 import { LinkDialog } from './ui/LinkDialog';
+import { initNo3D } from './ui/no3d';
 import { openReference } from './ui/referenceSource';
 import { PatternEditor2D, type EditorTool } from './ui/PatternEditor2D';
 import { attachStaticKeys, fillShortcutList, isUsable, pressShortcut, pressTarget } from './ui/shortcuts';
-import { isDesktopLayout, isLightTheme, onThemeChange, savedLayout, setLayout, setThemeOption } from './ui/theme';
+import { initPanelHandles, initUprightSheets } from './ui/upright';
+import { isDesktopLayout, isLightTheme, isUpright, onThemeChange, savedLayout, setLayout, setThemeOption } from './ui/theme';
 import { getDefaultMeasurements, type AvatarGender } from './sim/avatar';
 import { loadAvatar, type LoadedAvatar } from './sim/avatarLoader';
 import { shapeBody, type ShapedBody } from './sim/bodyShape';
@@ -198,14 +200,18 @@ async function main(): Promise<void> {
   };
   document.getElementById('notice-close')!.addEventListener('click', hideNotice);
 
+  const pressItems = Array.from(document.querySelectorAll<HTMLButtonElement>('[data-press]'));
   const setToggle = (el: HTMLElement, on: boolean) => {
     el.classList.toggle('active', on);
     el.setAttribute('aria-pressed', String(on));
+    // Buttons outside the menu that stand for this one are always in view, so they follow at once.
+    for (const item of pressItems) {
+      if (el.id && item.dataset.press === `#${el.id}` && !item.classList.contains('menu-item')) setToggle(item, on);
+    }
   };
 
   // Dropdown menu wiring (click trigger to toggle, click item or outside to close)
   const dropdowns = Array.from(document.querySelectorAll<HTMLElement>('.dropdown'));
-  const pressItems = Array.from(document.querySelectorAll<HTMLButtonElement>('[data-press]'));
   /** Menu items that stand for another button look like it. */
   const syncPressItems = () => {
     for (const item of pressItems) {
@@ -227,7 +233,16 @@ async function main(): Promise<void> {
     if (!open) d.querySelector<HTMLElement>('.submenu')?.hidePopover();
     d.querySelector('.menu-trigger')?.setAttribute('aria-expanded', String(open));
   };
-  const closeMenus = () => dropdowns.forEach((d) => setMenuOpen(d, false));
+  const closeDropdowns = () => dropdowns.forEach((d) => setMenuOpen(d, false));
+  const { closeSheet, onSheetOpen } = initUprightSheets(() => closeMenus());
+  onSheetOpen(() => {
+    closeDropdowns();
+    syncPressItems();
+  });
+  const closeMenus = () => {
+    closeDropdowns();
+    closeSheet();
+  };
   let openedByPointing: HTMLElement | null = null;
   for (const dd of dropdowns) {
     const trigger = dd.querySelector<HTMLButtonElement>('.menu-trigger');
@@ -236,14 +251,14 @@ async function main(): Promise<void> {
       // A click on the name of a menu that pointing has just opened leaves it open.
       const wasOpen = dd.classList.contains('open') && openedByPointing !== dd;
       openedByPointing = null;
-      closeMenus();
+      closeDropdowns();
       if (!wasOpen) setMenuOpen(dd, true);
     });
     // Once a menu of the menu bar is open, pointing at another one opens that.
     trigger?.addEventListener('pointerenter', (e) => {
       if (e.pointerType !== 'mouse' || dd.classList.contains('open')) return;
       if (!dd.closest('.menubar')?.querySelector('.dropdown.open')) return;
-      closeMenus();
+      closeDropdowns();
       setMenuOpen(dd, true);
       openedByPointing = dd;
     });
@@ -273,7 +288,7 @@ async function main(): Promise<void> {
   window.addEventListener('click', closeMenus);
   window.addEventListener('keydown', (e) => {
     if (e.key !== 'Escape') return;
-    if (!(e.target instanceof HTMLInputElement) && !document.querySelector('.dropdown.open, .modal-backdrop:not([hidden])')) setPage('');
+    if (!(e.target instanceof HTMLInputElement) && !document.querySelector('.dropdown.open, .modal-backdrop:not([hidden]), [data-sheet-open]')) setPage('');
     closeMenus();
     for (const modal of document.querySelectorAll<HTMLElement>('.modal-backdrop')) modal.hidden = true;
   });
@@ -402,12 +417,16 @@ async function main(): Promise<void> {
 
   const base = import.meta.env.BASE_URL;
 
-  if (!navigator.gpu) {
-    statsEl.textContent = 'This browser cannot show the 3D view. Drafting still works. For 3D, use a current version of Chrome, Edge or Safari.';
+  /** Set when there is no 3D here: opens the dialog about it. */
+  let explainNo3D: (() => void) | null = null;
+  // No adapter: Chrome does this for chips it doesn't support, with graphics acceleration off, and after the graphics process crashed.
+  const adapter = await navigator.gpu?.requestAdapter({ powerPreference: 'high-performance' }).catch(() => null);
+  if (!adapter) {
+    const { message, open } = initNo3D();
+    statsEl.textContent = message;
+    explainNo3D = open;
   } else {
     try {
-      const adapter = await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' });
-      if (!adapter) throw new Error('no usable graphics device');
       halfPrecision = adapter.features.has('shader-f16');
       device = await adapter.requestDevice({ requiredFeatures: halfPrecision ? ['shader-f16'] : [] });
       device.addEventListener('uncapturederror', (e) => {
@@ -593,7 +612,8 @@ async function main(): Promise<void> {
   /** The view that fills the workspace, or '' while both are shown. */
   type FullView = '' | '2d' | '3d';
   const FULL_KEY = 'atelier-3d-fullscreen';
-  let fullView = (['2d', '3d'].find((view) => view === localStorage.getItem(FULL_KEY)) ?? '') as FullView;
+  const savedFullView = () => (['2d', '3d'].find((view) => view === localStorage.getItem(FULL_KEY)) ?? '') as FullView;
+  let fullView = savedFullView();
   let showGarment = true;
   /** The page of the Setup menu that takes the place of the pattern, if any. */
   type SetupPage = '' | 'mannequin' | 'fabrics';
@@ -718,6 +738,7 @@ async function main(): Promise<void> {
   const avatarSelect = document.getElementById('avatar-select') as HTMLSelectElement;
   function renderTabs(): void {
     tabsListEl.innerHTML = '';
+    document.getElementById('pattern-name')!.textContent = getProject().name;
     for (const tab of tabs) {
       const el = document.createElement('div');
       el.className = 'tab' + (tab.id === activeTabId ? ' active' : '');
@@ -1007,11 +1028,13 @@ async function main(): Promise<void> {
     },
     onChooseFabric: chooseFabric,
     onNeedCanvas(run) {
-      if (fullView !== '3d') {
+      const covered = isUpright() && workspace.dataset.panelSize === 'full';
+      if (covered) workspace.dataset.panelSize = 'half';
+      if (fullView !== '3d' && !covered) {
         run();
         return;
       }
-      setFullView('');
+      if (fullView === '3d') setFullView('');
       // The view first has to be laid out and drawn at its new size.
       requestAnimationFrame(() => requestAnimationFrame(run));
     },
@@ -1035,11 +1058,14 @@ async function main(): Promise<void> {
   layoutSelect.value = savedLayout();
   layoutSelect.addEventListener('change', () => {
     setLayout(layoutSelect.value);
-    setPanelOpen(savedPanelOpen());
-    actionBar.redraw();
   });
   if (viewport) viewport.onIgnoredTouch = showFingerTip;
   setFingerEdits(localStorage.getItem(FINGER_KEY) === '1');
+  // An upright phone has no room for the button, and hardly ever a pen.
+  const fingersOnPhone = () => {
+    if (document.documentElement.dataset.upright === 'phone') setFingerEdits(true);
+  };
+  fingersOnPhone();
 
   // Layers
   const layersPanel = new LayersPanel(document.getElementById('page-layers')!, {
@@ -1786,12 +1812,16 @@ async function main(): Promise<void> {
 
   // 2D Tool segmented buttons
   const toolGroup = document.getElementById('tool-group')!;
+  const toolsBtn = document.getElementById('btn-tools')!;
   function setTool(tool: EditorTool): void {
     if (tool === 'text') setTextsShown(true);
     editor2d.setTool(tool);
     toolGroup.querySelectorAll<HTMLButtonElement>('button[data-tool]').forEach((b) => {
       setToggle(b, b.dataset.tool === tool);
+      if (b.dataset.tool === tool) toolsBtn.replaceChildren(...Array.from(b.childNodes, (node) => node.cloneNode(true)));
     });
+    // The steps of a tool need the view, which the panel makes small here.
+    if (isUpright() && tool !== 'select') setPanelOpen(false);
   }
   toolGroup.addEventListener('click', (e) => {
     const btn = (e.target as HTMLElement).closest<HTMLButtonElement>('button[data-tool]');
@@ -1804,15 +1834,28 @@ async function main(): Promise<void> {
   const fullButtons = Array.from(document.querySelectorAll<HTMLButtonElement>('[data-fullscreen]'));
   function setFullView(next: FullView): void {
     setPage('');
+    if (!isUpright()) localStorage.setItem(FULL_KEY, next);
+    showFullView(next);
+  }
+  function showFullView(next: FullView): void {
+    if (isUpright()) next ||= '2d';
     fullView = next;
     workspace.dataset.full = next;
-    localStorage.setItem(FULL_KEY, next);
     for (const b of fullButtons) setToggle(b, b.dataset.fullscreen === next);
     syncStatus();
     if (pendingRebuild && garmentVisible()) rebuildSimulation();
   }
+  let no3DExplained = false;
+  const explainNo3DOnce = () => {
+    if (!no3DExplained) explainNo3D?.();
+    no3DExplained = true;
+  };
   for (const b of fullButtons) {
-    b.addEventListener('click', () => setFullView(b.dataset.fullscreen === fullView ? '' : (b.dataset.fullscreen as FullView)));
+    b.addEventListener('click', () => {
+      const view = b.dataset.fullscreen as FullView;
+      if (view === '3d') explainNo3DOnce();
+      setFullView(view === fullView && !isUpright() ? '' : view);
+    });
   }
   setFullView(fullView);
 
@@ -1822,6 +1865,7 @@ async function main(): Promise<void> {
     pauseFor2D(); // it stays off until Simulate is pressed, also when the body changed meanwhile
     page = next;
     workspace.dataset.page = next;
+    workspace.dataset.panelSize = 'half';
     for (const el of document.querySelectorAll<HTMLElement>('[data-pattern-only]')) el.inert = next !== '';
     for (const b of document.querySelectorAll<HTMLElement>('[data-setup]')) setToggle(b, b.dataset.setup === next);
     document.getElementById('setup-mannequin')!.hidden = next !== 'mannequin';
@@ -1842,6 +1886,7 @@ async function main(): Promise<void> {
     b.addEventListener('click', () => {
       closeMenus();
       setPage(b.dataset.setup === page ? '' : (b.dataset.setup as SetupPage));
+      if (page) explainNo3DOnce();
     });
   }
   for (const b of document.querySelectorAll('[data-setup-close]')) b.addEventListener('click', () => setPage(''));
@@ -1862,7 +1907,9 @@ async function main(): Promise<void> {
   const savedPanelOpen = () => (localStorage.getItem(PANEL_KEY) ?? (isDesktopLayout() ? '1' : '0')) === '1';
   function setPanelOpen(open: boolean): void {
     workspace.classList.toggle('panel-open', open);
+    workspace.dataset.panelSize = 'half';
     setToggle(panelBtn, open);
+    if (open && isUpright()) editor2d.keepSelectedInView();
   }
   const choosePanelOpen = (open: boolean) => {
     localStorage.setItem(PANEL_KEY, open ? '1' : '0');
@@ -1870,6 +1917,14 @@ async function main(): Promise<void> {
   };
   panelBtn.addEventListener('click', () => choosePanelOpen(!workspace.classList.contains('panel-open')));
   setPanelOpen(savedPanelOpen());
+  initPanelHandles(workspace, () => choosePanelOpen(false));
+  window.addEventListener('layoutchange', () => {
+    closeMenus();
+    showFullView(isUpright() ? fullView : savedFullView());
+    setPanelOpen(savedPanelOpen());
+    fingersOnPhone();
+    actionBar.redraw();
+  });
 
   type PanelTab = 'details' | 'layers';
   const PANEL_TABS: readonly PanelTab[] = ['details', 'layers'];
@@ -2148,7 +2203,8 @@ async function main(): Promise<void> {
   fpsBtn.addEventListener('click', () => setShowFps(fpsEl.hidden));
 
   simToggleBtn.addEventListener('click', () => {
-    if (viewport?.arrangeMode || remeshTimer !== null || sewAgainOnRun) rebuildSimulation(true);
+    if (explainNo3D) explainNo3D();
+    else if (viewport?.arrangeMode || remeshTimer !== null || sewAgainOnRun) rebuildSimulation(true);
     else setSimPaused(!simPaused);
   });
 

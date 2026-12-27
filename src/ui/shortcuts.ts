@@ -210,7 +210,7 @@ export function pressTarget(button: HTMLButtonElement): HTMLButtonElement {
 export function isUsable(button: HTMLButtonElement): boolean {
   const target = pressTarget(button);
   if (button.closest('[inert]') || target.closest('[inert]')) return false;
-  const place = target.closest('.tool-rail, .action-bar, .pane-toolbar, .panel-page, .pane');
+  const place = target.closest('.tool-rail, .action-bar, .pane-toolbar, .panel-page, .pane-body, .pane');
   return !target.hidden && !target.disabled && (!place || place.getClientRects().length > 0);
 }
 

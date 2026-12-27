@@ -34,6 +34,11 @@ export function isDesktopLayout(): boolean {
   return root.dataset.layout === 'desktop';
 }
 
+/** A phone or tablet held upright: one view at a time, and panels and menus come from the bottom (upright.css). */
+export function isUpright(): boolean {
+  return root.dataset.upright !== undefined;
+}
+
 /** 'tablet', 'desktop', or 'auto' to follow the device. */
 export function setLayout(value: string): void {
   localStorage.setItem(LAYOUT_KEY, value);

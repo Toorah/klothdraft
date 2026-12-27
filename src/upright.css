@@ -1,0 +1,127 @@
+/* Phones and tablets held upright: one view at a time, its tools at the bottom, and the panel and menus from below.
+   index.html sets data-upright to "phone" or "tablet". */
+[data-upright] {
+  /* Top bar: menu, name of the pattern, undo and redo */
+  .topbar { flex-wrap: nowrap; height: 48px; padding: 0 4px; gap: 2px; z-index: auto; border-bottom: 0; }
+  :is(.topbar > .brand-name, #btn-panel, .pane-full) { display: none; }
+  .topbar-end { flex: none; min-height: 0; margin: 0; padding: 0; gap: 2px; }
+  :is(#mi-undo, #mi-redo) { background: none; border-color: transparent; }
+  .pattern-name { flex: 1; min-width: 0; justify-content: flex-start; padding: 0 6px; font-weight: 600; }
+  .pattern-name span { overflow: hidden; text-overflow: ellipsis; }
+
+  /* One view, the steps of a tool, the panel and the bar */
+  .workspace {
+    position: relative;
+    grid-template: "view" minmax(0, 1fr) "steps" auto "panel" auto "bar" auto / minmax(0, 1fr);
+  }
+  .workspace:is(.panel-open, :not([data-page=""])) { grid-template-rows: minmax(0, 1fr) auto minmax(0, 1fr) auto; }
+  .workspace[data-page=""][data-full="2d"] > .pane-2d,
+  .workspace[data-page=""][data-full="3d"] > .pane-3d,
+  .workspace[data-page="mannequin"] > .pane-3d,
+  .workspace[data-page="fabrics"] > .pane-fabric { display: contents; }
+  .pane-body { grid-area: view; }
+  .action-bar { grid-area: steps; }
+  .action-bar:not(.steps) { display: none; }
+
+  .view-switch {
+    grid-area: view;
+    align-self: start;
+    justify-self: end;
+    z-index: 6;
+    display: flex;
+    margin: 34px 10px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    background: var(--surface-2);
+  }
+  .view-switch .btn { width: 44px; min-height: 42px; padding: 0; border-color: transparent; color: var(--muted); }
+  .view-switch .active { border-color: var(--accent); color: var(--text); font-weight: 600; }
+  .zoom-controls { right: 10px; top: 84px; }
+  :is(#btn-zoom-in, #btn-zoom-out) { display: none; } /* two fingers do that */
+  .view-controls { right: 10px; bottom: 10px; flex-direction: column; }
+  /* These stay clear of the switch and of Front, Side and Back. */
+  .pane-status { right: 110px; }
+  .pane-body:has(> .view-controls) > :is(.wiggle-notice, .wind-controls) { top: 88px; }
+  .fit-legend { width: min(320px, 100% - 100px); bottom: 12px; }
+
+  .pane-toolbar { grid-area: bar; justify-content: center; gap: 4px; height: 60px; padding: 0 6px; border-top: 1px solid var(--border); border-bottom: 0; }
+  .pane-toolbar > * { flex: 1 1 0; min-width: 0; max-width: 130px; }
+  .pane-toolbar > .btn, .marks-menu .menu-trigger {
+    flex-direction: column;
+    gap: 2px;
+    width: 100%;
+    min-height: 52px;
+    padding: 0 0 3px;
+    font-size: var(--text-s);
+  }
+  .pane-toolbar > .btn span { display: inline; }
+  :is(.pane-toolbar > .btn, .marks-menu .menu-trigger):not(.active) { border-color: transparent; background: none; }
+  .marks-menu .menu-trigger .arrow { display: none; }
+
+  /* Panel */
+  .side-panel, .setup-panel { grid-area: panel; z-index: 7; width: auto; height: auto; min-height: 0; border-top: 1px solid var(--border); border-left: 0; border-radius: 12px 12px 0 0; }
+  .workspace[data-panel-size="full"] > :is(.side-panel, .setup-panel) { grid-row: 1 / 4; }
+  .panel-handle { flex: none; display: grid; place-items: center; width: 100%; height: 24px; border: 0; background: none; cursor: ns-resize; touch-action: none; }
+  .panel-handle::before { content: ""; width: 40px; height: 4px; border-radius: 2px; background: var(--border-strong); }
+  .setup-panel .panel-handle { position: sticky; top: 0; z-index: 2; width: auto; margin: 0 -16px -16px; background: var(--surface); }
+  .setup-head { top: 24px; }
+  /* The actions of a piece in two columns, to halve the scrolling */
+  #page-details { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-content: start; }
+  #page-details > * { grid-column: 1 / -1; }
+  #page-details > .menu-item:not(.menu-toggle) { grid-column: auto; justify-content: center; width: auto; margin: 2px 0; border: 1px solid var(--border); background: var(--surface-2); }
+
+  /* Sheets */
+  .menubar, .tabbar, .tool-rail, .marks-menu .dropdown-menu {
+    position: fixed;
+    inset: auto 0 0;
+    z-index: 50;
+    max-height: calc(100% - 48px);
+    margin: 0;
+    padding: 0 0 16px;
+    overflow-y: auto;
+    border: 0;
+    border-radius: 12px 12px 0 0;
+    background: var(--surface);
+  }
+  .menubar, .tabbar, [data-full="2d"] > .tool-rail { display: block; visibility: hidden; }
+  &[data-sheet-open="menu"] .menubar,
+  &[data-sheet-open="patterns"] .tabbar,
+  &[data-sheet-open="tools"] .tool-rail { visibility: visible; }
+  /* Above the steps of a tool, over the whole width of a phone, and behind an open menu */
+  .notice:not(.wiggle-notice) { bottom: 128px; z-index: 39; width: max-content; }
+  .sheet-backdrop { position: fixed; inset: 0; z-index: 40; display: none; background: var(--backdrop); }
+  &:is([data-sheet-open], :has(.marks-menu.open)) .sheet-backdrop { display: block; }
+  .sheet-head { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; justify-content: space-between; padding: 6px 4px 2px 16px; background: var(--surface); }
+
+  .marks-menu .menu-item { padding: 0 16px; }
+  .menubar .dropdown { border-top: 1px solid var(--border); }
+  .menubar .menu-trigger { justify-content: space-between; width: 100%; min-height: 52px; padding: 0 20px 0 16px; border-radius: 0; font-size: 16px; }
+  .menubar .menu-trigger::after { content: ""; width: 8px; height: 8px; margin-top: -4px; border: solid var(--muted); border-width: 0 2px 2px 0; transform: rotate(45deg); }
+  .menubar .dropdown.open .menu-trigger { background: none; }
+  .menubar .dropdown-menu { position: static; max-height: none; padding: 0 6px 8px 18px; border: 0; background: none; box-shadow: none; }
+  /* There is no choice here between one view and both, and Panel is in the bar. */
+  .menubar :is([data-fullscreen], [data-press="#btn-panel"], [data-press="#btn-panel"] + .menu-sep) { display: none; }
+
+  .tabbar-tabs { display: block; }
+  .tab { display: flex; min-height: 52px; padding: 0 4px; border: 0; }
+  .tab .btn:first-child { flex: 1; min-width: 0; justify-content: flex-start; }
+  #btn-add-tab { width: auto; margin: 8px 16px 0; padding: 0 12px; border-color: var(--border); }
+  #btn-add-tab::after { content: "New blank pattern"; }
+
+  #tool-group { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; margin: 4px 12px; padding-bottom: 12px; }
+  #tool-group .tool { width: auto; min-height: 64px; }
+  .tool-rail > .tool { width: calc(50% - 15px); min-height: 48px; margin: 8px 0 0 12px; flex-direction: row; font-size: var(--text-m); }
+  .tool-rail > :is(#btn-points, #btn-snap) { display: none; } /* in the bar */
+}
+
+/* A phone has two rows for the steps of a tool. The height is fixed, so that the canvas keeps its size while drawing. */
+[data-upright="phone"] {
+  #btn-finger { display: none; }
+  .action-bar { height: 104px; }
+  .action-items { flex-wrap: wrap; align-content: center; max-height: 104px; overflow-y: auto; }
+  .action-label.hint { white-space: normal; }
+  .modal-card { max-width: calc(100vw - 16px); padding: 12px; }
+  .notice:not(.wiggle-notice) { bottom: 176px; }
+  .import-body { flex-direction: column; }
+  .import-options { width: auto; max-height: 45%; }
+}

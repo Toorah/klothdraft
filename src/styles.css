@@ -495,27 +495,7 @@ kbd { color: var(--muted); font: inherit; white-space: nowrap; }
   .touch-only { display: none; }
 }
 
-/* Shown instead of the app on an upright tablet. */
-.turn-tablet {
-  position: fixed;
-  inset: 0;
-  z-index: 200;
-  display: none;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 16px;
-  padding: 24px;
-  background: var(--bg);
-  text-align: center;
-}
-.turn-tablet .turn-icon { width: 96px; height: 96px; margin-top: 24px; color: var(--accent); }
-.turn-tablet h2 { font-size: 28px; }
-.turn-tablet p { color: var(--muted); font-size: 18px; line-height: 1.45; }
-/* The second condition is about the screen: a narrow window on a sideways tablet is upright too. */
-@media (orientation: portrait) and (max-device-aspect-ratio: 1/1) {
-  [data-layout="tablet"] .turn-tablet { display: flex; }
-}
+:root:not([data-upright]) .upright-only { display: none; }
 
 /* Tablet: touch and pen need buttons, not keys. */
 [data-layout="tablet"] {
