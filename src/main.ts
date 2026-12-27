@@ -2,7 +2,7 @@
 // Atelier 3D — Multi-tab studio wiring 2D Pattern Editor, Avatar Measurements, Fabric Inspector,
 // Dropdown Menus, Project Storage, and 3D WebGPU NeDO Solver
 // Changed from upstream Atelier 3D: Seam Colours toggle; snapping and linked mirrored pieces; 2D and 3D side by side
-// with a side panel; menus; piece names; undo for the body; editing the pattern resets the garment; pen and finger controls; piece actions in ActionBar.ts; Setup menu with pages for mannequin and fabrics; fabric library shared by all
+// with a side panel; menus; piece names; undo for the body; editing the pattern resets the garment; pen and finger controls; piece actions in ActionBar.ts; Setup menu with pages for mannequin and fabrics; fabric library shared by all; auto arrange
 // open projects; reference file behind the pieces, and pieces made from it; move and turn handles in 3D;
 // switches for the sewing marks, also when printing; all open tabs return after a reload;
 // choice of design and light or dark; shortcuts run from the table in ui/shortcuts.ts;
@@ -18,9 +18,10 @@ import { MARK_KINDS, type MarkKind } from './pattern/marks';
 import { CM_PER_POINT } from './pattern/reference';
 import { groupLayers, hasFlag, moveLayer, tidyLayers, ungroupLayers, wornPieces } from './pattern/layers';
 import { closedShapes, MAX_PRESSURE } from './pattern/pressure';
+import { autoArrange } from './pattern/arrange';
 import { armPlacement, type Arm } from './pattern/onArm';
 import { legPlacement } from './pattern/onLeg';
-import { movePlacement, type Triple } from './pattern/placement';
+import { keepHome, movePlacement, type Triple } from './pattern/placement';
 import { useLightSeamColors } from './pattern/seamColors';
 import { buildGarmentMesh } from './pattern/triangulate';
 import { isBuiltInFabric } from './fabric/presets';
@@ -44,6 +45,7 @@ import { initTextDialog } from './ui/textDialog';
 import { ImportDialog, type ImportChoice } from './ui/ImportDialog';
 import { LayersPanel } from './ui/LayersPanel';
 import { initFabricLayout } from './ui/FabricLayoutDialog';
+import { initArrangeDialog } from './ui/ArrangeDialog';
 import { MannequinList } from './ui/MannequinList';
 import { LibraryDialog } from './ui/LibraryDialog';
 import { LinkDialog } from './ui/LinkDialog';
@@ -476,6 +478,7 @@ async function main(): Promise<void> {
         const panel = panels[panelIndex];
         if (!panel) return;
         pushUndoState();
+        panel.placement = keepHome(panel.placement);
         // It was moved from where it is shown. The others stay there too, although this one may not push them out now.
         placeAsShown(panel, layerShifts);
         for (const p of panels) placeAsShown(p, bodyShifts);
@@ -1109,7 +1112,7 @@ async function main(): Promise<void> {
     if (!shift) return;
     shifts.delete(panel.id); // it is part of the placement now
     const { x, y, z } = panel.placement.position;
-    panel.placement = { ...panel.placement, position: { x: x + shift[0], y: y + shift[1], z: z + shift[2] } };
+    panel.placement = { ...keepHome(panel.placement), position: { x: x + shift[0], y: y + shift[1], z: z + shift[2] } };
   }
 
   /** The garment starts again only if the change makes a difference to it. */
@@ -1141,11 +1144,25 @@ async function main(): Promise<void> {
   const mannequinList = new MannequinList({
     onLoad(mannequin) {
       pushUndoState();
+      const before = bodySizes;
       changeBody(mannequin.gender, { ...mannequin.measurements });
+      if (bodySizes !== before) askToArrange(true);
     },
     onDeleted: ({ name }, undo) => showNotice(`Deleted ${name}.`, { label: 'Undo', run: undo }),
     onError: showError,
   });
+
+  const openArrangeDialog = initArrangeDialog(() => {
+    if (!body) return;
+    pushUndoState();
+    autoArrange(getProject(), body);
+    syncUI();
+    scheduleAutosave();
+    rebuildSimulation(false);
+  });
+  function askToArrange(newMannequin: boolean): void {
+    if (body && getProject().panels.length > 0) openArrangeDialog(newMannequin);
+  }
 
   function changeBody(gender: AvatarGender, next: AvatarMeasurements): void {
     const project = getProject();
@@ -2090,6 +2107,7 @@ async function main(): Promise<void> {
     if (gender === avatarGender) return;
     pushUndoState();
     changeBody(gender, { ...measurementsByGender[gender] });
+    askToArrange(true);
   });
 
   // Studio scene & figure finish selectors
@@ -2211,6 +2229,10 @@ async function main(): Promise<void> {
   });
 
   arrangeBtn.addEventListener('click', () => rebuildSimulation(false));
+  document.getElementById('btn-auto-arrange')!.addEventListener('click', () => {
+    if (explainNo3D) explainNo3D();
+    else askToArrange(false);
+  });
 
   for (const btn of document.querySelectorAll<HTMLButtonElement>('[data-view]')) {
     btn.addEventListener('click', () => viewport?.lookFrom(btn.dataset.view as 'front' | 'side' | 'back'));

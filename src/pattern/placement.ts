@@ -71,6 +71,14 @@ export function movePoint(move: PieceMove, point: Triple): Triple {
   return [pivot[0] + r[0] + offset[0], pivot[1] + r[1] + offset[1], pivot[2] + r[2] + offset[2]];
 }
 
+/** The placement with a note of where it is now, before a piece is moved by hand, unless that was done before. */
+export function keepHome(placement: PanelPlacement): PanelPlacement {
+  const { home, moved, position, rotationX, rotationY, rotationZ, zone } = placement;
+  // On an arm or a leg and in the pillow, pieces count as moved from the start.
+  if (home || (moved && /^(front|back|left|right)$/.test(zone))) return placement;
+  return { ...placement, home: { position: { ...position }, rotationX, rotationY, rotationZ, moved } };
+}
+
 /** The placement that puts a piece where `move` takes it. */
 export function movePlacement(placement: PanelPlacement, move: PieceMove): PanelPlacement {
   const round = (v: number, digits: number) => Number(v.toFixed(digits)) + 0;

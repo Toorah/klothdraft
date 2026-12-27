@@ -144,6 +144,7 @@ export const SHORTCUTS: ReadonlyArray<{ title: string; items: readonly Shortcut[
     items: [
       { label: 'Simulate', keys: 'Space', button: '#btn-sim-toggle' },
       { label: 'Reset', keys: 'Shift+A', button: '#btn-sim-arrange' },
+      { label: 'Auto arrange', keys: 'F10', button: '#btn-auto-arrange' },
       { label: 'Fastened', keys: 'Shift+Y', button: '#btn-fasten' },
       { label: 'Pull cloth', keys: 'Shift+P', button: '#btn-grab3d' },
       { label: 'Wiggle, strong', keys: '.', button: '#btn-wiggle-strong' },

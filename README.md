@@ -40,6 +40,7 @@ Klothdraft is free and open source. There is nothing to install and no account. 
 - Saved mannequins for the people you sew for, kept in your browser
 - Layers of fabric that rest on each other
 - Buttons, zippers and ties that open and close
+- Auto arrange, which puts all pieces back in place on the mannequin that is there now
 - Pins that hold a piece in place in 3D
 - Layers that decide which piece goes over which, with groups that can be hidden, locked or turned off
 - A view of tight and loose areas, and a tool to pull the cloth

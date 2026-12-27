@@ -216,6 +216,18 @@ function parsePlacement(value: unknown): PanelPlacement | null {
   };
   // Projects saved before `moved` existed: only a piece turned by hand can be tilted.
   if (value.moved === true || placement.rotationX || placement.rotationZ) placement.moved = true;
+  const home = isRecord(value.home) ? value.home : null;
+  const homeAt = parseVec3(home?.position);
+  const homeTurn = asFiniteNumber(home?.rotationY);
+  if (home && homeAt && homeTurn !== null) {
+    placement.home = {
+      position: homeAt,
+      rotationX: asFiniteNumber(home.rotationX) ?? 0,
+      rotationY: homeTurn,
+      rotationZ: asFiniteNumber(home.rotationZ) ?? 0,
+      ...(home.moved === true && { moved: true }),
+    };
+  }
   const turn = asFiniteNumber(value.turn);
   if (turn) placement.turn = turn;
   const shift = parseVec2(value.shift);

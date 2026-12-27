@@ -29,14 +29,18 @@ export function reachTo(panel: PatternPanel, side: number): number {
   return Math.max(...outlinePoints(panel).map(foldPleats(bodyPiece(panel))).map((p) => side * p.x));
 }
 
+/** What a sleeve follows from the wrist on. */
+export function handOf(zone: 'left-arm' | 'right-arm'): { towards: Triple; radius: number } {
+  return { towards: [zone === 'left-arm' ? HAND[0] : -HAND[0], HAND[1], HAND[2]], radius: HAND_RADIUS };
+}
+
 /**
  * The placement of a piece with its top at the shoulder and its middle on the outside, so that its sides meet under the
  * arm. It follows the elbow and the wrist; a straight sleeve would leave the forearm and the hand outside.
  */
 export function armPlacement(panel: PatternPanel, zone: 'left-arm' | 'right-arm', arm: Arm): PanelPlacement {
-  const outward = zone === 'left-arm' ? 1 : -1;
   const top = Math.max(...outlinePoints(panel).map((p) => p.y)) * 0.01;
-  return aroundLimb(panel, zone, arm, top, { towards: [outward * HAND[0], HAND[1], HAND[2]], radius: HAND_RADIUS });
+  return aroundLimb(panel, zone, arm, top, handOf(zone));
 }
 
 /**
@@ -49,9 +53,8 @@ export function aroundLimb(
   [first, second, third]: readonly [Triple, Triple, Triple],
   level: number,
   end?: { towards: Triple; radius: number },
+  radius = tubeRadius(Math.max(reachTo(panel, 1), reachTo(panel, -1)) * 0.01),
 ): PanelPlacement {
-  const radius = tubeRadius(Math.max(reachTo(panel, 1), reachTo(panel, -1)) * 0.01);
-
   const outward = zone.startsWith('left') ? 1 : -1;
   const up = unit(sub(first, second));
   const side: Triple = [outward, 0, 0];

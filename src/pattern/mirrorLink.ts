@@ -44,7 +44,7 @@ const OPPOSITE: Partial<Record<PlacementZone, PlacementZone>> = {
 
 /** Reflect a 3D placement across the body's centre plane. */
 export function mirrorPlacement(placement: PanelPlacement): PanelPlacement {
-  const { zone, position, turn, shift } = placement;
+  const { zone, position, turn, shift, home } = placement;
   const mirrored: PanelPlacement = {
     ...placement,
     zone: OPPOSITE[zone] ?? zone,
@@ -53,6 +53,10 @@ export function mirrorPlacement(placement: PanelPlacement): PanelPlacement {
     rotationZ: -(placement.rotationZ ?? 0),
   };
   if (placement.bends) mirrored.bends = placement.bends.map((b) => ({ ...b, down: { ...b.down, x: -b.down.x } }));
+  if (home) {
+    const { position: at, rotationY, rotationZ = 0 } = home;
+    mirrored.home = { ...home, position: { ...at, x: -at.x }, rotationY: -rotationY, rotationZ: -rotationZ };
+  }
   if (turn) mirrored.turn = -turn;
   if (shift) mirrored.shift = { x: -shift.x, y: shift.y };
   return mirrored;
@@ -70,6 +74,7 @@ export function placeTwin(panel: PatternPanel, twin: PatternPanel): void {
     // The piece's right-hand edge ends up 1 cm from the centre line, as in the 2D layout.
     const x = -Math.sign(facing) * (Math.max(...xs) + 0.01);
     panel.placement = { ...placement, position: { ...placement.position, x } };
+    if (placement.home) panel.placement.home = { ...placement.home, position: { ...placement.home.position, x } };
   }
   twin.placement = mirrorPlacement(panel.placement);
 }

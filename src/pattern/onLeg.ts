@@ -66,25 +66,36 @@ function goesBehind(panel: PatternPanel, zone: LegZone, panels: PatternPanel[]):
   );
 }
 
+/** The joints that trousers follow, from where their crotch starts. */
+export const trouserLeg = ([thigh, knee, ankle]: Leg): Leg => [[thigh[0], thigh[1] - CROTCH_ROOM, thigh[2]], knee, ankle];
+
+/** The height (m) in pieces of one trouser leg that goes to the crotch of the body, see legPlacement. */
+export function crotchLevel(panels: PatternPanel[], leg: Leg): number {
+  const [start, , ankle] = trouserLeg(leg);
+  const crotch = panels.flatMap(crotchPoints).map((p) => p.y * 0.01);
+  if (crotch.length > 0) return Math.max(...crotch);
+  const ys = panels.flatMap(outlinePoints).map((p) => p.y * 0.01);
+  return Math.min(Math.max(...ys), Math.min(...ys) + start[1] - ankle[1] + HEM);
+}
+
+/** How far forward (m) a piece in front of the leg (1) or behind it (-1) starts. */
+export const legDepth = ([thigh]: Leg, front: number): number => thigh[2] + front * DISTANCE;
+
 /**
  * The placement of a piece with its crotch point at the crotch of the body; without one its top is there, or higher if
  * it would reach the floor. A piece that is sewn to itself or has two crotch points goes around the leg.
  */
 export function legPlacement(source: PatternPanel, zone: LegZone, leg: Leg, { panels, seams }: Pick<GarmentProject, 'panels' | 'seams'>): PanelPlacement {
   const panel = centred(source);
-  const points = outlinePoints(panel);
-  const ys = points.map((p) => p.y * 0.01);
-  const crotch = crotchPoints(panel);
-  const [thigh, knee, ankle] = leg;
-  const start: Triple = [thigh[0], thigh[1] - CROTCH_ROOM, thigh[2]];
-  const level = crotch.length > 0 ? Math.max(...crotch.map((p) => p.y)) * 0.01 : Math.min(Math.max(...ys), Math.min(...ys) + start[1] - ankle[1] + HEM);
-  if (crotch.length === 2 || canRollUp(panel, seams)) return aroundLimb(panel, zone, [start, knee, ankle], level);
+  const [start, knee, ankle] = trouserLeg(leg);
+  const level = crotchLevel([panel], leg);
+  if (crotchPoints(panel).length === 2 || canRollUp(panel, seams)) return aroundLimb(panel, zone, [start, knee, ankle], level);
 
   const front = goesBehind(source, zone, panels) ? -1 : 1;
   const { shift, flat } = panel.placement;
   const placement: PanelPlacement = {
     zone,
-    position: { x: 0, y: start[1] - level, z: thigh[2] + front * DISTANCE },
+    position: { x: 0, y: start[1] - level, z: legDepth(leg, front) },
     rotationY: front > 0 ? 0 : Math.PI,
     curvature: CURVATURE,
     ...(shift && { shift }),
