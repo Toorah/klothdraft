@@ -35,7 +35,7 @@ struct ContactList {
 
 @group(3) @binding(0) var<uniform> col: CollisionParams;
 @group(3) @binding(1) var<storage, read> edges: array<vec4<u32>>;        // (u, v, opposite vertex, second one or NONE)
-@group(3) @binding(2) var<storage, read> weld: array<u32>;               // vertices sewn together share a value
+@group(3) @binding(2) var<storage, read> weld: array<u32>;               // vertices sewn together share a value, with the HELD bit where they may touch
 @group(3) @binding(3) var<storage, read_write> grid: array<atomic<u32>>; // list heads, then the next triangle of each triangle
 @group(3) @binding(4) var<storage, read_write> contacts: ContactList;
 @group(3) @binding(5) var<storage, read_write> shift: array<atomic<i32>>;   // per vertex: fixed-point sum xyz, count
@@ -43,6 +43,7 @@ struct ContactList {
 @group(3) @binding(6) var<storage, read_write> tangled: array<atomic<u32>>; // per vertex: on an edge or triangle that is cut through
 
 const NONE: u32 = 0xffffffffu;
+const HELD: u32 = 0x80000000u;
 const SHIFT_SCALE: f32 = 1e6;
 const SEPARATE_STEP: f32 = 0.0005; // layers that start too close move apart this much per step
 const UNTANGLE_STEP: f32 = 0.002;
@@ -75,12 +76,20 @@ fn weighted(verts: vec4<u32>, w: vec4<f32>) -> vec3<f32> {
     return w.x * candidate[verts.x].xyz + w.y * candidate[verts.y].xyz + w.z * candidate[verts.z].xyz + w.w * candidate[verts.w].xyz;
 }
 
+/// The part of the thickness kept at a corner.
+fn room_at(i: u32) -> f32 {
+    return select(1.0, 0.0, (weld[i] & HELD) != 0u);
+}
+
 /// `gap` runs from one side of the pair to the other at the start of the step.
 fn add_pair(verts: vec4<u32>, weights: vec4<f32>, gap: vec3<f32>, side: u32) {
     let d = length(gap);
     if (d > col.margin || d < 1e-6) { return; }
     let n = gap / d;
-    let distance = min(col.thickness, d + SEPARATE_STEP);
+    // A knot, or the seam at the end of a tie, holds the layers together; from there on they part gradually.
+    let room = abs(weights) * vec4<f32>(room_at(verts.x), room_at(verts.y), room_at(verts.z), room_at(verts.w));
+    let parted = select(min(room.x, room.y + room.z + room.w), min(room.x + room.y, room.z + room.w), side == 2u);
+    let distance = min(col.thickness * parted, d + SEPARATE_STEP);
     // Look at the corners, not just the closest points: a triangle can also swing into the other side.
     let origin = candidate[verts.x].xyz;
     let h = vec4<f32>(

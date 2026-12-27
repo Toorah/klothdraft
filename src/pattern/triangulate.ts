@@ -80,8 +80,8 @@ interface PanelInfo {
 const BUTTON_STITCHES = 4;
 /** The same for each point where the end of a tie is sewn on. */
 const TIE_STITCHES = 4;
-/** The garment does not push the end of a tie away from this close to it (cm). */
-const TIE_ROOM = 1.5;
+/** Round cords are as hard to stretch, and as heavy, as a strip of the fabric this wide (cm). */
+const CORD_CLOTH = 2.5;
 /** Around a knot, the two ties do not push each other apart (cm). */
 const HELD_ROOM = 2;
 /** Part of its speed that a cord loses in each step. It weighs so little that it would never hang still. */
@@ -97,6 +97,11 @@ const BUTTON_LINE_COLOR = 0x66000000; // so thin that seam_line_vs dashes it
  * stretchier than real ones. At 550 the solver no longer converges on a fine mesh, and the cloth flies apart.
  */
 const TAPE = { width: 4, stiffness: 150 };
+
+/** How much stiffer and heavier a piece is than its fabric. */
+function cordSolidity(panel: PatternPanel): number {
+  return isCord(panel) ? Math.max(1, CORD_CLOTH / stripOf(panel)!.width) : 1;
+}
 
 /** In metres. Sewn edges come to lie about 1 mm apart, and what is behind them would show through as a dotted line. */
 const SEAM_COVER = 0.0015;
@@ -1007,6 +1012,7 @@ function emptyMesh(): GarmentMeshData {
     stitchesU32: new Uint32Array(2),
     slitPairs: new Uint32Array(0),
     heldPairs: new Uint32Array(0),
+    heldCorners: new Uint32Array(0),
     seamLines: new Uint32Array(0),
     flatCorners: 0,
     cords: new Uint32Array(0),
@@ -1166,6 +1172,7 @@ export function buildGarmentMesh(
       copiesOf.set(own, [...(copiesOf.get(own) ?? []), copy]);
       if (pinned.has(own)) pinned.add(copy);
     }
+    const solid = cordSolidity(panel);
     const firstFace = faceValues.length;
     const taped = sampled.edgeRanges.flatMap((range) => {
       const along = panel.points[range.edgeIdx]?.edge?.taped ? edgePoints(range, boundaryCount) : [];
@@ -1216,8 +1223,8 @@ export function buildGarmentMesh(
       const middle: Vec2 = { x: (qa.x + qb.x + qc.x) / 3, y: (qa.y + qb.y + qc.y) / 3 };
       const isTaped = taped.some(([a, b]) => distanceToSegment(middle, a, b) < TAPE.width);
       const tape = isTaped ? Math.max(1, TAPE.stiffness / fabric.triKe) : 1;
-      const mu = fabric.triKe * tape;
-      const bulk = fabric.triKa * tape + mu;
+      const mu = fabric.triKe * tape * solid;
+      const bulk = fabric.triKa * tape * solid + mu;
       faceMuValues.push(mu);
       faceBulkValues.push(bulk);
       faceSlopeValues.push((bulk * (1e-10 - 1) - mu) / 2e-10);
@@ -1371,7 +1378,7 @@ export function buildGarmentMesh(
     );
     for (const v of near) heldPairs.push(near[0]!, v);
   };
-  for (const corners of tieEnds) hold(corners, TIE_ROOM);
+  const heldCorners = tieEnds.flat();
 
   const closed = new Map<string, number>();
   for (const { button, hole, open, id, knot } of buttonPairs) {
@@ -1381,6 +1388,7 @@ export function buildGarmentMesh(
     closureLineValues.push(button, hole, BUTTON_LINE_COLOR);
     if (!knot) continue;
     hold([button, hole], HELD_ROOM);
+    heldCorners.push(button, hole);
     // Rings show the two spots until they meet, and then the knot takes their place.
     const { size } = panels.flatMap((panel) => panel.buttons ?? []).find((b) => b.id === id)!;
     drawButton(button, DRAWN.sewnOn + hole * 8, BUTTON_SIZE);
@@ -1521,7 +1529,7 @@ export function buildGarmentMesh(
   for (let v = 0; v < numVerts; v += 1) {
     const pIndex = panelIdValues[v] ?? 0;
     const fabric = panelFabric[pIndex] ?? FALLBACK_FABRIC;
-    vertexMass[v] = (vertexArea[v] ?? 0) * fabric.density;
+    vertexMass[v] = (vertexArea[v] ?? 0) * fabric.density * cordSolidity(panels[pIndex]!);
     vertexColors.set(clothLook(fabric), v * 4);
     if (cordPanels.has(pIndex)) velocities[v * 4 + 3] = CORD_SLOWING;
   }
@@ -1720,6 +1728,7 @@ export function buildGarmentMesh(
     stitchesU32,
     slitPairs: new Uint32Array(slitPairs),
     heldPairs: new Uint32Array(heldPairs),
+    heldCorners: new Uint32Array(heldCorners),
     seamLines: new Uint32Array(seamLineValues),
     flatCorners: flat.length,
     cords: new Uint32Array(cordValues),

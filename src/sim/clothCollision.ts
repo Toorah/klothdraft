@@ -6,6 +6,8 @@ const LAYER_THICKNESS = 0.004;
 /** Pairs further apart than this are not looked at (m). */
 const SEARCH_MARGIN = 0.02;
 const NONE = 0xffffffff;
+/** Set in `weld` where layers may touch. */
+const HELD = 0x80000000;
 
 export interface CollisionMesh {
   numEdges: number;
@@ -73,6 +75,8 @@ export function buildCollisionMesh(mesh: GarmentMeshData): CollisionMesh {
   // Pushing apart what a knot pulls together would never come to rest.
   join(mesh.heldPairs, mesh.heldPairs.length / 2);
   for (let v = 0; v < numVerts; v++) weld[v] = root(v);
+  const held = new Set([...mesh.heldCorners].map((v) => weld[v]));
+  for (let v = 0; v < numVerts; v++) if (held.has(weld[v])) weld[v] = (weld[v]! | HELD) >>> 0;
 
   return {
     numEdges: edges.length / 4,

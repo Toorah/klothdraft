@@ -91,11 +91,15 @@ describe('knots', () => {
     const mesh = build(jacket);
     const { weld } = buildCollisionMesh(mesh);
     const names = [...new Set(mesh.heldPairs)].map((v) => jacket.panels[mesh.panelIds[v]!]!.name);
-    expect(new Set(names)).toEqual(new Set(['Tie 1', 'Tie 2', 'Left front', 'Right front']));
+    expect(new Set(names)).toEqual(new Set(['Tie 1', 'Tie 2']));
     for (let i = 0; i < mesh.heldPairs.length; i += 2) expect(weld[mesh.heldPairs[i]!]).toBe(weld[mesh.heldPairs[i + 1]!]);
     // Only close to those places
     expect(new Set(mesh.heldPairs).size).toBeLessThan(30);
     expect(build(wrapJacket(false)).heldPairs).toHaveLength(0);
+    // The layers may touch at the knot and at both ends that are sewn on, and only there.
+    const touching = new Set([...mesh.panelIds.keys()].filter((v) => weld[v]! >= 0x80000000).map((v) => jacket.panels[mesh.panelIds[v]!]!.name));
+    expect(touching).toEqual(new Set(['Tie 1', 'Tie 2', 'Left front', 'Right front']));
+    expect(buildCollisionMesh(build(wrapJacket(false))).weld.every((w) => w < 0x80000000)).toBe(true);
   });
 
   it('are saved, loaded and printed', () => {

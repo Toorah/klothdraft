@@ -242,6 +242,8 @@ export interface GarmentMeshData {
   slitPairs: Uint32Array;
   /** Corners of two ties close to their knot, two by two. It holds them together, so they never collide. */
   heldPairs: Uint32Array;
+  /** Corners at a knot or where a tie is sewn on, where layers may touch. */
+  heldCorners: Uint32Array;
   seamLines: Uint32Array;        // (sewn edge segments + edge-to-edge connectors) * 3 (vA, vB, seamColorRgba8)
   /** Strips to draw along the edges of the pieces: two corners, width in m as float bits. Those of open edges show the thickness
    * of the fabric; those of sewn edges have a negative width and cover the gap in the seam. */
