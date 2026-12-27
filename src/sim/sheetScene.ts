@@ -5,24 +5,28 @@ import { SKINNED_VERTEX_STRIDE } from './avatarLoader';
 import { PREVIEW_FLOOR } from './previewObject';
 
 /** All in cm. The sheet hangs from the corners of its upper edge, which are closer together than it is wide, so it sags. */
-export const SHEET_WIDTH = 120;
-export const SHEET_LENGTH = 140;
-const HANGS_APART = 102;
-const HANGS_AT = 140;
+export const SHEET_WIDTH = 84;
+export const SHEET_LENGTH = 95;
+const HANGS_APART = 72;
+/** Higher than the sheet is long, so that it clears the floor. */
+const HANGS_AT = 102;
+/** Behind the middle of the stone, so that the sheet lies over its top. */
+const HANGS_BEHIND = 20;
 /** How far from a corner the cloth is held, as by a clip. */
 const CLIP = 3;
+/** Finer cloth would fall in slow motion on common devices. */
 const DETAIL = 2.4;
 
 /** The stone, in metres. */
-const STONE_MIDDLE = 0.33;
-const STONE_SIZE = [0.31, 0.36, 0.25] as const;
+const STONE_MIDDLE = 0.27;
+const STONE_SIZE = [0.18, 0.31, 0.16] as const;
 /** Bumps and hollows: the way they point, how far they stand out, and how narrow they are. */
 const BUMPS: ReadonlyArray<readonly [x: number, y: number, z: number, out: number, narrow: number]> = [
-  [-0.55, 0.8, 0.25, 0.28, 7],
-  [0.75, 0.35, 0.55, 0.3, 8],
-  [0.25, 0.75, 0.6, -0.16, 9],
-  [-0.6, -0.1, 0.8, 0.22, 9],
-  [0.3, 0.2, -0.95, 0.15, 6],
+  [-0.6, 0.75, 0.25, 0.5, 12],
+  [0.85, 0.3, 0.45, 0.65, 10],
+  [0.3, 0.8, 0.45, -0.2, 9],
+  [-0.65, -0.05, 0.75, 0.45, 11],
+  [0.3, 0.2, -0.95, 0.35, 8],
 ];
 
 export interface Stone {
@@ -78,7 +82,7 @@ export function makeStone(): Stone {
   return { positions: new Float32Array(positions), indices: new Uint32Array(indices), vertexBytes };
 }
 
-/** The sheet before it falls: smooth, bent forward and sloping down in front of the stone. */
+/** The sheet before it falls: smooth, bent forward and sloping down over the stone. */
 export function makeSheet(fabric: FabricPreset): GarmentMeshData {
   const corners = [[0, 0], [SHEET_WIDTH, 0], [SHEET_WIDTH, SHEET_LENGTH], [0, SHEET_LENGTH]] as const;
   const panel: PatternPanel = {
@@ -95,7 +99,7 @@ export function makeSheet(fabric: FabricPreset): GarmentMeshData {
   let half = 1;
   for (let i = 0; i < 30; i++) half -= (Math.sin(half) / half - HANGS_APART / SHEET_WIDTH) / ((half * Math.cos(half) - Math.sin(half)) / half ** 2);
   const radius = SHEET_WIDTH / 2 / half;
-  const slope = (50 * Math.PI) / 180;
+  const slope = (30 * Math.PI) / 180;
   for (let v = 0; v < mesh.numVerts; v++) {
     const [x, y] = [mesh.uvs[v * 2]!, mesh.uvs[v * 2 + 1]!];
     const turn = (x / SHEET_WIDTH - 0.5) * 2 * half;
@@ -104,7 +108,7 @@ export function makeSheet(fabric: FabricPreset): GarmentMeshData {
     const at = [
       (radius * Math.sin(turn)) / 100,
       PREVIEW_FLOOR + (HANGS_AT - down * Math.sin(slope) + bulge * Math.cos(slope)) / 100,
-      (down * Math.cos(slope) + bulge * Math.sin(slope)) / 100,
+      (down * Math.cos(slope) - HANGS_BEHIND + bulge * Math.sin(slope)) / 100,
       1,
     ];
     mesh.positions.set(at, v * 4);

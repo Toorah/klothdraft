@@ -15,7 +15,7 @@ import { steadyPush } from './wiggle';
 import { windAt } from './wind';
 
 const STEPS_PER_SECOND = 140;
-const ROUNDS = 24;
+const ROUNDS = 16;
 /** So many steps after the last push the cloth hangs still, and is only drawn. */
 const SETTLING_STEPS = 10 * STEPS_PER_SECOND;
 /** From behind, so that it lifts the cloth off the stone. */
@@ -44,7 +44,7 @@ export class FabricSheet {
   /** The step at which something last moved the cloth. */
   private movedAt = 0;
   private wiggleStep = 0;
-  private camera = { yaw: 0.45, pitch: 0.12, dist: 2.3, targetY: PREVIEW_FLOOR + 0.7 };
+  private camera = { yaw: 0.45, pitch: 0.12, dist: 1.75, targetY: PREVIEW_FLOOR + 0.55 };
 
   /** The fabric that the sheet was made of, and the one it has to be made of. */
   private madeOf = '';
@@ -62,7 +62,7 @@ export class FabricSheet {
     const stone = makeStone();
     this.form = viewport.makeForm(stone.vertexBytes, stone.indices);
     this.stone = { positions: stone.positions, stride: 3, indices: stone.indices };
-    this.sdf = bakeSdf(stone.positions, stone.indices, 80, 88, 72);
+    this.sdf = bakeSdf(stone.positions, stone.indices, 64, 96, 56);
     this.canvas.setAttribute('role', 'img');
     this.context = this.canvas.getContext('webgpu')!;
     this.context.configure({ device: viewport.device, format: navigator.gpu.getPreferredCanvasFormat(), alphaMode: 'opaque' });
@@ -72,6 +72,11 @@ export class FabricSheet {
   /** Makes everything larger (above 1) or smaller. */
   zoom(factor: number): void {
     this.camera.dist = Math.min(FARTHEST, Math.max(NEAREST, this.camera.dist / factor));
+  }
+
+  /** Hangs the sheet up again, such as after pulling it out of shape. */
+  reset(): void {
+    this.madeOf = '';
   }
 
   /** Called for every screen refresh while the page is open. */
@@ -146,7 +151,7 @@ export class FabricSheet {
         bodyStiffness: 2200,
         friction: 0.65,
         wiggle: this.wiggle ? steadyPush('strong', this.wiggleStep++) : undefined,
-        wind: this.wind ? windAt('medium', WIND_FROM, this.step) : undefined,
+        wind: this.wind ? windAt('light', WIND_FROM, this.step) : undefined,
         floorY: PREVIEW_FLOOR,
       });
       const encoder = device.createCommandEncoder({ label: 'fabric_sheet_step' });

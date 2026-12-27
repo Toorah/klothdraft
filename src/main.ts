@@ -1853,6 +1853,7 @@ async function main(): Promise<void> {
       setToggle(b, fabricSheet[setting]);
     });
   }
+  document.getElementById('btn-sheet-reset')!.addEventListener('click', () => fabricSheet?.reset());
   document.getElementById('btn-sheet-closer')!.addEventListener('click', () => fabricSheet?.zoom(1.25));
   document.getElementById('btn-sheet-farther')!.addEventListener('click', () => fabricSheet?.zoom(1 / 1.25));
 

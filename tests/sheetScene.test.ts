@@ -25,8 +25,8 @@ describe('the sheet of fabric', () => {
     const held = Array.from({ length: sheet.numVerts }, (_, v) => v).filter((v) => sheet.pinTargets[v * 4 + 3]! > 0);
     expect(held.length).toBeGreaterThan(1);
     for (const v of held) {
-      expect(Math.abs(at(v)[0]!)).toBeGreaterThan(0.45);
-      expect(at(v)[1]!).toBeGreaterThan(PREVIEW_FLOOR + 1.35);
+      expect(Math.abs(at(v)[0]!)).toBeGreaterThan(0.3);
+      expect(at(v)[1]!).toBeGreaterThan(PREVIEW_FLOOR + 0.97);
     }
     expect(held.some((v) => at(v)[0]! < 0) && held.some((v) => at(v)[0]! > 0)).toBe(true);
   });
@@ -39,7 +39,7 @@ describe('the sheet of fabric', () => {
         nearest = Math.min(nearest, Math.hypot(x - stone.positions[i]!, y - stone.positions[i + 1]!, z - stone.positions[i + 2]!));
       }
     }
-    expect(nearest).toBeGreaterThan(0.05);
+    expect(nearest).toBeGreaterThan(0.03);
   });
 });
 
@@ -53,5 +53,5 @@ it('the stone stands on the floor and has its front outside', () => {
     const [a, b, c] = [0, 1, 2].map((k) => Array.from(positions.subarray(indices[t + k]! * 3, indices[t + k]! * 3 + 3))) as [number[], number[], number[]];
     volume += (a[0]! * (b[1]! * c[2]! - b[2]! * c[1]!) + a[1]! * (b[2]! * c[0]! - b[0]! * c[2]!) + a[2]! * (b[0]! * c[1]! - b[1]! * c[0]!)) / 6;
   }
-  expect(volume).toBeGreaterThan(0.05);
+  expect(volume).toBeGreaterThan(0.02);
 });
