@@ -8,6 +8,8 @@ export const BUTTON_SIZE = 1.5;
 export const HOLE_EXTRA = 0.3;
 /** Width of a new knot (cm). It is only for looks. */
 export const KNOT_SIZE = 3;
+/** The same on a round cord. */
+export const CORD_KNOT_SIZE = 1.5;
 
 export function mapButtons(
   buttons: ButtonMark[] | undefined,

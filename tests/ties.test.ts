@@ -1,12 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_FABRICS } from '../src/fabric/presets';
-import { closureState, fastenings, renewButtons, setAllOpen } from '../src/pattern/closures';
-import { allPoints } from '../src/pattern/innerLines';
+import { closureState, CORD_KNOT_SIZE, fastenings, KNOT_SIZE, renewButtons, setAllOpen } from '../src/pattern/closures';
+import { allPoints, placeOf } from '../src/pattern/innerLines';
 import { innerLinePaths } from '../src/pattern/marks';
-import { addTie, NEW_TIE, tieSpot } from '../src/pattern/ties';
+import { addTie, CORD, isCord, NEW_TIE, setCord, setTieWidth, stripOf, tieSpot } from '../src/pattern/ties';
 import { buildGarmentMesh } from '../src/pattern/triangulate';
 import { parseProjectJson, serializeProject } from '../src/project/storage';
 import { tiedJacket, wrapJacket } from '../src/pattern/wrapJacket';
+import type { PatternPanel } from '../src/types';
 
 const build = ({ panels, seams }: ReturnType<typeof tiedJacket>) => buildGarmentMesh(panels, seams, DEFAULT_FABRICS, 2.2);
 const LEFT = 2;
@@ -99,5 +100,85 @@ describe('knots', () => {
     expect(copy.buttons![0]!.hole).toBeUndefined();
     panels.find((p) => p.name === 'Tie 2')!.buttons![0]!.kind = 'hole';
     expect(fastenings(panels)).toEqual([]);
+  });
+});
+
+describe('a round cord', () => {
+  const tieOf = ({ panels }: ReturnType<typeof tiedJacket>, name = 'Tie 1') => panels.find((p) => p.name === name)!;
+  const width = (tie: PatternPanel) => stripOf(tie)!.width;
+
+  it('is as thick as set, with the line it is sewn to and the knots to match, and can be flat again', () => {
+    const jacket = tiedJacket();
+    const tie = tieOf(jacket);
+    const before = structuredClone(jacket);
+    const lineWidth = () => {
+      const seam = jacket.seams.find((s) => s.panelA === tie.id)!;
+      const [a, b] = placeOf(jacket.panels.find((p) => p.id === seam.panelB)!, seam.edgeB)!.points;
+      return Math.hypot(a!.x - b!.x, a!.y - b!.y);
+    };
+    setCord(jacket, tie, true);
+    expect(isCord(tie)).toBe(true);
+    expect(width(tie)).toBeCloseTo(CORD.width);
+    expect(lineWidth()).toBeCloseTo(CORD.width);
+    expect(fastenings(jacket.panels).map(({ button, hole }) => [button.size, hole.size])).toEqual([[CORD_KNOT_SIZE, CORD_KNOT_SIZE]]);
+    setTieWidth(jacket, tie, 1);
+    expect([width(tie), lineWidth()]).toEqual([expect.closeTo(1), expect.closeTo(1)]);
+    setCord(jacket, tie, false);
+    const old = tieOf(before);
+    tie.points.forEach((p, i) => {
+      expect(p.x).toBeCloseTo(old.points[i]!.x);
+      expect(p.y).toBeCloseTo(old.points[i]!.y);
+    });
+    expect(tie.buttons![0]!.at.x).toBeCloseTo(old.buttons![0]!.at.x);
+    expect(tie.buttons![0]!.at.y).toBeCloseTo(old.buttons![0]!.at.y);
+    expect(tie.buttons![0]!.size).toBe(KNOT_SIZE);
+  });
+
+  it('is drawn as a tube over its whole length, and its cloth comes last', () => {
+    const jacket = tiedJacket();
+    expect(build(jacket).cords).toHaveLength(0);
+    expect(build(jacket).flatCorners).toBe(build(jacket).indexBuffer.length);
+    const tie = tieOf(jacket);
+    setCord(jacket, tie, true);
+    const mesh = build(jacket);
+    const cord = jacket.panels.indexOf(tie);
+    const isOfCord = [...mesh.indexBuffer].map((v) => mesh.panelIds[v] === cord);
+    expect(isOfCord.indexOf(true)).toBe(mesh.flatCorners);
+    expect(isOfCord.lastIndexOf(false)).toBe(mesh.flatCorners - 1);
+    expect(mesh.indexBuffer).toHaveLength(mesh.numFaces * 3);
+    const middle = (i: number) =>
+      [0, 1, 2].map((k) => (mesh.positions[mesh.cords[i]! * 4 + k]! + mesh.positions[mesh.cords[i + 1]! * 4 + k]!) / 2);
+    let total = 0;
+    for (let i = 0; i < mesh.cords.length; i += 9) {
+      expect([...mesh.cords.subarray(i, i + 8)].every((v) => mesh.panelIds[v] === cord)).toBe(true);
+      const [a, b] = [middle(i + 2), middle(i + 4)];
+      total += Math.hypot(...a.map((x, k) => x - b[k]!));
+    }
+    expect(total).toBeCloseTo(0.3, 2);
+    expect(new Float32Array(mesh.cords.buffer)[8]).toBeCloseTo(CORD.width / 200);
+  });
+
+  it('is sewn on at every mesh detail, however thin', () => {
+    const jacket = tiedJacket();
+    const tie = tieOf(jacket);
+    setCord(jacket, tie, true);
+    for (const width of [CORD.min, CORD.width, CORD.max]) {
+      setTieWidth(jacket, tie, width);
+      for (const step of [3, 2.2, 1.8, 1.2]) {
+        const mesh = buildGarmentMesh(jacket.panels, jacket.seams, DEFAULT_FABRICS, step);
+        const pairs = Array.from({ length: mesh.numStitches }, (_, i) => [0, 1].map((k) => jacket.panels[mesh.panelIds[mesh.stitchesU32[i * 2 + k]!]!]!.name));
+        expect(pairs.filter(([a, b]) => a === 'Tie 1' && b === 'Left front').length).toBeGreaterThanOrEqual(2);
+      }
+    }
+  });
+
+  it('is saved, and is flat again once it has another shape', () => {
+    const jacket = tiedJacket();
+    setCord(jacket, tieOf(jacket), true);
+    const loaded = parseProjectJson(serializeProject({ name: 'x', ...jacket, fabrics: DEFAULT_FABRICS, selectedPanelId: null }));
+    expect(loaded.panels.map(isCord)).toEqual(jacket.panels.map(isCord));
+    const tie = tieOf(jacket);
+    tie.points.push({ x: 0, y: 0 });
+    expect(isCord(tie)).toBe(false);
   });
 });

@@ -2,10 +2,11 @@
 // Pure TypeScript PDF 1.4 vector generator — zero external dependencies, exact 1 cm = 72/2.54 pt.
 
 // Changed from upstream Atelier 3D: draws each piece's own seam allowance, darts, pleats, notches and grainline, and lines inside it;
-// curves with a single handle print as drawn; pages can overlap.
+// curves with a single handle print as drawn; pages can overlap; names round cords.
 import type { PatternPanel } from '../types';
 import { edgeCurve } from './curve';
 import { allowanceOf, innerLinePaths, markLines, maxAllowance, type MarkKind } from './marks';
+import { isCord } from './ties';
 
 export type PaperFormat = 'letter' | 'a4' | 'a0';
 
@@ -326,7 +327,7 @@ function buildPageStream(
     const cy = (box.minY + box.maxY) * 0.5;
     const allowances = opts.marks.has('allowance') ? [...new Set(panel.points.map(allowanceOf))] : [0];
     const allowanceText = allowances.length > 1 ? 'varying' : `${allowances[0]!.toFixed(1)}cm`;
-    const label = `${panel.name}${Math.max(...allowances) > 0 ? ` (+${allowanceText} SA)` : ''}`;
+    const label = `${panel.name}${isCord(panel) ? ', round cord' : ''}${Math.max(...allowances) > 0 ? ` (+${allowanceText} SA)` : ''}`;
     cmds.push('BT /F1 10 Tf 0.12 0.12 0.14 rg');
     cmds.push(`${fmt(toX(cx) - label.length * 2.6)} ${fmt(toY(cy) + 6)} Td`);
     cmds.push(`(${escapePdfText(label)}) Tj`);

@@ -38,7 +38,7 @@ export interface DrawTargets {
 export type DrawnCloth = Pick<
   NedoSolver,
   | 'posBuf' | 'uvBuf' | 'colorBuf' | 'normalBuf' | 'indexBuf' | 'triangles' | 'sheer'
-  | 'edgeStripBuf' | 'numEdgeStrips' | 'seamLineBuf' | 'numSeamLines'
+  | 'flatCorners' | 'cordBuf' | 'numCords' | 'edgeStripBuf' | 'numEdgeStrips' | 'seamLineBuf' | 'numSeamLines'
   | 'closureLineBuf' | 'numClosureLines' | 'buttonBuf' | 'numButtons'
 >;
 
@@ -168,6 +168,7 @@ export class Viewport3D {
   private clothPipeline: GPURenderPipeline;
   private sheerClothPipeline: GPURenderPipeline;
   private edgeStripPipeline: GPURenderPipeline;
+  private cordPipeline: GPURenderPipeline;
   private seamLinePipeline: GPURenderPipeline;
   private buttonPipeline: GPURenderPipeline;
   private staticPipeline: GPURenderPipeline;
@@ -390,6 +391,29 @@ export class Viewport3D {
       },
       fragment: { module: mod, entryPoint: 'edge_strip_fs', targets: [{ format }] },
       primitive: { topology: 'triangle-strip', cullMode: 'none' },
+      depthStencil: { format: 'depth24plus', depthWriteEnabled: true, depthCompare: 'less' },
+      multisample: { count: SAMPLES },
+    });
+
+    // --- Cords (a round tube for each stretch) ---
+    this.cordPipeline = device.createRenderPipeline({
+      label: 'cord_render',
+      layout: clothLayout,
+      vertex: {
+        module: mod,
+        entryPoint: 'cord_vs',
+        buffers: [{
+          arrayStride: 36,
+          stepMode: 'instance',
+          attributes: [
+            { shaderLocation: 0, offset: 0, format: 'uint32x4' },
+            { shaderLocation: 1, offset: 16, format: 'uint32x4' },
+            { shaderLocation: 2, offset: 32, format: 'float32' },
+          ],
+        }],
+      },
+      fragment: { module: mod, entryPoint: 'edge_strip_fs', targets: [{ format }] },
+      primitive: { topology: 'triangle-list', cullMode: 'none' },
       depthStencil: { format: 'depth24plus', depthWriteEnabled: true, depthCompare: 'less' },
       multisample: { count: SAMPLES },
     });
@@ -1118,7 +1142,13 @@ export class Viewport3D {
       rpass.setPipeline(cloth.sheer ? this.sheerClothPipeline : this.clothPipeline);
       rpass.setBindGroup(0, groups.main);
       rpass.setIndexBuffer(cloth.indexBuf, 'uint32');
-      rpass.drawIndexed(cloth.triangles.length);
+      rpass.drawIndexed(cloth.flatCorners);
+
+      if (cloth.cordBuf) {
+        rpass.setPipeline(this.cordPipeline);
+        rpass.setVertexBuffer(0, cloth.cordBuf);
+        rpass.draw(288, cloth.numCords); // 6 rings of 8 sides, see cord_vs
+      }
 
       if (cloth.edgeStripBuf) {
         rpass.setPipeline(this.edgeStripPipeline);

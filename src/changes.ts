@@ -4,6 +4,7 @@ export const CHANGES: ReadonlyArray<{ date: string; items: readonly string[] }> 
   {
     date: '2026-12-27',
     items: [
+      'Ties can be round cords: select a tie and turn on Round cord. Its thickness can be set there too.',
       'Two more sliders for the shape of the mannequin: bust height and bust fullness. The bust measurement stays as typed.',
       'Phones, and tablets held upright, have a layout of their own: one view at a time with a small switch for 2D and 3D, tools at the bottom, and a panel that comes up from below. While a finger places or moves a point, a magnifier shows the spot under it.',
       'Where 3D does not work, a window now says why, what to use instead, and how to take your patterns along.',

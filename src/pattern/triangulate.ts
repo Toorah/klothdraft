@@ -18,6 +18,7 @@ import { aroundAxis, multiply, NO_ROTATION, placementRotation, rotate, turnBetwe
 import { curvePoint, edgeCurve, type EdgeCurve } from './curve';
 import { foldPleats, lineAcross, pleatLean, pleatSpacing, type PleatFold, type PleatLine } from './pleats';
 import { closedShapes } from './pressure';
+import { isCord, stripOf } from './ties';
 import { edgePath, fractionAt, grainOf, pointOn, takenOn, toSewn, type EdgePath } from './marks';
 import { clothLook, edgeThickness } from '../fabric/surface';
 import { separateStartLayers, type ButtonPair, type PlacedPiece } from './startLayers';
@@ -998,6 +999,8 @@ function emptyMesh(): GarmentMeshData {
     stitchesU32: new Uint32Array(2),
     slitPairs: new Uint32Array(0),
     seamLines: new Uint32Array(0),
+    flatCorners: 0,
+    cords: new Uint32Array(0),
     edgeStrips: new Uint32Array(0),
     closureLines: new Uint32Array(0),
     buttons: new Uint32Array(0),
@@ -1298,7 +1301,9 @@ export function buildGarmentMesh(
     };
     const rangeA = rangeOf(infoA, seam.edgeA, seam.countA);
     const rangeB = rangeOf(infoB, seam.edgeB, seam.countB);
-    if (!rangeA || !rangeB || rangeA.count <= 0 || rangeB.count <= 0) continue;
+    // A line shorter than the mesh spacing, such as that of a cord, can be a single point.
+    const isEmpty = (range?: EdgeRange) => !range || (range.count <= 0 && !range.sewn?.length);
+    if (!rangeA || !rangeB || isEmpty(rangeA) || isEmpty(rangeB)) continue;
 
     const color = seamColorRgba8(seamIndex);
     for (const [info, range] of [[infoA, rangeA], [infoB, rangeB]] as const) {
@@ -1407,6 +1412,24 @@ export function buildGarmentMesh(
     record(c, a, b);
   }
 
+  // Cords are drawn as round tubes along the middle between their two long sides.
+  const cordPanels = new Set(panels.flatMap((panel, i) => (isCord(panel) ? [i] : [])));
+  const cordValues: number[] = [];
+  for (const i of cordPanels) {
+    const info = panelInfoByPanelId.get(panels[i]!.id);
+    const { ends, width } = stripOf(panels[i]!)!;
+    if (!info) continue;
+    const [there, back] = ends.map((end) => edgePoints(info.edgeRanges[(end + 1) % 4]!, info.boundaryCount)) as [number[], number[]];
+    back.reverse();
+    const last = Math.max(there.length, back.length) - 1;
+    const at = (side: number[], k: number) =>
+      info.globalStart + side[Math.round((Math.min(last, Math.max(0, k)) / last) * (side.length - 1))]!;
+    for (let k = 0; k < last; k += 1) {
+      for (const near of [k - 1, k, k + 1, k + 2]) cordValues.push(at(there, near), at(back, near));
+      cordValues.push(floatBits(width * 0.005));
+    }
+  }
+
   const sewn = new Set(stitchValues);
   const edgeStripValues: number[] = [];
   const hingeValues: number[] = [];
@@ -1414,6 +1437,7 @@ export function buildGarmentMesh(
   const hingeRests: number[] = [];
   for (const [key, record] of hingeMap) {
     if (record.opp1 === undefined) {
+      if (cordPanels.has(facePanelValues[record.face0]!)) continue;
       // In the order in which its triangle has them, which tells the sides of the fabric apart.
       const corners = faceValues.slice(record.face0 * 3, record.face0 * 3 + 3);
       const first = corners[(corners.indexOf(record.opp0) + 1) % 3]!;
@@ -1610,10 +1634,11 @@ export function buildGarmentMesh(
     facesU32[f * 4 + 1] = b;
     facesU32[f * 4 + 2] = c;
     facesU32[f * 4 + 3] = 0;
-    indexBuffer[f * 3] = a;
-    indexBuffer[f * 3 + 1] = b;
-    indexBuffer[f * 3 + 2] = c;
   }
+  const isFlat = (_: number, i: number) => !cordPanels.has(facePanelValues[Math.floor(i / 3)]!);
+  const flat = faceValues.filter(isFlat);
+  indexBuffer.set(flat);
+  indexBuffer.set(faceValues.filter((v, i) => !isFlat(v, i)), flat.length);
 
   const dmInv = new Float32Array(numFaces * 4);
   for (let i = 0; i < numFaces * 4; i += 1) dmInv[i] = faceDmValues[i] ?? 0;
@@ -1664,6 +1689,8 @@ export function buildGarmentMesh(
     stitchesU32,
     slitPairs: new Uint32Array(slitPairs),
     seamLines: new Uint32Array(seamLineValues),
+    flatCorners: flat.length,
+    cords: new Uint32Array(cordValues),
     edgeStrips: new Uint32Array(edgeStripValues),
     closureLines: new Uint32Array(closureLineValues),
     buttons: new Uint32Array(buttonValues),

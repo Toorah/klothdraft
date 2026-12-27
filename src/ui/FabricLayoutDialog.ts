@@ -2,6 +2,7 @@
 import { polygonCentroid } from '../pattern/curve';
 import { layOnFabric, type FabricLayout } from '../pattern/fabricLayout';
 import { wornPieces } from '../pattern/layers';
+import { isCord } from '../pattern/ties';
 import { innerLinePaths, markLines, type MarkKind } from '../pattern/marks';
 import { linePolygon } from '../pattern/holes';
 import type { GarmentProject, Vec2 } from '../types';
@@ -60,7 +61,7 @@ export function initFabricLayout(closeMenus: () => void, getProject: () => Garme
       result.classList.toggle('short', isShort);
     };
     picture.replaceChildren();
-    const panels = wornPieces(getProject()).filter((p) => p.points.length >= 3 && p.fabricId === fabricSelect.value);
+    const panels = wornPieces(getProject()).filter((p) => p.points.length >= 3 && !isCord(p) && p.fabricId === fabricSelect.value);
     if (panels.length === 0) return show('There are no pieces to lay out.');
     if (!widthInput.value || !widthInput.checkValidity()) return show('Enter the width of the fabric, from 1 to 500 cm.');
     if (!lengthInput.checkValidity()) return show('Enter a length from 1 to 10000 cm, or leave it empty.');
@@ -89,7 +90,7 @@ export function initFabricLayout(closeMenus: () => void, getProject: () => Garme
   byId('mi-fabric-layout').addEventListener('click', () => {
     closeMenus();
     const project = getProject();
-    const used = new Set(wornPieces(project).map((p) => p.fabricId));
+    const used = new Set(wornPieces(project).filter((p) => !isCord(p)).map((p) => p.fabricId));
     const before = fabricSelect.value;
     fabricSelect.replaceChildren(...project.fabrics.filter((f) => used.has(f.id)).map((f) => new Option(f.name, f.id)));
     if (used.has(before)) fabricSelect.value = before;

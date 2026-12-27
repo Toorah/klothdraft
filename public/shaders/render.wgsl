@@ -416,6 +416,68 @@ fn edge_strip_vs(
     return out;
 }
 
+/// A round tube along the middle of a narrow strip of cloth, from the second to the third of four places along it.
+/// `radius` is that of the cord. The first and last ring close the ends; between two stretches they are inside the cord.
+@vertex
+fn cord_vs(
+    @builtin(vertex_index) vid: u32,
+    @location(0) first: vec4<u32>,
+    @location(1) second: vec4<u32>,
+    @location(2) radius: f32,
+) -> ClothVSOut {
+    var ats = array<vec2<u32>, 6>(vec2(0u, 0u), vec2(1u, 0u), vec2(0u, 1u), vec2(0u, 1u), vec2(1u, 0u), vec2(1u, 1u));
+    let at = ats[vid % 6u];
+    let band = vid / 48u;
+    let ring = band + at.x;
+    let t = clamp((f32(ring) - 1.0) * 0.25, 0.0, 1.0);
+
+    // A smooth curve through the middles.
+    let p0 = (positions[first.x].xyz + positions[first.y].xyz) * 0.5;
+    let p1 = (positions[first.z].xyz + positions[first.w].xyz) * 0.5;
+    let p2 = (positions[second.x].xyz + positions[second.y].xyz) * 0.5;
+    let p3 = (positions[second.z].xyz + positions[second.w].xyz) * 0.5;
+    let start = (p2 - p0) * 0.5;
+    let end = (p3 - p1) * 0.5;
+    let bend = 3.0 * (p2 - p1) - 2.0 * start - end;
+    let close = start + end - 2.0 * (p2 - p1);
+    let middle = p1 + t * (start + t * (bend + t * close));
+    let along = cord_dir(start + t * (2.0 * bend + t * 3.0 * close), p2 - p1);
+
+    // The sides follow those of the strip. A turn by one of the 8 sides looks the same, so only the rest is twisted.
+    let from_side = cord_side(positions[first.w].xyz - positions[first.z].xyz, cord_dir(start, p2 - p1));
+    let to_dir = cord_dir(end, p2 - p1);
+    let to_side = cord_side(positions[second.y].xyz - positions[second.x].xyz, to_dir);
+    let carried = cord_side(from_side, to_dir);
+    let turn = atan2(dot(cross(carried, to_side), to_dir), dot(carried, to_side));
+    let eighth = 0.78539816;
+    let angle = (f32((vid / 6u) % 8u + at.y) * eighth) + (turn - round(turn / eighth) * eighth) * t;
+    let side = cord_side(from_side, along);
+    let out_n = side * cos(angle) + cross(along, side) * sin(angle);
+
+    var out = cloth_corner(select(first.z, second.x, t > 0.5));
+    let is_end = ring == 0u || ring == 6u;
+    out.world_pos = middle + out_n * select(radius, 0.0, is_end);
+    out.world_norm = select(select(out_n, along, band == 5u), -along, band == 0u);
+    out.uv = mix(uvs[first.z], uvs[second.x], t) + vec2<f32>(angle * radius * 100.0, 0.0);
+    out.hollow = 0.0;
+    out.fit = mix(vert_normals[first.z].w, vert_normals[second.x].w, t);
+    out.clip_pos = cam.view_proj * vec4<f32>(out.world_pos, 1.0);
+    return out;
+}
+
+/// `d` as a unit vector, or `other` if `d` has no length.
+fn cord_dir(d: vec3<f32>, other: vec3<f32>) -> vec3<f32> {
+    let v = select(other, d, dot(d, d) > 1e-10);
+    return v / max(length(v), 1e-9);
+}
+
+/// `side` made square to `along`, or any such direction if they are the same.
+fn cord_side(side: vec3<f32>, along: vec3<f32>) -> vec3<f32> {
+    let flat = side - along * dot(side, along);
+    let any = cross(along, select(vec3<f32>(0.0, 1.0, 0.0), vec3<f32>(1.0, 0.0, 0.0), abs(along.y) > 0.9));
+    return cord_dir(select(any, flat, dot(flat, flat) > 1e-10), any);
+}
+
 /// `is_edge`: the strip along an edge, which is too narrow for anything that compares neighbouring pixels.
 fn shade_cloth(in: ClothVSOut, front_facing: bool, is_edge: bool) -> vec3<f32> {
     let nl = length(in.world_norm);
