@@ -422,8 +422,10 @@ async function main(): Promise<void> {
     try {
       const adapter = await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' });
       if (!adapter) {
-        // An app that shows this page in its own window can switch WebGPU off, and so can the browser's settings.
-        throw new Error('the browser gives no access to the graphics chip. Drafting still works. If this page is open inside another app, open it in Chrome instead. In Chrome, check that graphics acceleration is on, then restart it.');
+        // Chrome does this for chips it doesn't support, with graphics acceleration off, and after the graphics process crashed.
+        const gl = document.createElement('canvas').getContext('webgl');
+        const chip = gl ? String(gl.getParameter(gl.getExtension('WEBGL_debug_renderer_info')?.UNMASKED_RENDERER_WEBGL ?? gl.RENDERER)) : 'none found';
+        throw new Error(`the browser gives no access to the graphics chip (${chip}). Drafting still works. Close the browser completely and open it again. If that does not help, it may not support this chip.`);
       }
       halfPrecision = adapter.features.has('shader-f16');
       device = await adapter.requestDevice({ requiredFeatures: halfPrecision ? ['shader-f16'] : [] });
