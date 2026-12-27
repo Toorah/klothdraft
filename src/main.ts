@@ -10,7 +10,7 @@
 // a linked tablet sends its pattern to the computer; privacy and cookies; pressure inside closed shapes;
 // library of presets and own patterns; layers; frame rate in the 3D view; wind; text boxes in the pattern.
 import type { AvatarMeasurements, FabricPreset, GarmentProject, PatternPanel, PlacementZone, SheetReference, TextBox } from './types';
-import { PRESETS, type Preset } from './pattern/presets';
+import { explanation, PRESETS, type Preset } from './pattern/presets';
 import { closedButtons, closureState, renewButtons, setAllOpen } from './pattern/closures';
 import { exportPanelsToSvg, importSvgToPanels } from './pattern/svgIO';
 import { exportPanelsToPdf, planPdfTiles, type PaperFormat } from './pattern/pdfExport';
@@ -165,6 +165,7 @@ function createPresetProject(preset: Preset | null, fabrics: FabricPreset[]): Ga
     selectedPanelId: panels[0]?.id ?? null,
     ...(preset?.pressure && { pressure: preset.pressure }),
     ...(preset?.hideBody && { hideBody: true }),
+    ...(preset && { texts: [explanation(panels, preset.about)] }),
     avatarGender: 'female',
     measurements: getDefaultMeasurements('female'),
   };

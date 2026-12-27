@@ -1,4 +1,4 @@
-// Changed from upstream Atelier 3D: pillow, tops with sleeves, shirt, skirts and trousers; garments worn over each other; the list of presets.
+// Changed from upstream Atelier 3D: pillow, tops with sleeves, shirt, skirts and trousers; garments worn over each other; the list of presets, with explanations.
 // Built-in 2D pattern presets for Atelier 3D.
 //
 // All pattern coordinates are centimetres in a y-up drafting space.  The
@@ -13,6 +13,7 @@ import type {
   PatternPoint,
   Pleat,
   Seam,
+  TextBox,
   Vec2,
 } from '../types';
 import { BUTTON_SIZE, HOLE_EXTRA } from './closures';
@@ -697,6 +698,8 @@ export interface Preset {
   /** Also the name of its 3D picture, public/presets/<id>.webp, which scripts/preset_pictures.mjs makes. */
   id: string;
   name: string;
+  /** Which feature it shows, and how to find or add it by hand, for the text box below the pieces. */
+  about: string;
   /** With layer groups, the pieces keep their fabrics; otherwise all get the default one. */
   create(): { panels: PatternPanel[]; seams: Seam[]; groups?: LayerGroup[] };
   /** Pressure inside closed shapes, in pascals. */
@@ -707,42 +710,157 @@ export interface Preset {
   marks?: readonly MarkKind[];
 }
 
+const aboutPleats = (what: string, settings = '') =>
+  `This example shows ${what}.\nChoose a skirt piece, then tap a pleat to see its settings in Details. ${settings && `${settings} `}To add pleats, turn on Pleats under Marks, tap an edge and choose Add pleat.`;
+
+/** The explanation of a preset, below its pieces, in a size that can be read while all of it is in view. */
+export function explanation(panels: readonly PatternPanel[], text: string): TextBox {
+  const xs = panels.flatMap((panel) => panel.points.map((p) => p.x + panel.canvasOffset.x));
+  const ys = panels.flatMap((panel) => panel.points.map((p) => p.y + panel.canvasOffset.y));
+  const [left, bottom] = [Math.min(...xs), Math.min(...ys)];
+  const size = Math.max(Math.max(...xs) - left, Math.max(...ys) - bottom) / 28;
+  // The gap leaves room for the length below a selected piece.
+  return { id: 'about', text, x: left, y: bottom - 3.2 * size, size };
+}
+
 /** The presets of the library, in the order it shows them. A first visit opens the first one. */
 export const PRESETS: readonly Preset[] = [
-  { id: 'dress', name: 'Bodice + A-Line Dress', create: createBodiceALineDress },
-  { id: 'top', name: 'Classic Top', create: createSimpleTop },
-  { id: 'sleeved-top', name: 'Long-Sleeved Top', create: createSleevedTop },
-  { id: 'short-sleeved-top', name: 'Short-Sleeved Top', create: createShortSleevedTop },
-  { id: 'shirt', name: 'Shirt with Buttons', create: createButtonShirt },
-  { id: 'skirt', name: 'Skirt with Zipper and Darts', create: createDartedSkirt, marks: ['darts'] },
-  { id: 'one-piece-skirt', name: 'One-Piece Skirt', create: createOnePieceSkirt, marks: ['darts'] },
-  { id: 'pleated-skirt', name: 'Pleated Skirt', create: () => pleatedSkirt(60, pleatGroups()), marks: ['pleats'] },
-  { id: 'pressed-skirt', name: 'Skirt with Pressed Pleats', create: () => pleatedSkirt(60, pleatGroups(true)), marks: ['pleats'] },
+  {
+    id: 'dress',
+    name: 'Bodice + A-Line Dress',
+    about: 'This example shows seams. Edges with the same colour are sewn together.\nTo sew two edges, choose the Sew tool, tap one edge, then the other.',
+    create: createBodiceALineDress,
+  },
+  {
+    id: 'top',
+    name: 'Classic Top',
+    about: 'This example shows how pieces go on the body.\nChoose a piece to see Place on body in Details. Pick another place there to move the piece.',
+    create: createSimpleTop,
+  },
+  {
+    id: 'sleeved-top',
+    name: 'Long-Sleeved Top',
+    about: 'This example shows sleeves, each sewn to itself under the arm.\nChoose a sleeve to see Place on body in Details. Left arm and Right arm put a piece around that arm.',
+    create: createSleevedTop,
+  },
+  {
+    id: 'short-sleeved-top',
+    name: 'Short-Sleeved Top',
+    about: 'This example shows curved edges, at the top of the sleeves and around the armholes.\nTo see how a curve is made, choose a piece and turn on Edit points. To curve an edge, tap it and choose Make curve in Details.',
+    create: createShortSleevedTop,
+  },
+  {
+    id: 'shirt',
+    name: 'Shirt with Buttons',
+    about: 'This example shows buttons.\nChoose a front piece, then tap a button to see its settings in Details. To add one, choose the Button tool, tap where the button goes, then where its buttonhole goes.',
+    create: createButtonShirt,
+  },
+  {
+    id: 'skirt',
+    name: 'Skirt with Zipper and Darts',
+    about: 'This example shows a zipper and darts.\nZipper: choose the Sew tool, then tap the zipper to see its settings below the pattern. To add one, tap another seam and choose Zipper.\nDarts: choose a piece, then tap a dart to see its settings in Details. To add one, tap an edge and choose Add dart.',
+    create: createDartedSkirt,
+    marks: ['darts'],
+  },
+  {
+    id: 'one-piece-skirt',
+    name: 'One-Piece Skirt',
+    about: 'This example shows a piece that is sewn to itself.\nTo do this, choose the Sew tool and tap two edges of the same piece. Choose the piece to see Start rolled up in Details.',
+    create: createOnePieceSkirt,
+    marks: ['darts'],
+  },
+  {
+    id: 'pleated-skirt',
+    name: 'Pleated Skirt',
+    about: aboutPleats('knife pleats'),
+    create: () => pleatedSkirt(60, pleatGroups()),
+    marks: ['pleats'],
+  },
+  {
+    id: 'pressed-skirt',
+    name: 'Skirt with Pressed Pleats',
+    about: aboutPleats('pressed pleats, which keep a crease all the way down', 'Pressed turns the crease on or off.'),
+    create: () => pleatedSkirt(60, pleatGroups(true)),
+    marks: ['pleats'],
+  },
   {
     id: 'full-pleated-skirt',
     name: 'Skirt Pleated All Around',
+    about: aboutPleats('many pleats in a row', 'Set number and Set spacing change the row.'),
     create: () => pleatedSkirt(80, [{ at: 0.5, depth: 2, count: 11, gap: 2 + 12 / 11 }]),
     marks: ['pleats'],
   },
   {
     id: 'tapered-pleats-skirt',
     name: 'Skirt with Tapered Pleats',
+    about: aboutPleats('pleats that get narrower towards the hem', 'Set depth and Set depth at other end change the two ends.'),
     create: () => pleatedSkirt(60, [{ at: 0.5, depth: 3, bottom: 1.5, count: 4, gap: 6, pressed: true }]),
     marks: ['pleats'],
   },
-  { id: 'box-pleats-skirt', name: 'Skirt with Box Pleats', create: () => pleatedSkirt(76, boxPleats('box')), marks: ['pleats'] },
+  {
+    id: 'box-pleats-skirt',
+    name: 'Skirt with Box Pleats',
+    about: aboutPleats('box pleats', 'Box, Knife and Inverted box change the kind.'),
+    create: () => pleatedSkirt(76, boxPleats('box')),
+    marks: ['pleats'],
+  },
   {
     id: 'inverted-box-pleats-skirt',
     name: 'Skirt with Inverted Box Pleats',
+    about: aboutPleats('inverted box pleats', 'Inverted box, Box and Knife change the kind.'),
     create: () => pleatedSkirt(76, boxPleats('inverted')),
     marks: ['pleats'],
   },
-  { id: 'trousers', name: 'Trousers', create: createTrousers, marks: ['darts'] },
-  { id: 'one-piece-trousers', name: 'Trousers with One Piece per Leg', create: createOnePieceTrousers },
-  { id: 'wrap-jacket', name: 'Wrap Jacket', create: () => wrapJacket(false) },
-  { id: 'belted-jacket', name: 'Wrap Jacket with Belt', create: () => wrapJacket(true) },
-  { id: 'tied-jacket', name: 'Wrap Jacket with Ties', create: tiedJacket },
-  { id: 'buttoned-jacket', name: 'Wrap Jacket with Buttons', create: buttonedJacket },
-  { id: 'shirt-over-trousers', name: 'Shirt over Trousers', create: shirtOverTrousers, marks: ['darts'] },
-  { id: 'pillow', name: 'Pillow', create: createPillow, pressure: 10, hideBody: true },
+  {
+    id: 'trousers',
+    name: 'Trousers',
+    about: 'This example shows stay tape, which keeps the waist from stretching.\nChoose a piece, then tap its waist edge to see Stay tape turned on in Details. You can turn it on for any edge.',
+    create: createTrousers,
+    marks: ['darts'],
+  },
+  {
+    id: 'one-piece-trousers',
+    name: 'Trousers with One Piece per Leg',
+    about: 'This example shows pieces that go around the legs.\nChoose a piece to see Place on body in Details. Left leg and Right leg put a piece on that leg.',
+    create: createOnePieceTrousers,
+  },
+  {
+    id: 'wrap-jacket',
+    name: 'Wrap Jacket',
+    about: 'This example shows one piece lying over another.\nOpen the Layers tab to see the order. A piece goes over the ones below it in the list. Drag a piece up or down to change that.',
+    create: () => wrapJacket(false),
+  },
+  {
+    id: 'belted-jacket',
+    name: 'Wrap Jacket with Belt',
+    about: 'This example shows a belt, worn over a jacket.\nIt is two pieces, sewn together at their short ends. To add one, draw and sew the pieces, then drag them to the top in the Layers tab.',
+    create: () => wrapJacket(true),
+  },
+  {
+    id: 'tied-jacket',
+    name: 'Wrap Jacket with Ties',
+    about: 'This example shows ties.\nChoose a tie, then tap its knot to see the settings in Details. To add ties, choose a piece, tap an edge and choose Add tie. Then choose the Knot tool and tap both ties where they meet.',
+    create: tiedJacket,
+  },
+  {
+    id: 'buttoned-jacket',
+    name: 'Wrap Jacket with Buttons',
+    about: 'This example shows buttons that can be opened.\nFastened, above the 3D view, opens or closes them all. For a single button, choose its piece, tap the button and use Open in Details.',
+    create: buttonedJacket,
+  },
+  {
+    id: 'shirt-over-trousers',
+    name: 'Shirt over Trousers',
+    about: 'This example shows two garments worn over each other. Each one is a group.\nOpen the Layers tab to see the groups. To make your own, choose Several pieces under Details, tap the pieces, then choose Group in the Layers tab.',
+    create: shirtOverTrousers,
+    marks: ['darts'],
+  },
+  {
+    id: 'pillow',
+    name: 'Pillow',
+    about: 'This example shows air inside a closed shape.\nPressure inside, in the Garment menu, sets how much. It shows up there once pieces are sewn together all the way round.',
+    create: createPillow,
+    pressure: 10,
+    hideBody: true,
+  },
 ];
