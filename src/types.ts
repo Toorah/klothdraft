@@ -240,7 +240,7 @@ export interface GarmentMeshData {
   stitchesU32: Uint32Array;      // max(numStitches,1) * 2 (vA, vB)
   /** The two corners at each point of a slit, which start in the same place, one after the other. */
   slitPairs: Uint32Array;
-  /** Corners at a knot or where a tie is sewn on, two by two. Pieces are held together there, so they never collide. */
+  /** Corners of two ties close to their knot, two by two. It holds them together, so they never collide. */
   heldPairs: Uint32Array;
   seamLines: Uint32Array;        // (sewn edge segments + edge-to-edge connectors) * 3 (vA, vB, seamColorRgba8)
   /** Strips to draw along the edges of the pieces: two corners, width in m as float bits. Those of open edges show the thickness

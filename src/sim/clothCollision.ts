@@ -13,7 +13,7 @@ export interface CollisionMesh {
   edges: Uint32Array;
   /** `facesU32` with, in the fourth value, one bit for each edge the face is the first to use. */
   faces: Uint32Array;
-  /** Vertices that are sewn together, opposite each other on a slit, or held close to a knot or the end of a tie, share a value and never collide. */
+  /** Vertices that are sewn together, opposite each other on a slit, or held close to a knot, share a value and never collide. */
   weld: Uint32Array;
   cellSize: number;
   thickness: number;
