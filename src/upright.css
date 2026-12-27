@@ -87,6 +87,8 @@
   &[data-sheet-open="menu"] .menubar,
   &[data-sheet-open="patterns"] .tabbar,
   &[data-sheet-open="tools"] .tool-rail { visibility: visible; }
+  /* Above the bar, over the whole width of a phone, and behind an open menu */
+  .notice:not(.wiggle-notice) { z-index: 39; width: max-content; }
   .sheet-backdrop { position: fixed; inset: 0; z-index: 40; display: none; background: var(--backdrop); }
   &:is([data-sheet-open], :has(.marks-menu.open)) .sheet-backdrop { display: block; }
   .sheet-head { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; justify-content: space-between; padding: 6px 4px 2px 16px; background: var(--surface); }
