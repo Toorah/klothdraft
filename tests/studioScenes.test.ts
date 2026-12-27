@@ -300,3 +300,18 @@ describe('packStudioUniforms', () => {
     }
   });
 });
+
+describe('turned lights', () => {
+  it('takes every light and the shadow round the vertical axis, and nothing else', () => {
+    const still = packStudioUniforms('daylight-loft', 'bisque', -0.97);
+    const turned = packStudioUniforms('daylight-loft', 'bisque', -0.97, Math.PI / 2);
+    for (const at of [24, 32, 40]) {
+      expectVec3Close(turned.slice(at, at + 3), [still[at + 2]!, still[at + 1]!, -still[at]!], `light at ${at}`);
+    }
+    const { direction } = STUDIO_SCENES['daylight-loft'].key;
+    const shadow = buildDirectionalShadowMatrix([direction[2], direction[1], -direction[0]], -0.97);
+    shadow.forEach((value, i) => expect(turned[i]).toBeCloseTo(value, 5));
+    const rest = (data: Float32Array) => [...data].filter((_, i) => i >= 16 && ![24, 25, 26, 32, 33, 34, 40, 41, 42].includes(i));
+    expect(rest(turned)).toEqual(rest(still));
+  });
+});

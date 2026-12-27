@@ -5,7 +5,8 @@ export const CHANGES: ReadonlyArray<{ date: string; items: readonly string[] }> 
     date: '2026-12-27',
     items: [
       'New menu Setup with a full page for the mannequin and one for fabrics. They replace the Mannequin and Fabrics tabs of the side panel. Back to pattern, or Esc, closes a page.',
-      'The Fabrics page shows a fabric as a large sheet that hangs from two corners and falls over a stone. Turn it, zoom in, or pull it, and switch on Wind or Wiggle to see how it moves.',
+      'The Fabrics page shows a fabric as a large sheet that hangs from two corners and falls over a stone. Turn it, zoom in, or pull it, and switch on Wind or Wiggle to see how it moves. Rotate light takes the light around it.',
+      'Turntable, in the View menu, is the new name of Turn slowly. It turns the 3D view at half the speed.',
       'Choosing a fabric for a piece opens a window with pictures of all fabrics. There are 12 more of them, sorted into groups.',
       'Save mannequins under a name on the Mannequin page, for example one for each person you sew for, and load them into any pattern. A pattern keeps its own copy of the sizes. Saved mannequins stay in this browser and are never part of a link or file.',
     ],

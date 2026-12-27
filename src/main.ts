@@ -1846,7 +1846,7 @@ async function main(): Promise<void> {
   }
   for (const b of document.querySelectorAll('[data-setup-close]')) b.addEventListener('click', () => setPage(''));
   for (const b of document.querySelectorAll<HTMLElement>('[data-sheet]')) {
-    const setting = b.dataset.sheet as 'pull' | 'turning' | 'wind' | 'wiggle';
+    const setting = b.dataset.sheet as 'pull' | 'rotateLight' | 'wind' | 'wiggle';
     b.addEventListener('click', () => {
       if (!fabricSheet) return;
       fabricSheet[setting] = !fabricSheet[setting];
