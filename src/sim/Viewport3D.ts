@@ -51,7 +51,7 @@ interface ClothGroups {
 type DrawnView = Pick<
   Viewport3D,
   | 'yaw' | 'pitch' | 'dist' | 'targetX' | 'targetY' | 'targetZ' | 'floorY'
-  | 'sceneId' | 'showDressForm' | 'bodyOnly' | 'showSeamColors' | 'heatmapMode' | 'windFrom'
+  | 'sceneId' | 'lightTurn' | 'showDressForm' | 'bodyOnly' | 'showSeamColors' | 'heatmapMode' | 'windFrom'
 > & { form: DrawnForm | null };
 
 /** What cloth lies on: the mannequin, or the shape under a sheet of fabric. */
@@ -199,6 +199,8 @@ export class Viewport3D {
   targetY = -0.14;
   avatarGender: AvatarGender = 'female';
   sceneId: StudioSceneId = 'daylight-loft';
+  /** How far the lights have gone round the vertical axis (radians). */
+  lightTurn = 0;
   figureFinish: FigureFinishId = 'bisque';
   floorY = -0.97;
   showDressForm = true;
@@ -905,7 +907,7 @@ export class Viewport3D {
   render(encoder: GPUCommandEncoder, solver: NedoSolver | null, dtSec: number): void {
     this._ensureSize();
     if (this.turntable) {
-      this.yaw += dtSec * 0.55;
+      this.yaw += dtSec * 0.275;
     }
 
     this.gizmo.update(this._gizmoCenter(), this._gizmoView());
@@ -937,6 +939,7 @@ export class Viewport3D {
       floorY: this.floorY,
       form: null,
       sceneId: 'daylight-loft',
+      lightTurn: 0,
       showDressForm: !lies,
       bodyOnly: false,
       showSeamColors: false,
@@ -955,7 +958,7 @@ export class Viewport3D {
    * Shows a fabric by itself or on `form`, seen from `camera`. Sends off its own commands, so the garment can be drawn
    * before or after it.
    */
-  drawFabric(cloth: DrawnCloth, form: DrawnForm | null, camera: FabricCamera, target: GPUTexture, targets: DrawTargets): void {
+  drawFabric(cloth: DrawnCloth, form: DrawnForm | null, camera: FabricCamera, target: GPUTexture, targets: DrawTargets, lightTurn = 0): void {
     const encoder = this.device.createCommandEncoder({ label: 'fabric_preview' });
     const view: DrawnView = {
       ...camera,
@@ -964,6 +967,7 @@ export class Viewport3D {
       floorY: PREVIEW_FLOOR,
       form,
       sceneId: this.sceneId,
+      lightTurn,
       showDressForm: form !== null,
       bodyOnly: false,
       showSeamColors: false,
@@ -975,10 +979,10 @@ export class Viewport3D {
   }
 
   private _drawView(view: DrawnView, encoder: GPUCommandEncoder, cloth: DrawnCloth, target: GPUTexture, targets: DrawTargets): void {
-    const { yaw, pitch, dist, targetX, targetY, targetZ, floorY, form, sceneId, showDressForm, bodyOnly, showSeamColors, heatmapMode, windFrom } = this;
+    const { yaw, pitch, dist, targetX, targetY, targetZ, floorY, form, sceneId, lightTurn, showDressForm, bodyOnly, showSeamColors, heatmapMode, windFrom } = this;
     Object.assign(this, view);
     this._draw(encoder, cloth, target, targets);
-    Object.assign(this, { yaw, pitch, dist, targetX, targetY, targetZ, floorY, form, sceneId, showDressForm, bodyOnly, showSeamColors, heatmapMode, windFrom });
+    Object.assign(this, { yaw, pitch, dist, targetX, targetY, targetZ, floorY, form, sceneId, lightTurn, showDressForm, bodyOnly, showSeamColors, heatmapMode, windFrom });
   }
 
   /** Has `draw` make a picture and send off its commands, and reads it back. The width is a multiple of 64, see PICTURE_SIZE. */
@@ -1031,7 +1035,7 @@ export class Viewport3D {
     }
     this.device.queue.writeBuffer(this.camBuf, 0, camData);
 
-    const studioData = packStudioUniforms(this.sceneId, this.figureFinish, this.floorY);
+    const studioData = packStudioUniforms(this.sceneId, this.figureFinish, this.floorY, this.lightTurn);
     this.device.queue.writeBuffer(
       this.studioBuf,
       0,

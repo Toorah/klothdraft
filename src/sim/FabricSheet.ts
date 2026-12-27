@@ -37,7 +37,8 @@ const FARTHEST = 4;
 
 export class FabricSheet {
   readonly canvas = document.createElement('canvas');
-  turning = false;
+  /** The light goes round the sheet, while the view stays where it is. */
+  rotateLight = false;
   wind = false;
   wiggle = false;
   /** Dragging pulls the cloth instead of turning the view. A pen always pulls. */
@@ -60,6 +61,7 @@ export class FabricSheet {
   /** The step at which something last moved the cloth. */
   private movedAt = 0;
   private wiggleStep = 0;
+  private lightTurn = 0;
   private camera = { yaw: 0.45, pitch: 0.12, dist: 1.75, targetY: PREVIEW_FLOOR + 0.55 };
 
   /** The fabric that the sheet was made of, and the one it has to be made of. */
@@ -91,8 +93,9 @@ export class FabricSheet {
     this.camera.dist = Math.min(FARTHEST, Math.max(NEAREST, this.camera.dist / factor));
   }
 
-  /** Hangs the sheet up again, such as after pulling it out of shape. */
+  /** Hangs the sheet up again, such as after pulling it out of shape, with the light back in its place. */
   reset(): void {
+    this.lightTurn = 0;
     this.madeOf = '';
   }
 
@@ -132,11 +135,11 @@ export class FabricSheet {
       this.simulate(solver, steps);
     }
 
-    if (this.turning) this.camera.yaw += (Math.min(dtMs, 100) / 1000) * 0.55;
+    if (this.rotateLight) this.lightTurn += (Math.min(dtMs, 100) / 1000) * 0.55;
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     const width = Math.max(1, Math.floor(this.canvas.clientWidth * dpr));
     const height = Math.max(1, Math.floor(this.canvas.clientHeight * dpr));
-    const view = [...Object.values(this.camera), width, height, this.step, this.madeOf, this.shownLook, this.viewport.sceneId, this.viewport.figureFinish].join();
+    const view = [...Object.values(this.camera), this.lightTurn, width, height, this.step, this.madeOf, this.shownLook, this.viewport.sceneId, this.viewport.figureFinish].join();
     if (view === this.shownView) return;
     this.shownView = view;
     if (!this.targets || this.canvas.width !== width || this.canvas.height !== height) {
@@ -145,7 +148,7 @@ export class FabricSheet {
       this.targets?.depth.destroy();
       this.targets = this.viewport.makeTargets(width, height);
     }
-    this.viewport.drawFabric(solver, this.form, this.seenFrom(), this.context.getCurrentTexture(), this.targets);
+    this.viewport.drawFabric(solver, this.form, this.seenFrom(), this.context.getCurrentTexture(), this.targets, this.lightTurn);
     this.waiting++;
     void this.viewport.device.queue.onSubmittedWorkDone().then(() => this.waiting--);
   }
