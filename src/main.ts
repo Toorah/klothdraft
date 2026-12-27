@@ -47,7 +47,7 @@ import { initFabricLayout } from './ui/FabricLayoutDialog';
 import { MannequinList } from './ui/MannequinList';
 import { LibraryDialog } from './ui/LibraryDialog';
 import { LinkDialog } from './ui/LinkDialog';
-import { initOtherBrowser } from './ui/otherBrowser';
+import { initNo3D } from './ui/no3d';
 import { openReference } from './ui/referenceSource';
 import { PatternEditor2D, type EditorTool } from './ui/PatternEditor2D';
 import { attachStaticKeys, fillShortcutList, isUsable, pressShortcut, pressTarget } from './ui/shortcuts';
@@ -417,14 +417,14 @@ async function main(): Promise<void> {
 
   const base = import.meta.env.BASE_URL;
 
-  /** Set when this browser cannot show 3D: opens the dialog about it. */
-  let offerOtherBrowser: (() => void) | null = null;
+  /** Set when there is no 3D here: opens the dialog about it. */
+  let explainNo3D: (() => void) | null = null;
   // No adapter: Chrome does this for chips it doesn't support, with graphics acceleration off, and after the graphics process crashed.
   const adapter = await navigator.gpu?.requestAdapter({ powerPreference: 'high-performance' }).catch(() => null);
   if (!adapter) {
-    const { message, open } = initOtherBrowser();
+    const { message, open } = initNo3D();
     statsEl.textContent = message;
-    offerOtherBrowser = open;
+    explainNo3D = open;
   } else {
     try {
       halfPrecision = adapter.features.has('shader-f16');
@@ -1845,15 +1845,15 @@ async function main(): Promise<void> {
     syncStatus();
     if (pendingRebuild && garmentVisible()) rebuildSimulation();
   }
-  let browserOffered = false;
-  const offerOtherBrowserOnce = () => {
-    if (!browserOffered) offerOtherBrowser?.();
-    browserOffered = true;
+  let no3DExplained = false;
+  const explainNo3DOnce = () => {
+    if (!no3DExplained) explainNo3D?.();
+    no3DExplained = true;
   };
   for (const b of fullButtons) {
     b.addEventListener('click', () => {
       const view = b.dataset.fullscreen as FullView;
-      if (view === '3d') offerOtherBrowserOnce();
+      if (view === '3d') explainNo3DOnce();
       setFullView(view === fullView && !isUpright() ? '' : view);
     });
   }
@@ -1886,7 +1886,7 @@ async function main(): Promise<void> {
     b.addEventListener('click', () => {
       closeMenus();
       setPage(b.dataset.setup === page ? '' : (b.dataset.setup as SetupPage));
-      if (page) offerOtherBrowserOnce();
+      if (page) explainNo3DOnce();
     });
   }
   for (const b of document.querySelectorAll('[data-setup-close]')) b.addEventListener('click', () => setPage(''));
@@ -2203,7 +2203,7 @@ async function main(): Promise<void> {
   fpsBtn.addEventListener('click', () => setShowFps(fpsEl.hidden));
 
   simToggleBtn.addEventListener('click', () => {
-    if (offerOtherBrowser) offerOtherBrowser();
+    if (explainNo3D) explainNo3D();
     else if (viewport?.arrangeMode || remeshTimer !== null || sewAgainOnRun) rebuildSimulation(true);
     else setSimPaused(!simPaused);
   });
