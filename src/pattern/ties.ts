@@ -1,5 +1,6 @@
-// Ties: narrow pieces sewn onto a garment by one end. Two of them are held together by a pair of knots, see closures.ts.
-import type { PatternPanel, Seam, Vec2 } from '../types';
+// Ties: narrow pieces sewn onto a garment by one end, either flat strips or round cords. Two of them are held together by a pair of knots, see closures.ts.
+import type { PatternPanel, PatternPoint, Seam, Vec2 } from '../types';
+import { CORD_KNOT_SIZE, fastenings, KNOT_SIZE } from './closures';
 import { inPolygon, linePolygon } from './holes';
 import { allPoints, edgeEnd, placeOf, setLines } from './innerLines';
 import { edgePath, fractionAt, pointOn, setGrain } from './marks';
@@ -11,6 +12,8 @@ import { recenterPanel } from './turn';
 
 /** Size of a new tie, and how far from the edge its end is sewn on (cm). */
 export const NEW_TIE = { width: 2.5, length: 30, inset: 1 };
+/** Thickness of a new round cord, and the limits for it (cm). */
+export const CORD = { width: 0.5, min: 0.2, max: 2 };
 /** An inner line up to this long (cm) that nothing is sewn to is where a tie goes, as wide as the line. */
 const WIDEST = 6;
 
@@ -105,4 +108,85 @@ export function addTie(
   const all = [...seams, seam];
   const placed = placeOnLines([...panels, tie], all, tie.id);
   return { panels: placed, seams: all, tie };
+}
+
+/** The short edges of a strip with four straight sides and its width (cm), or null for any other piece. */
+export function stripOf({ points, lines }: PatternPanel): { ends: [number, number]; width: number } | null {
+  if (points.length !== 4 || lines || points.some((p) => p.inHandle || p.outHandle)) return null;
+  const lengths = points.map((p, i) => Math.hypot(points[(i + 1) % 4]!.x - p.x, points[(i + 1) % 4]!.y - p.y));
+  const [even, odd] = [(lengths[0]! + lengths[2]!) / 2, (lengths[1]! + lengths[3]!) / 2];
+  if (Math.max(even, odd) < 4 * Math.min(even, odd)) return null;
+  return even < odd ? { ends: [0, 2], width: even } : { ends: [1, 3], width: odd };
+}
+
+/** Whether the piece is a round cord. One that got another shape is flat again. */
+export function isCord(panel: PatternPanel): boolean {
+  return !!panel.cord && stripOf(panel) !== null;
+}
+
+/** Make a tie wider or narrower around its middle, with the knots on it and the lines its ends are sewn to. */
+export function setTieWidth({ panels, seams }: { panels: PatternPanel[]; seams: Seam[] }, tie: PatternPanel, width: number): void {
+  const strip = stripOf(tie);
+  if (!strip) return;
+  const ratio = width / strip.width;
+  const squeeze = (points: PatternPoint[], a: number, b: number, by: number) => {
+    const [p, q] = [points[a]!, points[b]!];
+    const middle = { x: (p.x + q.x) / 2, y: (p.y + q.y) / 2 };
+    for (const i of [a, b]) {
+      const { x, y } = points[i]!;
+      points[i] = { ...points[i]!, x: middle.x + (x - middle.x) * by, y: middle.y + (y - middle.y) * by };
+    }
+    return middle;
+  };
+  const [from, to] = strip.ends.map((edge) => squeeze(tie.points, edge, (edge + 1) % 4, ratio)) as [Vec2, Vec2];
+  const length = Math.hypot(to.x - from.x, to.y - from.y);
+  const along = { x: (to.x - from.x) / length, y: (to.y - from.y) / length };
+  for (const button of tie.buttons ?? []) {
+    const { x, y } = button.at;
+    const off = (along.x * (y - from.y) - along.y * (x - from.x)) * (ratio - 1);
+    button.at = { ...button.at, x: x - along.y * off, y: y + along.x * off };
+  }
+  for (const seam of seams) {
+    const isA = seam.panelA === tie.id;
+    if (!isA && seam.panelB !== tie.id) continue;
+    if (!strip.ends.includes(isA ? seam.edgeA : seam.edgeB)) continue;
+    const base = panels.find((p) => p.id === (isA ? seam.panelB : seam.panelA));
+    const place = base && placeOf(base, isA ? seam.edgeB : seam.edgeA);
+    // Only a line that is there for this tie
+    if (!base || base === tie || place?.line?.points.length !== 2) continue;
+    const [a, b] = place.points as [PatternPoint, PatternPoint];
+    squeeze(place.points, 0, 1, width / (Math.hypot(b.x - a.x, b.y - a.y) || width));
+    const twin = findTwin(panels, base);
+    if (twin) syncTwin(base, twin);
+  }
+}
+
+/** The piece and the one linked to it as its mirror image, if any. */
+export function withTwin(panels: PatternPanel[], panel: PatternPanel): PatternPanel[] {
+  const twin = findTwin(panels, panel);
+  return twin ? [panel, twin] : [panel];
+}
+
+/** Turn a flat tie into a round cord or back, with the usual width of that and knots to match. */
+export function setCord(project: { panels: PatternPanel[]; seams: Seam[] }, tie: PatternPanel, round: boolean): void {
+  const ties = withTwin(project.panels, tie);
+  for (const piece of ties) {
+    if (round) piece.cord = true;
+    else delete piece.cord;
+    setTieWidth(project, piece, round ? CORD.width : NEW_TIE.width);
+  }
+  for (const { button, hole } of fastenings(project.panels)) {
+    if (button.kind === 'knot' && ties.some(({ buttons }) => buttons?.some((b) => b === button || b === hole))) button.size = hole.size = knotSize([tie]);
+  }
+}
+
+/** Width of a new knot in these ties. */
+export function knotSize(ties: PatternPanel[]): number {
+  return ties.some(isCord) ? CORD_KNOT_SIZE : KNOT_SIZE;
+}
+
+/** Whether the piece is a strip that hangs on one of its short ends. */
+export function isTie(panel: PatternPanel, seams: Seam[]): boolean {
+  const strip = stripOf(panel);
+  return !!strip && seams.some((seam) => seamEdges(seam, panel).some((edge) => strip.ends.includes(edge)));
 }

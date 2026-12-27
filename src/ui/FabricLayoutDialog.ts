@@ -1,7 +1,6 @@
 // File > Lay out on fabric: the pieces of one fabric on a roll, and the length they need or whether they fit. Pieces
 // can be dragged. The settings and places are kept in the project, by fabric.
-import { layOnFabric, type FabricLayout, type PlacedPiece } from '../pattern/fabricLayout';
-import { wornPieces } from '../pattern/layers';
+import { fabricPieces, layOnFabric, type FabricLayout, type PlacedPiece } from '../pattern/fabricLayout';
 import { labelSpot, layoutPlanPdf, pieceLabel, pieceLines, repeatLines, scaleMarks } from '../pattern/layoutPlan';
 import type { GarmentProject, LayoutSpot, SavedLayout, Vec2 } from '../types';
 
@@ -130,7 +129,7 @@ export function initFabricLayout(closeMenus: () => void, { getProject, onChange,
     byId('layout-repeats').hidden = !match;
     foldedInput.disabled = turnInput.disabled = match;
     const project = getProject();
-    const panels = wornPieces(project).filter((p) => p.points.length >= 3 && p.fabricId === fabricSelect.value);
+    const panels = fabricPieces(project).filter((p) => p.points.length >= 3 && p.fabricId === fabricSelect.value);
     const wrong = panels.length === 0 ? 'There are no pieces to lay out.' : problem();
     layout = wrong ? null : layOnFabric(panels, project.seams, settings, settings.spots);
     picture.replaceChildren();
@@ -238,7 +237,7 @@ export function initFabricLayout(closeMenus: () => void, { getProject, onChange,
   byId('mi-fabric-layout').addEventListener('click', () => {
     closeMenus();
     const project = getProject();
-    const used = new Set(wornPieces(project).map((p) => p.fabricId));
+    const used = new Set(fabricPieces(project).map((p) => p.fabricId));
     const before = fabricSelect.value;
     fabricSelect.replaceChildren(...project.fabrics.filter((f) => used.has(f.id)).map((f) => new Option(f.name, f.id)));
     if (used.has(before)) fabricSelect.value = before;

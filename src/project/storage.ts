@@ -1,5 +1,5 @@
 // Changed from upstream Atelier 3D: reads the mirrorId and mirrorTurn of linked mirrored pieces; saves only the added fabrics a project uses;
-// reads the reference sheet and its joined pages, tilted placements and point types; sewing marks and grain; inner lines; closures; the autosave holds every open tab; pressure; unrolled pieces; halves of a cut piece; pieces that start flat; layer groups and their switches; weave of a fabric; text boxes; fabric layouts.
+// reads the reference sheet and its joined pages, tilted placements and point types; sewing marks and grain; inner lines; closures; the autosave holds every open tab; pressure; unrolled pieces; halves of a cut piece; pieces that start flat; layer groups and their switches; weave of a fabric; text boxes; fabric layouts; cords.
 // Local autosave persistence for Atelier 3D garment projects.
 //
 // The on-disk format is a plain GarmentProject with a top-level `version`
@@ -324,6 +324,7 @@ function parsePanel(value: unknown): PatternPanel | null {
   const grain = asFiniteNumber(value.grain);
   if (grain !== null) panel.grain = grain;
   if (value.unrolled === true) panel.unrolled = true;
+  if (value.cord === true) panel.cord = true;
   if (typeof value.group === 'string') panel.group = value.group;
   parseSwitches(value, panel);
 

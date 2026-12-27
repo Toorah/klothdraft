@@ -4,7 +4,9 @@ import type { LayoutSpot, PatternPanel, SavedLayout, Seam, Vec2 } from '../types
 import { polygonCentroid } from './curve';
 import { inPolygon, linePolygon, touches } from './holes';
 import { cutLine, edgePath, grainOf } from './marks';
+import { wornPieces } from './layers';
 import { alongRun, edgeRun } from './seamRuns';
+import { isCord } from './ties';
 
 /** The fabric is divided into squares of this size (cm), of which a piece takes every one it touches. */
 const CELL = 0.5;
@@ -12,6 +14,11 @@ const CELL = 0.5;
 const TRIES = 150;
 /** How far two outlines may differ and still be cut together (cm). */
 const SAME = 0.1;
+
+/** The pieces that are cut from fabric. Cords are not. */
+export function fabricPieces(project: Parameters<typeof wornPieces>[0]): PatternPanel[] {
+  return wornPieces(project).filter((panel) => !isCord(panel));
+}
 
 export type LayoutOptions = Pick<SavedLayout, 'width' | 'folded' | 'turn' | 'match' | 'along' | 'across'>;
 

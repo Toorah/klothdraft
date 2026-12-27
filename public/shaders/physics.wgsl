@@ -1,7 +1,7 @@
 // Atelier 3D — Analytical cloth incremental potential + stitch energy
 // + Skeletal Animated MakeHuman 3D SDF (torso) + 8 World-Space Limb Capsules
 // Changed from upstream Atelier 3D: hard body projection moved to collision.wgsl, which is appended to this file; pressure inside closed shapes;
-// pressed folds; the collision field already has the size of the body; pulling moves a patch of cloth and loosens its grip on the body; the whole garment can be wiggled; wind.
+// pressed folds; the collision field already has the size of the body; pulling moves a patch of cloth and loosens its grip on the body; the whole garment can be wiggled; wind; cords lose speed faster.
 // + Bounded 3D Pull + Hard SDF Projection + Velocity Clamp + Smooth Normals & Fit Strain
 
 struct SimParams {
@@ -43,7 +43,7 @@ struct SimParams {
 
 @group(0) @binding(0) var<uniform> params: SimParams;
 @group(0) @binding(1) var<storage, read_write> pos: array<vec4<f32>>;
-@group(0) @binding(2) var<storage, read_write> vel: array<vec4<f32>>;
+@group(0) @binding(2) var<storage, read_write> vel: array<vec4<f32>>; // .w: part of its speed that a corner loses in each step
 @group(0) @binding(3) var<storage, read_write> inertial: array<vec4<f32>>; // post-step: (nx, ny, nz, longer in hollows, fit from -1, loose, to 1, tight)
 @group(0) @binding(4) var<storage, read_write> candidate: array<vec4<f32>>;
 @group(0) @binding(5) var<storage, read> pin_targets: array<vec4<f32>>; // .w > 0.5 means pinned; up to 0.5: half the pull weight, with the place the pull started from
@@ -385,7 +385,8 @@ fn finish_step(@builtin(global_invocation_id) gid: vec3<u32>) {
         if (v.y < 0.0) { v.y = 0.0; }
     }
 
-    vel[i] = vec4<f32>(v, 0.0);
+    let slowing = vel[i].w;
+    vel[i] = vec4<f32>(v * (1.0 - slowing), slowing);
     pos[i] = vec4<f32>(c, 1.0);
 }
 

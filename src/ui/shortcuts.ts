@@ -66,6 +66,8 @@ export const SHORTCUTS: ReadonlyArray<{ title: string; items: readonly Shortcut[
       { label: ['Add mirror', 'Unlink mirror'], keys: 'Shift+L' },
       { label: 'Seam allowance', keys: 'A' },
       { label: 'Set grain', keys: 'G' },
+      { label: 'Round cord', keys: 'F4' },
+      { label: 'Set thickness', keys: 'Shift+F4' },
       { label: 'Several pieces', keys: 'Shift+click' },
       { label: 'Delete', keys: 'Shift+Backspace' },
     ],

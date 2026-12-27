@@ -18,6 +18,7 @@ import { aroundAxis, multiply, NO_ROTATION, placementRotation, rotate, turnBetwe
 import { curvePoint, edgeCurve, type EdgeCurve } from './curve';
 import { foldPleats, lineAcross, pleatLean, pleatSpacing, type PleatFold, type PleatLine } from './pleats';
 import { closedShapes } from './pressure';
+import { isCord, isTie, stripOf } from './ties';
 import { edgePath, fractionAt, grainOf, pointOn, takenOn, toSewn, type EdgePath } from './marks';
 import { clothLook, edgeThickness } from '../fabric/surface';
 import { separateStartLayers, type ButtonPair, type PlacedPiece } from './startLayers';
@@ -77,6 +78,12 @@ interface PanelInfo {
 
 /** Stitches that hold one button, which carries what a seam spreads over many corners. */
 const BUTTON_STITCHES = 4;
+/** Round cords are as hard to stretch, and as heavy, as a strip of the fabric this wide (cm). */
+const CORD_CLOTH = 2.5;
+/** Around a knot, the two ties do not push each other apart (cm). Without this, flat ties never come to rest. */
+const HELD_ROOM = 2;
+/** Part of its speed that a cord loses in each step. It weighs so little that it would never hang still. */
+const CORD_SLOWING = 0.15;
 /** Kinds of `GarmentMeshData.buttons`. */
 const DRAWN = { button: 0, across: 1, along: 2, slider: 3, sewnOn: 4, pin: 5, knot: 6 };
 const SLIDER_SIZE = 0.8; // cm
@@ -88,6 +95,11 @@ const BUTTON_LINE_COLOR = 0x66000000; // so thin that seam_line_vs dashes it
  * stretchier than real ones. At 550 the solver no longer converges on a fine mesh, and the cloth flies apart.
  */
 const TAPE = { width: 4, stiffness: 150 };
+
+/** How much stiffer and heavier a piece is than its fabric. */
+function cordSolidity(panel: PatternPanel): number {
+  return isCord(panel) ? Math.max(1, CORD_CLOTH / stripOf(panel)!.width) : 1;
+}
 
 /** In metres. Sewn edges come to lie about 1 mm apart, and what is behind them would show through as a dotted line. */
 const SEAM_COVER = 0.0015;
@@ -997,7 +1009,11 @@ function emptyMesh(): GarmentMeshData {
     vertElemSlots: new Uint32Array(0),
     stitchesU32: new Uint32Array(2),
     slitPairs: new Uint32Array(0),
+    heldPairs: new Uint32Array(0),
+    heldCorners: new Uint32Array(0),
     seamLines: new Uint32Array(0),
+    flatCorners: 0,
+    cords: new Uint32Array(0),
     edgeStrips: new Uint32Array(0),
     closureLines: new Uint32Array(0),
     buttons: new Uint32Array(0),
@@ -1154,6 +1170,7 @@ export function buildGarmentMesh(
       copiesOf.set(own, [...(copiesOf.get(own) ?? []), copy]);
       if (pinned.has(own)) pinned.add(copy);
     }
+    const solid = cordSolidity(panel);
     const firstFace = faceValues.length;
     const taped = sampled.edgeRanges.flatMap((range) => {
       const along = panel.points[range.edgeIdx]?.edge?.taped ? edgePoints(range, boundaryCount) : [];
@@ -1204,8 +1221,8 @@ export function buildGarmentMesh(
       const middle: Vec2 = { x: (qa.x + qb.x + qc.x) / 3, y: (qa.y + qb.y + qc.y) / 3 };
       const isTaped = taped.some(([a, b]) => distanceToSegment(middle, a, b) < TAPE.width);
       const tape = isTaped ? Math.max(1, TAPE.stiffness / fabric.triKe) : 1;
-      const mu = fabric.triKe * tape;
-      const bulk = fabric.triKa * tape + mu;
+      const mu = fabric.triKe * tape * solid;
+      const bulk = fabric.triKa * tape * solid + mu;
       faceMuValues.push(mu);
       faceBulkValues.push(bulk);
       faceSlopeValues.push((bulk * (1e-10 - 1) - mu) / 2e-10);
@@ -1264,6 +1281,8 @@ export function buildGarmentMesh(
   const seenStitches = new Set<string>();
 
   const seamLineValues: number[] = [];
+  /** Corners where a tie is sewn on or knotted. */
+  const heldCorners: number[] = [];
   const closureLineValues: number[] = [];
   const buttonValues: number[] = [];
   const floatBits = (value: number): number => new Uint32Array(new Float32Array([value]).buffer)[0]!;
@@ -1298,7 +1317,9 @@ export function buildGarmentMesh(
     };
     const rangeA = rangeOf(infoA, seam.edgeA, seam.countA);
     const rangeB = rangeOf(infoB, seam.edgeB, seam.countB);
-    if (!rangeA || !rangeB || rangeA.count <= 0 || rangeB.count <= 0) continue;
+    // A line shorter than the mesh spacing, such as that of a cord, can be a single point.
+    const isEmpty = (range?: EdgeRange) => !range || (range.count <= 0 && !range.sewn?.length);
+    if (!rangeA || !rangeB || isEmpty(rangeA) || isEmpty(rangeB)) continue;
 
     const color = seamColorRgba8(seamIndex);
     for (const [info, range] of [[infoA, rangeA], [infoB, rangeB]] as const) {
@@ -1323,6 +1344,7 @@ export function buildGarmentMesh(
       if (isJoinedAt(seam, t)) seamLineValues.push(...sewnPair(t), connectorColor);
     }
 
+    const firstStitch = stitchValues.length;
     // Several edges have points at matching places, which are sewn below.
     const intervals = several ? 0 : Math.max(rangeA.count, rangeB.count);
     for (let k = 0; k <= intervals; k += 1) {
@@ -1335,18 +1357,30 @@ export function buildGarmentMesh(
       ...(rangeB.sewn ?? []).map(({ at }) => (seam.reversed ? 1 - at : at)),
     ];
     for (const t of between) if (isJoinedAt(seam, t)) addStitch(...sewnPair(t));
+    if ([infoA, infoB].some(({ panel }) => isTie(panel, [seam]))) heldCorners.push(...stitchValues.slice(firstStitch));
     if (seam.zip) drawButton(sewnPair(sliderAt(seam))[0], DRAWN.slider, SLIDER_SIZE);
   }
 
   // A closed button is drawn on top of its buttonhole, which shows past its sides.
   // A line joins it to the place where it is sewn on.
+  const heldPairs: number[] = [];
+  /** Lets two ties lie against each other around their knot. */
+  const hold = (corners: number[]): void => {
+    const near = panelIdValues.flatMap((piece, v) =>
+      corners.some((c) => piece === panelIdValues[c] && Math.hypot(uvValues[v * 2]! - uvValues[c * 2]!, uvValues[v * 2 + 1]! - uvValues[c * 2 + 1]!) <= HELD_ROOM) ? [v] : [],
+    );
+    for (const v of near) heldPairs.push(near[0]!, v);
+  };
+
   const closed = new Map<string, number>();
   for (const { button, hole, open, id, knot } of buttonPairs) {
     if (open || button === hole) continue;
-    for (let k = 0; k < BUTTON_STITCHES; k += 1) stitchValues.push(button, hole);
+    for (let k = 0; k < (knot ? 1 : BUTTON_STITCHES); k += 1) stitchValues.push(button, hole);
     if (!knot) closed.set(id, hole);
     closureLineValues.push(button, hole, BUTTON_LINE_COLOR);
     if (!knot) continue;
+    hold([button, hole]);
+    heldCorners.push(button, hole);
     // Rings show the two spots until they meet, and then the knot takes their place.
     const { size } = panels.flatMap((panel) => panel.buttons ?? []).find((b) => b.id === id)!;
     drawButton(button, DRAWN.sewnOn + hole * 8, BUTTON_SIZE);
@@ -1407,6 +1441,24 @@ export function buildGarmentMesh(
     record(c, a, b);
   }
 
+  // Cords are drawn as round tubes along the middle between their two long sides.
+  const cordPanels = new Set(panels.flatMap((panel, i) => (isCord(panel) ? [i] : [])));
+  const cordValues: number[] = [];
+  for (const i of cordPanels) {
+    const info = panelInfoByPanelId.get(panels[i]!.id);
+    const { ends, width } = stripOf(panels[i]!)!;
+    if (!info) continue;
+    const [there, back] = ends.map((end) => edgePoints(info.edgeRanges[(end + 1) % 4]!, info.boundaryCount)) as [number[], number[]];
+    back.reverse();
+    const last = Math.max(there.length, back.length) - 1;
+    const at = (side: number[], k: number) =>
+      info.globalStart + side[Math.round((Math.min(last, Math.max(0, k)) / last) * (side.length - 1))]!;
+    for (let k = 0; k < last; k += 1) {
+      for (const near of [k - 1, k, k + 1, k + 2]) cordValues.push(at(there, near), at(back, near));
+      cordValues.push(floatBits(width * 0.005));
+    }
+  }
+
   const sewn = new Set(stitchValues);
   const edgeStripValues: number[] = [];
   const hingeValues: number[] = [];
@@ -1414,6 +1466,7 @@ export function buildGarmentMesh(
   const hingeRests: number[] = [];
   for (const [key, record] of hingeMap) {
     if (record.opp1 === undefined) {
+      if (cordPanels.has(facePanelValues[record.face0]!)) continue;
       // In the order in which its triangle has them, which tells the sides of the fabric apart.
       const corners = faceValues.slice(record.face0 * 3, record.face0 * 3 + 3);
       const first = corners[(corners.indexOf(record.opp0) + 1) % 3]!;
@@ -1463,12 +1516,14 @@ export function buildGarmentMesh(
   }
 
   const vertexMass = new Float32Array(numVerts);
+  const velocities = new Float32Array(numVerts * 4);
   const vertexColors = new Float32Array(numVerts * 4);
   for (let v = 0; v < numVerts; v += 1) {
     const pIndex = panelIdValues[v] ?? 0;
     const fabric = panelFabric[pIndex] ?? FALLBACK_FABRIC;
-    vertexMass[v] = (vertexArea[v] ?? 0) * fabric.density;
+    vertexMass[v] = (vertexArea[v] ?? 0) * fabric.density * cordSolidity(panels[pIndex]!);
     vertexColors.set(clothLook(fabric), v * 4);
+    if (cordPanels.has(pIndex)) velocities[v * 4 + 3] = CORD_SLOWING;
   }
 
   /* -------- CSR mesh graph (self loops + mesh + stitch edges) -------- */
@@ -1610,10 +1665,11 @@ export function buildGarmentMesh(
     facesU32[f * 4 + 1] = b;
     facesU32[f * 4 + 2] = c;
     facesU32[f * 4 + 3] = 0;
-    indexBuffer[f * 3] = a;
-    indexBuffer[f * 3 + 1] = b;
-    indexBuffer[f * 3 + 2] = c;
   }
+  const isFlat = (_: number, i: number) => !cordPanels.has(facePanelValues[Math.floor(i / 3)]!);
+  const flat = faceValues.filter(isFlat);
+  indexBuffer.set(flat);
+  indexBuffer.set(faceValues.filter((v, i) => !isFlat(v, i)), flat.length);
 
   const dmInv = new Float32Array(numFaces * 4);
   for (let i = 0; i < numFaces * 4; i += 1) dmInv[i] = faceDmValues[i] ?? 0;
@@ -1645,7 +1701,7 @@ export function buildGarmentMesh(
     numHinges,
     numStitches,
     positions,
-    velocities: new Float32Array(numVerts * 4),
+    velocities,
     pinTargets,
     uvs,
     panelIds,
@@ -1663,7 +1719,11 @@ export function buildGarmentMesh(
     vertElemSlots,
     stitchesU32,
     slitPairs: new Uint32Array(slitPairs),
+    heldPairs: new Uint32Array(heldPairs),
+    heldCorners: new Uint32Array(heldCorners),
     seamLines: new Uint32Array(seamLineValues),
+    flatCorners: flat.length,
+    cords: new Uint32Array(cordValues),
     edgeStrips: new Uint32Array(edgeStripValues),
     closureLines: new Uint32Array(closureLineValues),
     buttons: new Uint32Array(buttonValues),

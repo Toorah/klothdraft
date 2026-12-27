@@ -1,5 +1,5 @@
 // Changed from upstream Atelier 3D: handleType in PatternPoint; seamLines in GarmentMeshData; mirrorId and mirrorTurn in PatternPanel; rotationX, rotationZ, moved, turn and shift in PanelPlacement; SheetReference with joined pages;
-// sewing marks (Dart, Pleat, EdgeMarks with stay tape) and grain; InnerLine; closures (ButtonMark, zip and open in Seam, buttons and closureLines in GarmentMeshData); pressure; countA and countB in Seam; unrolled in PatternPanel; flat in PanelPlacement; wrap in PanelPlacement; layer groups, hidden, off and locked pieces; TextBox; weave in FabricPreset; LayoutSpot and SavedLayout; edgeStrips in GarmentMeshData.
+// sewing marks (Dart, Pleat, EdgeMarks with stay tape) and grain; InnerLine; closures (ButtonMark, zip and open in Seam, buttons and closureLines in GarmentMeshData); pressure; countA and countB in Seam; unrolled in PatternPanel; flat in PanelPlacement; wrap in PanelPlacement; layer groups, hidden, off and locked pieces; TextBox; weave in FabricPreset; LayoutSpot and SavedLayout; edgeStrips in GarmentMeshData; round cords.
 import type { Weave } from './fabric/surface';
 // Shared domain contracts for Atelier 3D (OSS CLO 3D alternative powered by NeDO WebGPU)
 
@@ -149,6 +149,8 @@ export interface PatternPanel {
   placement: PanelPlacement;
   /** Starts open although its left and right sides are sewn together, which otherwise rolls it up. */
   unrolled?: true;
+  /** A tie that is a round cord, as thick as the piece is wide. See isCord in pattern/ties.ts. */
+  cord?: true;
   /** Id of the layer group it is in; the order of the pieces is the order of the layers. See pattern/layers.ts. */
   group?: string;
   /** Not drawn in 3D, but simulated all the same. */
@@ -214,12 +216,17 @@ export interface GarmentMeshData {
   numHinges: number;
   numStitches: number;
   positions: Float32Array;       // numVerts * 4 (xyz, 1)
-  velocities: Float32Array;      // numVerts * 4 (0, 0, 0, 0)
+  velocities: Float32Array;      // numVerts * 4 (0, 0, 0, part of its speed that a corner loses in each step)
   pinTargets: Float32Array;      // numVerts * 4 (xyz, pinned ? 1 : 0)
   uvs: Float32Array;             // numVerts * 2, in cm on the fabric; v runs along the grainline
   panelIds: Uint32Array;         // numVerts (which panel index each vertex belongs to)
   facesU32: Uint32Array;         // numFaces * 4 (i, j, k, 0)
-  indexBuffer: Uint32Array;      // numFaces * 3
+  indexBuffer: Uint32Array;      // numFaces * 3, those of cords last
+  /** How many values of indexBuffer are not of cords, which are drawn round instead. */
+  flatCorners: number;
+  /** Stretches of cords to draw: the corners at both sides of the cord at four places, of which the stretch runs from the second
+   * to the third, and the radius in m as float bits. */
+  cords: Uint32Array;
   dmInv: Float32Array;           // numFaces * 4 (dm00, dm10, dm01, dm11)
   faceArea: Float32Array;        // numFaces
   vertexMass: Float32Array;      // numVerts
@@ -233,6 +240,10 @@ export interface GarmentMeshData {
   stitchesU32: Uint32Array;      // max(numStitches,1) * 2 (vA, vB)
   /** The two corners at each point of a slit, which start in the same place, one after the other. */
   slitPairs: Uint32Array;
+  /** Corners of two ties close to their knot, two by two. It holds them together, so they never collide. */
+  heldPairs: Uint32Array;
+  /** Corners at a knot or where a tie is sewn on, where layers may touch, some of them more than once. */
+  heldCorners: Uint32Array;
   seamLines: Uint32Array;        // (sewn edge segments + edge-to-edge connectors) * 3 (vA, vB, seamColorRgba8)
   /** Strips to draw along the edges of the pieces: two corners, width in m as float bits. Those of open edges show the thickness
    * of the fabric; those of sewn edges have a negative width and cover the gap in the seam. */

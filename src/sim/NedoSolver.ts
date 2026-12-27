@@ -38,6 +38,9 @@ interface CollisionPass {
   workgroups: number;
 }
 
+/** Numbers per stretch in GarmentMeshData.cords. */
+const CORD_VALUES = 9;
+
 export class NedoSolver {
   readonly device: GPUDevice;
   readonly numVerts: number;
@@ -61,13 +64,17 @@ export class NedoSolver {
   readonly closureLineBuf: GPUBuffer | null;
   readonly buttonBuf: GPUBuffer | null;
   numEdgeStrips: number;
+  /** How many values of indexBuf to draw as they are; the rest are of cords. */
+  flatCorners: number;
+  readonly cordBuf: GPUBuffer | null;
+  numCords: number;
   numClosureLines: number;
   numButtons: number;
   numSeamLines: number;
   /** Numbers of the pieces that are not drawn, see hidePanels. */
   hidden: ReadonlySet<number> = new Set();
   /** What there is to draw, with hidden pieces. */
-  private readonly drawn: Pick<GarmentMeshData, 'indexBuffer' | 'edgeStrips' | 'seamLines' | 'closureLines' | 'buttons'>;
+  private readonly drawn: Pick<GarmentMeshData, 'indexBuffer' | 'flatCorners' | 'cords' | 'edgeStrips' | 'seamLines' | 'closureLines' | 'buttons'>;
 
   private simParamsBuf: GPUBuffer;
   private nnParamsBuf: GPUBuffer;
@@ -211,6 +218,9 @@ export class NedoSolver {
     this.triangles = mesh.indexBuffer;
     this.drawn = mesh;
     this.sheer = hasSheer(mesh.vertexColors);
+    this.flatCorners = mesh.flatCorners;
+    this.numCords = mesh.cords.length / CORD_VALUES;
+    this.cordBuf = this.numCords > 0 ? this._buf(mesh.cords, GPUBufferUsage.VERTEX) : null;
     this.numEdgeStrips = mesh.edgeStrips.length / 3;
     this.edgeStripBuf = this.numEdgeStrips > 0 ? this._buf(mesh.edgeStrips, GPUBufferUsage.VERTEX) : null;
     this.numSeamLines = mesh.seamLines.length / 3;
@@ -684,11 +694,11 @@ export class NedoSolver {
   /** Leaves these pieces, by number, out of the picture and out of reach of the pointer. They are simulated as before. */
   hidePanels(hidden: ReadonlySet<number>): void {
     this.hidden = hidden;
-    const { indexBuffer, edgeStrips, seamLines, closureLines, buttons } = this.drawn;
-    /** The groups of three numbers whose first `corners` are corners of pieces that are drawn; also puts them in `buffer`. */
-    const shown = (values: Uint32Array, corners: number, buffer: GPUBuffer | null): Uint32Array<ArrayBuffer> => {
+    const { indexBuffer, flatCorners, cords, edgeStrips, seamLines, closureLines, buttons } = this.drawn;
+    /** The groups of three numbers (or `size`) whose first `corners` are corners of pieces that are drawn; also puts them in `buffer`. */
+    const shown = (values: Uint32Array, corners: number, buffer: GPUBuffer | null, size = 3): Uint32Array<ArrayBuffer> => {
       const kept = values.filter((_, i) => {
-        const first = i - (i % 3);
+        const first = i - (i % size);
         for (let k = 0; k < corners; k++) if (hidden.has(this.panelIds[values[first + k]!]!)) return false;
         return true;
       }) as Uint32Array<ArrayBuffer>;
@@ -696,6 +706,8 @@ export class NedoSolver {
       return kept;
     };
     this.triangles = shown(indexBuffer, 3, this.indexBuf);
+    this.flatCorners = shown(indexBuffer.subarray(0, flatCorners), 3, null).length;
+    this.numCords = shown(cords, 2, this.cordBuf, CORD_VALUES).length / CORD_VALUES;
     this.numEdgeStrips = shown(edgeStrips, 2, this.edgeStripBuf).length / 3;
     this.numSeamLines = shown(seamLines, 2, this.seamLineBuf).length / 3;
     this.numClosureLines = shown(closureLines, 2, this.closureLineBuf).length / 3;

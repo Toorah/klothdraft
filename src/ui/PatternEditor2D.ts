@@ -13,7 +13,6 @@ import {
   fastenings,
   HOLE_EXTRA,
   isJoinedAt,
-  KNOT_SIZE,
   mapButtons,
   setButtons,
   setOpen,
@@ -29,7 +28,7 @@ import { placeOnLines } from '../pattern/patch';
 import { findTwin, mirrorEdge, mirrorPoints, placeTwin, syncTwin } from '../pattern/mirrorLink';
 import { moveHandle, pointType, releaseSymmetric, setPointType, type PointType } from '../pattern/pointType';
 import { keepLegsApart, type Leg } from '../pattern/onLeg';
-import { addTie, tieSpot } from '../pattern/ties';
+import { addTie, CORD, isCord, isTie, knotSize, setCord, setTieWidth, stripOf, tieSpot, withTwin } from '../pattern/ties';
 import { bodyPiece, levelTurn, recenterPanel, turnPoints } from '../pattern/turn';
 import { closestCurve, curvesThrough, largestMiss, MISS_WARNING, replaceEdge, sampleIndex } from '../pattern/curveThrough';
 import type { Cubic } from '../pattern/curveFit';
@@ -102,6 +101,8 @@ export interface EditorContext {
     linked: boolean;
     zone: PlacementZone;
     rolledUp: boolean | null;
+    /** For a narrow strip: its width (cm) if it is a round cord, 'flat' if not. */
+    cord: string | null;
     curved: boolean | null;
     fabric: { name: string; color: string };
   } | null;
@@ -565,6 +566,7 @@ function clonePanel(panel: PatternPanel): PatternPanel {
   if (panel.mirrorTurn) out.mirrorTurn = panel.mirrorTurn;
   if (panel.grain !== undefined) out.grain = panel.grain;
   if (panel.unrolled) out.unrolled = true;
+  if (panel.cord) out.cord = true;
   if (panel.group) out.group = panel.group;
   for (const key of ['hidden', 'off', 'locked'] as const) if (panel[key]) out[key] = true;
   return out;
@@ -1810,6 +1812,7 @@ export class PatternEditor2D {
             linked: !!findTwin(this.panels, panel),
             zone: panel.placement.zone,
             rolledUp,
+            cord: isCord(panel) ? stripOf(panel)!.width.toFixed(1) : isTie(panel, this.seams) ? 'flat' : null,
             curved: rolledUp || !(panel.placement.curvature > 0) ? null : !panel.placement.flat,
             fabric: {
               name: this.fabricsById.get(panel.fabricId)?.name ?? '',
@@ -4850,7 +4853,7 @@ export class PatternEditor2D {
   }
 
   private pairKnots(...ends: { panelId: string; at: Vec2; button?: ButtonMark }[]): void {
-    const size = fastenings(this.panels).filter(({ button }) => button.kind === 'knot').at(-1)?.button.size ?? KNOT_SIZE;
+    const size = knotSize(ends.map(({ panelId }) => this.findPanel(panelId)!));
     const [first, second] = ends.map(({ panelId, at, button }) => {
       if (button) return button;
       const made: ButtonMark = { id: makeId('knot'), kind: 'knot', at: { x: at.x, y: at.y }, size };
@@ -5349,6 +5352,27 @@ export class PatternEditor2D {
   private pickedLength(side: { panelId: string; edges: number[] } | null): number {
     const panel = side && this.findPanel(side.panelId);
     return panel ? side.edges.reduce((sum, edge) => sum + this.edgeLength(panel, edge), 0) : 0;
+  }
+
+  /** Whether the selected tie is a round cord or a flat strip. */
+  public toggleCord(): void {
+    const panel = this.getSelectedPanel();
+    if (!panel) return;
+    setCord({ panels: this.panels, seams: this.seams }, panel, !isCord(panel));
+    this.emitChange(true);
+    this.requestRender();
+  }
+
+  public editCordWidth(): void {
+    const panel = this.getSelectedPanel();
+    const strip = panel && stripOf(panel);
+    if (!strip) return;
+    this.openNumberInput(this.screenOf(this.panelCentroidWorld(panel)), strip.width.toFixed(1), 'Thickness of the cord in cm', (width) => {
+      if (width < CORD.min || width > CORD.max) return;
+      for (const tie of withTwin(this.panels, panel)) setTieWidth({ panels: this.panels, seams: this.seams }, tie, width);
+      this.emitChange(true);
+      this.requestRender();
+    });
   }
 
   /** Whether the selected piece starts as a tube, where its sides are sewn together. */

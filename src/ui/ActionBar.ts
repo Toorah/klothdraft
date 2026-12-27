@@ -526,6 +526,16 @@ export class ActionBar {
       else this.text(`${piece.name} selected. Turn on Edit points to change its shape, or Shift+click to choose several pieces.`);
       if (place === 'menu') this.button('Rename', () => this.callbacks.onAskName(), { asks: true });
       this.placementSelect(piece.zone);
+      if (piece.cord !== null) {
+        this.button('Round cord', () => editor.toggleCord(), {
+          pressed: piece.cord !== 'flat',
+          title: 'Make this tie a round cord. Turned off, it is a flat strip',
+        });
+        if (piece.cord !== 'flat') {
+          this.numberField('Thickness', piece.cord, () => editor.editCordWidth());
+          if (place !== 'details') this.button('Set thickness', () => editor.editCordWidth(), { asks: true });
+        }
+      }
       if (piece.rolledUp !== null) {
         this.button('Start rolled up', () => editor.toggleRolledUp(), {
           pressed: piece.rolledUp,
