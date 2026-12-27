@@ -9,7 +9,7 @@ export const SHEET_WIDTH = 84;
 export const SHEET_LENGTH = 95;
 const HANGS_APART = 72;
 /** Higher than the sheet is long, so that it clears the floor. */
-const HANGS_AT = 102;
+const HANGS_AT = 106;
 /** Behind the middle of the stone, so that the sheet lies over its top. */
 const HANGS_BEHIND = 20;
 /** How far from a corner the cloth is held, as by a clip. */

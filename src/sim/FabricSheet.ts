@@ -8,14 +8,19 @@ import type { LoadedAvatarSdf } from './avatarLoader';
 import { NedoSolver, type NedoShaderBundle } from './NedoSolver';
 import { PREVIEW_FLOOR } from './previewObject';
 import { makeSheet, makeStone } from './sheetScene';
-import { StepPacer } from './stepPacer';
 import { screenRay, type DrawnForm, type DrawTargets, type FabricCamera, type Viewport3D } from './Viewport3D';
 import { pickCloth, type Triangles } from './pickCloth';
 import { steadyPush } from './wiggle';
 import { windAt } from './wind';
 
 const STEPS_PER_SECOND = 140;
-const ROUNDS = 16;
+const ROUNDS = 12;
+/** As many as the real speed needs on a screen that shows 60 pictures a second. */
+const MOST_STEPS = 3;
+/** With so many pictures still on their way, the device is too slow. */
+const MOST_WAITING = 3;
+/** After so many pictures in time, it tries one step more again. */
+const IN_TIME = 60;
 /** So many steps after the last push the cloth hangs still, and is only drawn. */
 const SETTLING_STEPS = 10 * STEPS_PER_SECOND;
 /** From behind, so that it lifts the cloth off the stone. */
@@ -39,7 +44,13 @@ export class FabricSheet {
   private readonly stone: Triangles;
   private targets: DrawTargets | null = null;
   private solver: NedoSolver | null = null;
-  private pacer = new StepPacer();
+  /** The most steps per picture that this device keeps up with. */
+  private mostSteps = MOST_STEPS;
+  /** Pictures that the graphics device hasn't finished. */
+  private waiting = 0;
+  private inTime = 0;
+  /** Steps that real time is ahead of the cloth. */
+  private owed = 0;
   private step = 0;
   /** The step at which something last moved the cloth. */
   private movedAt = 0;
@@ -82,6 +93,12 @@ export class FabricSheet {
   /** Called for every screen refresh while the page is open. */
   frame(fabric: FabricPreset, dtMs: number): void {
     const now = performance.now();
+    if (this.waiting >= MOST_WAITING) {
+      this.mostSteps = Math.max(1, this.mostSteps - 1);
+      this.inTime = 0;
+      return;
+    }
+    if (++this.inTime % IN_TIME === 0) this.mostSteps = Math.min(MOST_STEPS, this.mostSteps + 1);
     this.canvas.setAttribute('aria-label', `A sheet of ${fabric.name} over a stone`);
     const cloth = [fabric.density, fabric.triKe, fabric.triKa, fabric.edgeKe, fabric.friction, this.halfPrecision()].join();
     if (cloth !== this.wanted) {
@@ -101,11 +118,13 @@ export class FabricSheet {
 
     if (this.wind || this.wiggle || solver.pulling) this.movedAt = this.step;
     if (!this.wiggle) this.wiggleStep = 0;
-    let steps = 0;
-    // At its real speed, where the device can.
-    if (this.step - this.movedAt < SETTLING_STEPS) steps = Math.min(this.pacer.steps, Math.max(1, Math.round((dtMs / 1000) * STEPS_PER_SECOND)));
-    else this.pacer.idleFrame(dtMs);
-    this.simulate(solver, steps, now);
+    if (this.step - this.movedAt < SETTLING_STEPS) {
+      // At its real speed, where the device can.
+      this.owed = Math.min(this.mostSteps, this.owed + (dtMs / 1000) * STEPS_PER_SECOND);
+      const steps = Math.floor(this.owed);
+      this.owed -= steps;
+      this.simulate(solver, steps);
+    }
 
     if (this.turning) this.camera.yaw += (Math.min(dtMs, 100) / 1000) * 0.55;
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
@@ -121,6 +140,8 @@ export class FabricSheet {
       this.targets = this.viewport.makeTargets(width, height);
     }
     this.viewport.drawFabric(solver, this.form, this.seenFrom(), this.context.getCurrentTexture(), this.targets);
+    this.waiting++;
+    void this.viewport.device.queue.onSubmittedWorkDone().then(() => this.waiting--);
   }
 
   /** In a narrow view the camera stands further off, so that the sheet still fits. */
@@ -137,10 +158,9 @@ export class FabricSheet {
     this.shownLook = '';
     this.step = 0;
     this.movedAt = 0;
-    this.pacer = this.pacer.restarted();
   }
 
-  private simulate(solver: NedoSolver, steps: number, started: number): void {
+  private simulate(solver: NedoSolver, steps: number): void {
     const { device } = this.viewport;
     // Each step reads its own settings, so they are sent off one by one.
     for (let i = 0; i < steps; i++) {
@@ -160,8 +180,6 @@ export class FabricSheet {
       device.queue.submit([encoder.finish()]);
       this.step++;
     }
-    const timed = this.pacer;
-    if (steps > 0) void device.queue.onSubmittedWorkDone().then(() => timed.frameDone(steps, started, performance.now()));
   }
 
   private attachControls(): void {
