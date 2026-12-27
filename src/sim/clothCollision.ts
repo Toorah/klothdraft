@@ -13,7 +13,7 @@ export interface CollisionMesh {
   edges: Uint32Array;
   /** `facesU32` with, in the fourth value, one bit for each edge the face is the first to use. */
   faces: Uint32Array;
-  /** Vertices that are sewn together, or opposite each other on a slit, share a value and never collide. */
+  /** Vertices that are sewn together, opposite each other on a slit, or held close to a knot or the end of a tie, share a value and never collide. */
   weld: Uint32Array;
   cellSize: number;
   thickness: number;
@@ -70,6 +70,8 @@ export function buildCollisionMesh(mesh: GarmentMeshData): CollisionMesh {
   join(mesh.stitchesU32, mesh.numStitches);
   // The two sides of a slit start in the same place, and the distance kept between layers would push it open.
   join(mesh.slitPairs, mesh.slitPairs.length / 2);
+  // Pushing apart what a knot pulls together would never come to rest.
+  join(mesh.heldPairs, mesh.heldPairs.length / 2);
   for (let v = 0; v < numVerts; v++) weld[v] = root(v);
 
   return {

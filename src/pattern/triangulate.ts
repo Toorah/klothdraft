@@ -18,7 +18,7 @@ import { aroundAxis, multiply, NO_ROTATION, placementRotation, rotate, turnBetwe
 import { curvePoint, edgeCurve, type EdgeCurve } from './curve';
 import { foldPleats, lineAcross, pleatLean, pleatSpacing, type PleatFold, type PleatLine } from './pleats';
 import { closedShapes } from './pressure';
-import { isCord, stripOf } from './ties';
+import { isCord, isTie, stripOf } from './ties';
 import { edgePath, fractionAt, grainOf, pointOn, takenOn, toSewn, type EdgePath } from './marks';
 import { clothLook, edgeThickness } from '../fabric/surface';
 import { separateStartLayers, type ButtonPair, type PlacedPiece } from './startLayers';
@@ -78,6 +78,10 @@ interface PanelInfo {
 
 /** Stitches that hold one button, which carries what a seam spreads over many corners. */
 const BUTTON_STITCHES = 4;
+/** Around a knot, and where a tie is sewn on, layers do not push each other apart (cm). */
+const HELD_ROOM = 2;
+/** Part of its speed that a cord loses in each step. It weighs so little that it would never hang still. */
+const CORD_SLOWING = 0.15;
 /** Kinds of `GarmentMeshData.buttons`. */
 const DRAWN = { button: 0, across: 1, along: 2, slider: 3, sewnOn: 4, pin: 5, knot: 6 };
 const SLIDER_SIZE = 0.8; // cm
@@ -998,6 +1002,7 @@ function emptyMesh(): GarmentMeshData {
     vertElemSlots: new Uint32Array(0),
     stitchesU32: new Uint32Array(2),
     slitPairs: new Uint32Array(0),
+    heldPairs: new Uint32Array(0),
     seamLines: new Uint32Array(0),
     flatCorners: 0,
     cords: new Uint32Array(0),
@@ -1267,6 +1272,8 @@ export function buildGarmentMesh(
   const seenStitches = new Set<string>();
 
   const seamLineValues: number[] = [];
+  /** Seams at the end of a tie, with corners along them. */
+  const tieEnds: Array<[Seam, number[]]> = [];
   const closureLineValues: number[] = [];
   const buttonValues: number[] = [];
   const floatBits = (value: number): number => new Uint32Array(new Float32Array([value]).buffer)[0]!;
@@ -1340,18 +1347,32 @@ export function buildGarmentMesh(
       ...(rangeB.sewn ?? []).map(({ at }) => (seam.reversed ? 1 - at : at)),
     ];
     for (const t of between) if (isJoinedAt(seam, t)) addStitch(...sewnPair(t));
+    if ([infoA, infoB].some(({ panel }) => isTie(panel, [seam]))) {
+      tieEnds.push([seam, [0, 0.5, 1].flatMap((t) => (isJoinedAt(seam, t) ? sewnPair(t) : []))]);
+    }
     if (seam.zip) drawButton(sewnPair(sliderAt(seam))[0], DRAWN.slider, SLIDER_SIZE);
   }
 
   // A closed button is drawn on top of its buttonhole, which shows past its sides.
   // A line joins it to the place where it is sewn on.
+  const heldPairs: number[] = [];
+  /** Lets the pieces lie against each other around corners that are held together. */
+  const hold = (corners: number[]): void => {
+    const near = panelIdValues.flatMap((piece, v) =>
+      corners.some((c) => piece === panelIdValues[c] && Math.hypot(uvValues[v * 2]! - uvValues[c * 2]!, uvValues[v * 2 + 1]! - uvValues[c * 2 + 1]!) <= HELD_ROOM) ? [v] : [],
+    );
+    for (const v of near) heldPairs.push(near[0]!, v);
+  };
+  for (const [{ panelA, panelB }, corners] of tieEnds) if (panelA !== panelB) hold(corners);
+
   const closed = new Map<string, number>();
   for (const { button, hole, open, id, knot } of buttonPairs) {
     if (open || button === hole) continue;
-    for (let k = 0; k < BUTTON_STITCHES; k += 1) stitchValues.push(button, hole);
+    for (let k = 0; k < (knot ? 1 : BUTTON_STITCHES); k += 1) stitchValues.push(button, hole);
     if (!knot) closed.set(id, hole);
     closureLineValues.push(button, hole, BUTTON_LINE_COLOR);
     if (!knot) continue;
+    hold([button, hole]);
     // Rings show the two spots until they meet, and then the knot takes their place.
     const { size } = panels.flatMap((panel) => panel.buttons ?? []).find((b) => b.id === id)!;
     drawButton(button, DRAWN.sewnOn + hole * 8, BUTTON_SIZE);
@@ -1487,12 +1508,14 @@ export function buildGarmentMesh(
   }
 
   const vertexMass = new Float32Array(numVerts);
+  const velocities = new Float32Array(numVerts * 4);
   const vertexColors = new Float32Array(numVerts * 4);
   for (let v = 0; v < numVerts; v += 1) {
     const pIndex = panelIdValues[v] ?? 0;
     const fabric = panelFabric[pIndex] ?? FALLBACK_FABRIC;
     vertexMass[v] = (vertexArea[v] ?? 0) * fabric.density;
     vertexColors.set(clothLook(fabric), v * 4);
+    if (cordPanels.has(pIndex)) velocities[v * 4 + 3] = CORD_SLOWING;
   }
 
   /* -------- CSR mesh graph (self loops + mesh + stitch edges) -------- */
@@ -1670,7 +1693,7 @@ export function buildGarmentMesh(
     numHinges,
     numStitches,
     positions,
-    velocities: new Float32Array(numVerts * 4),
+    velocities,
     pinTargets,
     uvs,
     panelIds,
@@ -1688,6 +1711,7 @@ export function buildGarmentMesh(
     vertElemSlots,
     stitchesU32,
     slitPairs: new Uint32Array(slitPairs),
+    heldPairs: new Uint32Array(heldPairs),
     seamLines: new Uint32Array(seamLineValues),
     flatCorners: flat.length,
     cords: new Uint32Array(cordValues),

@@ -1,5 +1,5 @@
 // Changed from upstream Atelier 3D: handleType in PatternPoint; seamLines in GarmentMeshData; mirrorId and mirrorTurn in PatternPanel; rotationX, rotationZ, moved, turn and shift in PanelPlacement; SheetReference with joined pages;
-// sewing marks (Dart, Pleat, EdgeMarks with stay tape) and grain; InnerLine; closures (ButtonMark, zip and open in Seam, buttons and closureLines in GarmentMeshData); pressure; countA and countB in Seam; unrolled in PatternPanel; flat in PanelPlacement; wrap in PanelPlacement; layer groups, hidden, off and locked pieces; TextBox; weave in FabricPreset; edgeStrips in GarmentMeshData; round cords.
+// sewing marks (Dart, Pleat, EdgeMarks with stay tape) and grain; InnerLine; closures (ButtonMark, zip and open in Seam, buttons and closureLines in GarmentMeshData); pressure; countA and countB in Seam; unrolled in PatternPanel; flat in PanelPlacement; wrap in PanelPlacement; layer groups, hidden, off and locked pieces; TextBox; weave in FabricPreset; LayoutSpot and SavedLayout; edgeStrips in GarmentMeshData; round cords.
 import type { Weave } from './fabric/surface';
 // Shared domain contracts for Atelier 3D (OSS CLO 3D alternative powered by NeDO WebGPU)
 
@@ -216,7 +216,7 @@ export interface GarmentMeshData {
   numHinges: number;
   numStitches: number;
   positions: Float32Array;       // numVerts * 4 (xyz, 1)
-  velocities: Float32Array;      // numVerts * 4 (0, 0, 0, 0)
+  velocities: Float32Array;      // numVerts * 4 (0, 0, 0, part of its speed that a corner loses in each step)
   pinTargets: Float32Array;      // numVerts * 4 (xyz, pinned ? 1 : 0)
   uvs: Float32Array;             // numVerts * 2, in cm on the fabric; v runs along the grainline
   panelIds: Uint32Array;         // numVerts (which panel index each vertex belongs to)
@@ -240,6 +240,8 @@ export interface GarmentMeshData {
   stitchesU32: Uint32Array;      // max(numStitches,1) * 2 (vA, vB)
   /** The two corners at each point of a slit, which start in the same place, one after the other. */
   slitPairs: Uint32Array;
+  /** Corners at a knot or where a tie is sewn on, two by two. Pieces are held together there, so they never collide. */
+  heldPairs: Uint32Array;
   seamLines: Uint32Array;        // (sewn edge segments + edge-to-edge connectors) * 3 (vA, vB, seamColorRgba8)
   /** Strips to draw along the edges of the pieces: two corners, width in m as float bits. Those of open edges show the thickness
    * of the fabric; those of sewn edges have a negative width and cover the gap in the seam. */
@@ -353,6 +355,31 @@ export interface TextBox {
   size: number;
 }
 
+/** Where a piece was put by hand on the fabric, its lowest corner in cm. */
+export interface LayoutSpot extends Vec2 {
+  /** The first piece, if two are cut together. */
+  id: string;
+  /** Its top points to the start of the roll. */
+  turned?: true;
+}
+
+/** How the pieces of one fabric are laid out on the roll; see pattern/fabricLayout.ts. */
+export interface SavedLayout {
+  /** Of the fabric when it is not folded (cm). */
+  width: number;
+  /** How much fabric there is (cm); undefined is as much as needed. */
+  length?: number;
+  folded?: true;
+  /** Pieces may be turned by 180 degrees. */
+  turn?: true;
+  /** Stripes or checks match at the seams. They repeat every `along` cm of the roll and every `across` cm of its width. */
+  match?: true;
+  along?: number;
+  across?: number;
+  /** Only if a piece was moved by hand. */
+  spots?: LayoutSpot[];
+}
+
 export interface GarmentProject {
   name: string;
   /** From the bottom layer to the top one. */
@@ -368,6 +395,8 @@ export interface GarmentProject {
   /** The mannequin is not drawn in 3D. */
   hideBody?: boolean;
   texts?: TextBox[];
+  /** By id of the fabric. */
+  layouts?: Record<string, SavedLayout>;
   reference?: SheetReference;
   /** The file of `reference` as a data URL. Only in saved project files, never in the autosave. */
   referenceFile?: string;

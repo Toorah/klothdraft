@@ -1,5 +1,5 @@
 // Changed from upstream Atelier 3D: reads the mirrorId and mirrorTurn of linked mirrored pieces; saves only the added fabrics a project uses;
-// reads the reference sheet and its joined pages, tilted placements and point types; sewing marks and grain; inner lines; closures; the autosave holds every open tab; pressure; unrolled pieces; halves of a cut piece; pieces that start flat; layer groups and their switches; weave of a fabric; text boxes; cords.
+// reads the reference sheet and its joined pages, tilted placements and point types; sewing marks and grain; inner lines; closures; the autosave holds every open tab; pressure; unrolled pieces; halves of a cut piece; pieces that start flat; layer groups and their switches; weave of a fabric; text boxes; fabric layouts; cords.
 // Local autosave persistence for Atelier 3D garment projects.
 //
 // The on-disk format is a plain GarmentProject with a top-level `version`
@@ -36,6 +36,8 @@ import type {
   Pleat,
   EdgeMarks,
   LayerGroup,
+  LayoutSpot,
+  SavedLayout,
   Wrap,
 } from '../types';
 import { FIGURE_KEYS } from '../sim/avatar';
@@ -249,6 +251,30 @@ function parseTextBox(value: unknown): TextBox[] {
   const size = asFiniteNumber(value.size);
   if (!size || size < TEXT_SIZES.min || size > TEXT_SIZES.max) return [];
   return [{ id: value.id, text: value.text.slice(0, MAX_TEXT_LENGTH), ...at, size }];
+}
+
+function parseLayout(value: unknown): SavedLayout | null {
+  if (!isRecord(value)) return null;
+  const size = (key: string): number | undefined => {
+    const cm = asFiniteNumber(value[key]);
+    return cm !== null && cm >= 0.5 && cm <= 10000 ? cm : undefined;
+  };
+  const width = size('width');
+  if (!width) return null;
+  const layout: SavedLayout = { width };
+  for (const key of ['length', 'along', 'across'] as const) {
+    const cm = size(key);
+    if (cm) layout[key] = cm;
+  }
+  for (const key of ['folded', 'turn', 'match'] as const) if (value[key] === true) layout[key] = true;
+  if (Array.isArray(value.spots)) {
+    layout.spots = value.spots.flatMap((raw): LayoutSpot[] => {
+      const at = parseVec2(raw);
+      if (!at || !isRecord(raw) || typeof raw.id !== 'string') return [];
+      return [{ id: raw.id, ...at, ...(raw.turned === true && { turned: true as const }) }];
+    });
+  }
+  return layout;
 }
 
 function parsePanel(value: unknown): PatternPanel | null {
@@ -532,6 +558,14 @@ function parseProject(value: unknown): GarmentProject | null {
 
   const texts = Array.isArray(source.texts) ? source.texts.flatMap(parseTextBox) : [];
   if (texts.length > 0) project.texts = texts;
+
+  if (isRecord(source.layouts)) {
+    const layouts = Object.entries(source.layouts).flatMap(([id, raw]) => {
+      const layout = parseLayout(raw);
+      return layout ? [[id, layout] as const] : [];
+    });
+    if (layouts.length > 0) project.layouts = Object.fromEntries(layouts);
+  }
 
   // A broken reference sheet is dropped; the pieces are worth more than the sheet.
   const reference = parseReference(source.reference);

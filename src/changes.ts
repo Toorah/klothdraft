@@ -5,6 +5,8 @@ export const CHANGES: ReadonlyArray<{ date: string; items: readonly string[] }> 
     date: '2026-12-27',
     items: [
       'Ties can be round cords: select a tie and turn on Round cord. Its thickness can be set there too.',
+      'Lay out on fabric can do more: fold the fabric to cut left and right pieces together, match stripes or checks at the seams, drag pieces where you want them, and save the layout as a one-page plan. Your layout is kept with the pattern.',
+      'Every example under New project has a text box that says which feature it shows, and where to find it or add it yourself. Text boxes under Marks hides it.',
       'Two more sliders for the shape of the mannequin: bust height and bust fullness. The bust measurement stays as typed.',
       'Phones, and tablets held upright, have a layout of their own: one view at a time with a small switch for 2D and 3D, tools at the bottom, and a panel that comes up from below. While a finger places or moves a point, a magnifier shows the spot under it.',
       'Where 3D does not work, a window now says why, what to use instead, and how to take your patterns along.',

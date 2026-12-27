@@ -4,9 +4,11 @@ import { closureState, CORD_KNOT_SIZE, fastenings, KNOT_SIZE, renewButtons, setA
 import { allPoints, placeOf } from '../src/pattern/innerLines';
 import { innerLinePaths } from '../src/pattern/marks';
 import { addTie, CORD, isCord, NEW_TIE, setCord, setTieWidth, stripOf, tieSpot } from '../src/pattern/ties';
+import { fabricPieces } from '../src/pattern/fabricLayout';
 import { buildGarmentMesh } from '../src/pattern/triangulate';
 import { parseProjectJson, serializeProject } from '../src/project/storage';
 import { tiedJacket, wrapJacket } from '../src/pattern/wrapJacket';
+import { buildCollisionMesh } from '../src/sim/clothCollision';
 import type { PatternPanel } from '../src/types';
 
 const build = ({ panels, seams }: ReturnType<typeof tiedJacket>) => buildGarmentMesh(panels, seams, DEFAULT_FABRICS, 2.2);
@@ -78,10 +80,22 @@ describe('knots', () => {
     setAllOpen(jacket, true);
     const open = build(jacket);
     expect(open.positions).toEqual(tied.positions);
-    expect(tied.numStitches).toBe(open.numStitches + 4);
+    expect(tied.numStitches).toBe(open.numStitches + 1);
     expect(open.buttons).toHaveLength(0);
     const kinds = [...tied.buttons].filter((_, i) => i % 3 === 1).map((kind) => kind & 7);
     expect(kinds).toEqual([4, 4, KNOT]);
+  });
+
+  it('do not push the ties apart that they hold, nor a tie from where it is sewn on', () => {
+    const jacket = tiedJacket();
+    const mesh = build(jacket);
+    const { weld } = buildCollisionMesh(mesh);
+    const names = [...new Set(mesh.heldPairs)].map((v) => jacket.panels[mesh.panelIds[v]!]!.name);
+    expect(new Set(names)).toEqual(new Set(['Tie 1', 'Tie 2', 'Left front', 'Right front']));
+    for (let i = 0; i < mesh.heldPairs.length; i += 2) expect(weld[mesh.heldPairs[i]!]).toBe(weld[mesh.heldPairs[i + 1]!]);
+    // Only close to those places
+    expect(new Set(mesh.heldPairs).size).toBeLessThan(40);
+    expect(build(wrapJacket(false)).heldPairs).toHaveLength(0);
   });
 
   it('are saved, loaded and printed', () => {
@@ -169,6 +183,14 @@ describe('a round cord', () => {
       const pairs = Array.from({ length: mesh.numStitches }, (_, i) => [0, 1].map((k) => jacket.panels[mesh.panelIds[mesh.stitchesU32[i * 2 + k]!]!]!.name));
       expect(pairs.filter(([a, b]) => a === 'Tie 1' && b === 'Left front').length).toBeGreaterThanOrEqual(2);
     }
+  });
+
+  it('loses speed on its own, and is not cut from fabric', () => {
+    const jacket = tiedJacket();
+    setCord(jacket, tieOf(jacket), true);
+    const { velocities, panelIds } = build(jacket);
+    panelIds.forEach((piece, v) => expect(velocities[v * 4 + 3]! > 0).toBe(jacket.panels[piece]!.name === 'Tie 1'));
+    expect(fabricPieces(jacket).map((p) => p.name)).toEqual(jacket.panels.map((p) => p.name).filter((name) => name !== 'Tie 1'));
   });
 
   it('is saved, and is flat again once it has another shape', () => {
