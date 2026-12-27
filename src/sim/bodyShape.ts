@@ -27,7 +27,10 @@ const WAIST_BACK = 0.3;
  * How far posture and shape move the body at 100 (m). The other way they go only part of it: `back` for a back that is
  * upright or flat, `less` for a flat tummy or seat.
  */
-const FIGURE = { blades: 0.018, head: 0.045, lowerBack: 0.03, shoulders: 0.025, tummy: 0.06, seat: 0.035, back: 0.6, less: 0.6 };
+const FIGURE = { blades: 0.018, head: 0.045, lowerBack: 0.03, shoulders: 0.025, tummy: 0.06, seat: 0.035, bustHeight: 0.03, bustFullness: 0.025, back: 0.6, less: 0.6 };
+
+/** How far around its tip each breast gets fuller or flatter (m). */
+const BREAST = 0.08;
 
 /** The feet up to here above the floor keep their height (m). */
 const FOOT = 0.08;
@@ -116,6 +119,8 @@ interface BodyBase {
   spine: number[];
   /** The vertex at the tip of the left shoulder. */
   shoulderTip: number;
+  /** The point of the left side of the chest that is furthest forward. */
+  bustTip: Triple;
   arms: Arm[];
   /** The tips of the thumb, the index finger and the little finger of each hand, from the wrist (m). */
   hands: Array<[thumb: Triple, index: Triple, little: Triple]>;
@@ -184,12 +189,13 @@ function readBase(avatar: LoadedAvatar): BodyBase {
   const leg: Leg = [head('thigh_l'), head('calf_l'), head('foot_l')];
   const neckJoints: [Triple, Triple] = [head('neck_01'), head('head')];
   const nape = neckJoints[0][1];
-  const { waist, crotch } = LEVELS[gender];
+  const { waist, crotch, bust } = LEVELS[gender];
 
   const spine: number[] = [];
   const [joint] = arms[0]!;
   let shoulderTip = 0;
   let nearest = Infinity;
+  let bustTip: Triple = [0, 0, -Infinity];
   for (let i = 0; i < n; i++) {
     const [x, y, z] = [positions[i * 3]!, positions[i * 3 + 1]!, positions[i * 3 + 2]!];
     if (Math.abs(x) < 1e-4 && z < -0.03 && y >= waist - 0.005 && y <= nape + 0.005) spine.push(i);
@@ -199,6 +205,7 @@ function readBase(avatar: LoadedAvatar): BodyBase {
       nearest = far;
       shoulderTip = i;
     }
+    if (x > 0.05 && Math.abs(y - bust) < 0.04 && z > bustTip[2]) bustTip = [x, y, z];
   }
   spine.sort((a, b) => positions[a * 3 + 1]! - positions[b * 3 + 1]!);
 
@@ -212,6 +219,7 @@ function readBase(avatar: LoadedAvatar): BodyBase {
     calf: trianglesOf((i) => point(i)[0] > 0 && point(i)[1] < KNEE),
     spine,
     shoulderTip,
+    bustTip,
     arms,
     hands,
     leg,
@@ -330,7 +338,7 @@ function shapeArms({ arms }: BodyBase, trunkPoint: (p: Triple) => Triple, stretc
   });
 }
 
-function shape(base: BodyBase, gender: AvatarGender, s: Scales, figure: Figure, out: Float32Array): { arms: Arm[]; leg: Leg; mapY: (y: number) => number; neck: [Triple, Triple] } {
+function shape(base: BodyBase, gender: AvatarGender, s: Scales, figure: Figure, out: Float32Array): { arms: Arm[]; leg: Leg; mapY: (y: number) => number; bustRise: (y: number) => number; neck: [Triple, Triple] } {
   const { crotch, hip, waist, underbust, bust } = LEVELS[gender];
   const mapY = heightMap(base, gender, s);
   const [jointX, jointY] = base.arms[0]![0];
@@ -366,15 +374,20 @@ function shape(base: BodyBase, gender: AvatarGender, s: Scales, figure: Figure, 
     const hollow = FIGURE.lowerBack * smoothstep(hip, waist - 0.02, y) * (1 - smoothstep(waist - 0.02, blades, y));
     return over * upperBack + hollow * lowerBack;
   };
+  /** How far the front of the chest moves up at a height. */
+  const bustRise = (y: number) => FIGURE.bustHeight * figure.bustHeight * s.back * smoothstep(waist, bust, y) * (1 - smoothstep(bust, base.nape, y));
   const figured = ([x, y, z]: Triple): Triple => {
-    const { tummy, seat, shoulders } = figure;
+    const { tummy, seat, shoulders, bustFullness } = figure;
     const belly = smoothstep(crotch, mix(hip, waist, 0.45), y) * (1 - smoothstep(mix(hip, waist, 0.45), mix(waist, bust, 0.8), y));
     const bottom = smoothstep(crotch - 0.06, hip, y) * (1 - smoothstep(hip, waist - 0.04, y));
     const down = smoothstep(jointX * 0.25, jointX, Math.abs(x)) * smoothstep(bust, jointY, y) * (1 - smoothstep(base.nape, base.nape + 0.05, y));
+    // The tape around the bust stays the same, so fuller breasts leave less for the rest of the chest.
+    const breast = Math.max(0, 1 - ((Math.abs(x) - base.bustTip[0]) ** 2 + (y - base.bustTip[1]) ** 2) / BREAST ** 2) ** 2;
+    const front = smoothstep(-0.02, 0.06, z);
     return [
       0,
-      -FIGURE.shoulders * shoulders * down * s.back,
-      FIGURE.tummy * tummy * belly * smoothstep(-0.02, 0.08, z) - FIGURE.seat * seat * bottom * smoothstep(0.02, -0.1, z) + lean(y) * s.head,
+      -FIGURE.shoulders * shoulders * down * s.back + bustRise(y) * front,
+      FIGURE.tummy * tummy * belly * smoothstep(-0.02, 0.08, z) + FIGURE.bustFullness * bustFullness * breast * front - FIGURE.seat * seat * bottom * smoothstep(0.02, -0.1, z) + lean(y) * s.head,
     ];
   };
   const isFigured = FIGURE_KEYS.some((key) => figure[key] !== 0);
@@ -457,7 +470,7 @@ function shape(base: BodyBase, gender: AvatarGender, s: Scales, figure: Figure, 
     out[i * 3 + 2] = z + rest * q[2];
   }
   const neck: [Triple, Triple] = [trunkPoint(base.neckJoints[0]), trunkPoint(base.neckJoints[1])];
-  return { arms, leg: [trunkPoint(thighAxis(crotch)), trunkPoint(knee), trunkPoint(ankle)], mapY, neck };
+  return { arms, leg: [trunkPoint(thighAxis(crotch)), trunkPoint(knee), trunkPoint(ankle)], mapY, bustRise, neck };
 }
 
 /** Length of a tape pulled tight around the triangles, so hollows are bridged (m). It goes through `at`, square to `axis`. */
@@ -508,7 +521,7 @@ function measure(
   base: BodyBase,
   gender: AvatarGender,
   p: Float32Array,
-  { arms, mapY, neck }: ReturnType<typeof shape>,
+  { arms, mapY, bustRise, neck }: ReturnType<typeof shape>,
   floorY: number,
 ): FullMeasurements {
   const { hip, waist, underbust, bust, crotch } = LEVELS[gender];
@@ -516,7 +529,8 @@ function measure(
   const apart = (a: Triple, b: Triple) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
   const tip = point(base.shoulderTip);
   const [shoulder, elbow, wrist] = arms[0]!;
-  const level = (triangles: Uint32Array, y: number) => girth(p, triangles, [0, mapY(y), 0], [0, 1, 0]) * 100;
+  // The tapes around the chest go up and down with the bust.
+  const level = (triangles: Uint32Array, y: number) => girth(p, triangles, [0, mapY(y) + bustRise(y), 0], [0, 1, 0]) * 100;
   let back = 0;
   for (let i = 1; i < base.spine.length; i++) back += apart(point(base.spine[i - 1]!), point(base.spine[i]!));
   return {
@@ -547,7 +561,7 @@ export function shapeBody(avatar: LoadedAvatar, wanted: AvatarMeasurements): Sha
   const plain = measure(base, gender, positions, shape(base, gender, scales, straight, positions), mesh.floorY);
   const figure = Object.fromEntries(FIGURE_KEYS.map((key) => {
     const amount = clamp((wanted.figure?.[key] ?? 0) / 100, [-1, 1]);
-    const other = key === 'tummy' || key === 'seat' ? FIGURE.less : key === 'shoulders' ? 1 : FIGURE.back;
+    const other = key === 'tummy' || key === 'seat' ? FIGURE.less : key === 'upperBack' || key === 'lowerBack' ? FIGURE.back : 1;
     return [key, amount < 0 ? amount * other : amount];
   })) as unknown as Figure;
   let shaped = shape(base, gender, scales, figure, positions);

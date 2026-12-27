@@ -5,7 +5,7 @@ import type { AvatarMeasurements, BodyFigure } from '../types';
 export type AvatarGender = 'female' | 'male';
 export type MeasurementKey = Exclude<keyof AvatarMeasurements, 'figure'>;
 export type FullMeasurements = Record<MeasurementKey, number>;
-export const FIGURE_KEYS = ['upperBack', 'lowerBack', 'shoulders', 'tummy', 'seat'] as const satisfies ReadonlyArray<keyof BodyFigure>;
+export const FIGURE_KEYS = ['upperBack', 'lowerBack', 'shoulders', 'tummy', 'seat', 'bustHeight', 'bustFullness'] as const satisfies ReadonlyArray<keyof BodyFigure>;
 
 /** Sizes of the standard bodies. The lengths and the last six girths are those that the bodies have at their standard height. */
 const STANDARD: Record<AvatarGender, FullMeasurements> = {
