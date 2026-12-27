@@ -138,6 +138,19 @@ describe.each(GENDERS)('%s body', (gender) => {
     expect(grows({ seat: -100 }, hip, -1)).toBeLessThan(-0.005);
     expect(grows({ upperBack: 100 }, 0.27, -1)).toBeGreaterThan(0.01);
     expect(grows({ lowerBack: 100 }, 0.03, -1)).toBeLessThan(-0.02);
+    /** The point of the left side of the chest that is furthest forward, [height, depth]. */
+    const bust = gender === 'female' ? 0.2 : 0.27;
+    const tip = (figure: AvatarMeasurements['figure']) => {
+      const f32 = new Float32Array(make(gender, { figure }).vertexBytes.buffer);
+      const chest = Array.from({ length: mesh.numVerts }, (_, i) => i).filter((i) => base[i * 11]! > 0.05 && Math.abs(base[i * 11 + 1]! - bust) < 0.05);
+      const i = chest.reduce((a, b) => (f32[b * 11 + 2]! > f32[a * 11 + 2]! ? b : a));
+      return [f32[i * 11 + 1]!, f32[i * 11 + 2]!] as const;
+    };
+    const [height, depth] = tip({});
+    expect(tip({ bustHeight: 100 })[0] - height).toBeGreaterThan(0.02);
+    expect(tip({ bustHeight: -100 })[0] - height).toBeLessThan(-0.02);
+    expect(tip({ bustFullness: 100 })[1] - depth).toBeGreaterThan(0.012);
+    expect(tip({ bustFullness: -100 })[1] - depth).toBeLessThan(-0.012);
     const shoulder = (shoulders: number) => make(gender, { figure: { shoulders } }).arms['left-arm'][0][1];
     expect(shoulder(100)).toBeLessThan(shoulder(0) - 0.02);
     expect(shoulder(-100)).toBeGreaterThan(shoulder(0) + 0.02);
@@ -202,6 +215,16 @@ describe.each(GENDERS)('%s body', (gender) => {
     for (const value of [min, max]) {
       depths({ [key]: value }).forEach((z, i) => {
         if (plain[i]! < -0.03) expect(Math.abs(z - plain[i]!)).toBeLessThan(most);
+      });
+    }
+  });
+
+  it.each(['bustHeight', 'bustFullness'] as const)('does not change the back with %s', (key) => {
+    const depths = (figure: AvatarMeasurements['figure']) => new Float32Array(make(gender, { figure }).vertexBytes.buffer).filter((_, i) => i % 11 === 2);
+    const plain = depths({});
+    for (const amount of [-100, 100]) {
+      depths({ [key]: amount }).forEach((z, i) => {
+        if (plain[i]! < -0.03) expect(Math.abs(z - plain[i]!)).toBeLessThan(0.002);
       });
     }
   });

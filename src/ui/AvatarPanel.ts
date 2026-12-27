@@ -33,6 +33,8 @@ const FIGURE_FIELDS: ReadonlyArray<{ key: keyof BodyFigure; label: string; ends:
   { key: 'upperBack', label: 'Upper back', ends: ['Upright', 'Rounded'] },
   { key: 'lowerBack', label: 'Lower back', ends: ['Flat', 'Hollow'] },
   { key: 'shoulders', label: 'Shoulders', ends: ['Square', 'Sloping'] },
+  { key: 'bustHeight', label: 'Bust height', ends: ['Low', 'High'] },
+  { key: 'bustFullness', label: 'Bust fullness', ends: ['Flat', 'Full'] },
   { key: 'tummy', label: 'Tummy', ends: ['Flat', 'Full'] },
   { key: 'seat', label: 'Seat', ends: ['Flat', 'Full'] },
 ];

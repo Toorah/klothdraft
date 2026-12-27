@@ -259,6 +259,8 @@ export interface BodyFigure {
   shoulders?: number; // square to sloping
   tummy?: number;     // flat to full
   seat?: number;      // flat to full
+  bustHeight?: number;   // low to high
+  bustFullness?: number; // flat to full
 }
 
 export interface AvatarMeasurements {
