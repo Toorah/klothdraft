@@ -693,6 +693,20 @@
     </div>
   </div>
 
+  <div id="browser-modal" class="modal-backdrop" hidden>
+    <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="browser-title">
+      <div class="modal-header">
+        <span id="browser-title">3D does not work in this browser</span>
+        <button id="btn-browser-close" class="btn quiet icon" aria-label="Close"><svg><use href="#i-close" /></svg></button>
+      </div>
+      <div class="modal-body">
+        <p id="browser-advice"></p>
+        <p class="modal-note" id="browser-reason"></p>
+        <p class="modal-note">Your patterns are saved in this browser only, so another one starts without them. To take a pattern along, use Save project in the File menu here and Open project there. Share link works too, but leaves out body measurements, references and fabric photos.</p>
+      </div>
+    </div>
+  </div>
+
   <div id="changes-modal" class="modal-backdrop" hidden>
     <div class="modal-card changes-card" role="dialog" aria-modal="true" aria-labelledby="changes-title">
       <div class="modal-header">

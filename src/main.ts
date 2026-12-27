@@ -47,6 +47,7 @@ import { initFabricLayout } from './ui/FabricLayoutDialog';
 import { MannequinList } from './ui/MannequinList';
 import { LibraryDialog } from './ui/LibraryDialog';
 import { LinkDialog } from './ui/LinkDialog';
+import { initOtherBrowser } from './ui/otherBrowser';
 import { openReference } from './ui/referenceSource';
 import { PatternEditor2D, type EditorTool } from './ui/PatternEditor2D';
 import { attachStaticKeys, fillShortcutList, isUsable, pressShortcut, pressTarget } from './ui/shortcuts';
@@ -416,17 +417,16 @@ async function main(): Promise<void> {
 
   const base = import.meta.env.BASE_URL;
 
-  if (!navigator.gpu) {
-    statsEl.textContent = 'This browser cannot show the 3D view. Drafting still works. For 3D, use a current version of Chrome, Edge or Safari.';
+  /** Set when this browser cannot show 3D: opens the dialog about it. */
+  let offerOtherBrowser: (() => void) | null = null;
+  // No adapter: Chrome does this for chips it doesn't support, with graphics acceleration off, and after the graphics process crashed.
+  const adapter = await navigator.gpu?.requestAdapter({ powerPreference: 'high-performance' }).catch(() => null);
+  if (!adapter) {
+    const { message, open } = initOtherBrowser();
+    statsEl.textContent = message;
+    offerOtherBrowser = open;
   } else {
     try {
-      const adapter = await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' });
-      if (!adapter) {
-        // Chrome does this for chips it doesn't support, with graphics acceleration off, and after the graphics process crashed.
-        const gl = document.createElement('canvas').getContext('webgl');
-        const chip = gl ? String(gl.getParameter(gl.getExtension('WEBGL_debug_renderer_info')?.UNMASKED_RENDERER_WEBGL ?? gl.RENDERER)) : 'none found';
-        throw new Error(`the browser gives no access to the graphics chip (${chip}). Drafting still works. Close the browser completely and open it again. If that does not help, it may not support this chip.`);
-      }
       halfPrecision = adapter.features.has('shader-f16');
       device = await adapter.requestDevice({ requiredFeatures: halfPrecision ? ['shader-f16'] : [] });
       device.addEventListener('uncapturederror', (e) => {
@@ -1845,9 +1845,15 @@ async function main(): Promise<void> {
     syncStatus();
     if (pendingRebuild && garmentVisible()) rebuildSimulation();
   }
+  let browserOffered = false;
+  const offerOtherBrowserOnce = () => {
+    if (!browserOffered) offerOtherBrowser?.();
+    browserOffered = true;
+  };
   for (const b of fullButtons) {
     b.addEventListener('click', () => {
       const view = b.dataset.fullscreen as FullView;
+      if (view === '3d') offerOtherBrowserOnce();
       setFullView(view === fullView && !isUpright() ? '' : view);
     });
   }
@@ -1880,6 +1886,7 @@ async function main(): Promise<void> {
     b.addEventListener('click', () => {
       closeMenus();
       setPage(b.dataset.setup === page ? '' : (b.dataset.setup as SetupPage));
+      if (page) offerOtherBrowserOnce();
     });
   }
   for (const b of document.querySelectorAll('[data-setup-close]')) b.addEventListener('click', () => setPage(''));
@@ -2196,7 +2203,8 @@ async function main(): Promise<void> {
   fpsBtn.addEventListener('click', () => setShowFps(fpsEl.hidden));
 
   simToggleBtn.addEventListener('click', () => {
-    if (viewport?.arrangeMode || remeshTimer !== null || sewAgainOnRun) rebuildSimulation(true);
+    if (offerOtherBrowser) offerOtherBrowser();
+    else if (viewport?.arrangeMode || remeshTimer !== null || sewAgainOnRun) rebuildSimulation(true);
     else setSimPaused(!simPaused);
   });
 
