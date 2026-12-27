@@ -203,7 +203,7 @@ describe.each(GENDERS)('%s body', (gender) => {
         }
       }
     }
-  });
+  }, 20_000); // it shapes nearly 50 bodies, which takes a slow computer more than the usual 5 seconds
 
   it.each([['bustCm', 0.002], ['waistCm', 0.015]] as const)('hardly changes the depth of the back with %s', (key, most) => {
     const { min, max } = measurementLimits(gender, key);
