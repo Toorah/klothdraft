@@ -497,13 +497,26 @@
       </div>
       <div class="layout-fields">
         <label>Fabric <select id="layout-fabric"></select></label>
-        <label>Width (cm) <input id="layout-width" type="number" min="1" max="500" step="1" value="140" /></label>
-        <label>Length (cm) <input id="layout-length" type="number" min="1" max="10000" step="1" placeholder="Calculate" /></label>
+        <label>Width (cm) <input id="layout-width" type="number" min="1" max="500" step="any" /></label>
+        <label>Length (cm) <input id="layout-length" type="number" min="1" max="10000" step="any" placeholder="Calculate" /></label>
+      </div>
+      <div class="layout-fields">
+        <label><input id="layout-folded" type="checkbox" /> Folded lengthwise</label>
         <label><input id="layout-turn" type="checkbox" /> Pieces may be turned by 180°</label>
+        <label><input id="layout-match" type="checkbox" /> Match stripes or checks</label>
+      </div>
+      <div class="layout-fields" id="layout-repeats">
+        <label>Repeats along the length every (cm) <input id="layout-along" type="number" min="0.5" max="500" step="any" /></label>
+        <label>across the width every (cm) <input id="layout-across" type="number" min="0.5" max="500" step="any" /></label>
       </div>
       <p id="layout-result" class="modal-summary" role="status"></p>
       <div id="layout-picture"></div>
-      <p class="modal-note">Leave the length empty to calculate how much you need. Every piece is cut once, from a single layer, along its seam allowance. The grain runs along the length. Keep pieces the same way up for velvet and for prints with a direction. A shorter layout may exist.</p>
+      <p id="layout-note" class="modal-note"></p>
+      <div class="modal-footer">
+        <button id="btn-layout-turn" class="btn">Turn 180°</button>
+        <button id="btn-layout-auto" class="btn">Place automatically</button>
+        <button id="btn-layout-plan" class="btn">Save plan as PDF</button>
+      </div>
     </div>
   </div>
 

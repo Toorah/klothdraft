@@ -135,7 +135,7 @@ async function fetchText(url: string): Promise<string> {
   return res.text();
 }
 
-function downloadText(filename: string, content: string, mime = 'image/svg+xml'): void {
+function downloadFile(filename: string, content: BlobPart, mime = 'image/svg+xml'): void {
   const blob = new Blob([content], { type: mime });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
@@ -1439,10 +1439,17 @@ async function main(): Promise<void> {
     closeMenus();
     const project = getProject();
     const slug = project.name.toLowerCase().replace(/[^a-z0-9]+/g, '-');
-    downloadText(`${slug || 'pattern'}.svg`, exportPanelsToSvg(wornPieces(project)));
+    downloadFile(`${slug || 'pattern'}.svg`, exportPanelsToSvg(wornPieces(project)));
   });
 
-  initFabricLayout(closeMenus, getProject);
+  initFabricLayout(closeMenus, {
+    getProject,
+    onChange: scheduleAutosave,
+    onSavePlan(name, pdf) {
+      const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, '-');
+      downloadFile(`${slug || 'pattern'}-cutting-plan.pdf`, pdf.buffer as ArrayBuffer, 'application/pdf');
+    },
+  });
 
   // 1:1 Print Export (PDF) modal
   const printModal = document.getElementById('print-modal') as HTMLElement;
@@ -1494,13 +1501,7 @@ async function main(): Promise<void> {
       overlapCm: Number(printOverlapSelect.value),
     });
     const slug = project.name.toLowerCase().replace(/[^a-z0-9]+/g, '-');
-    const blob = new Blob([pdfBytes.buffer as ArrayBuffer], { type: 'application/pdf' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `${slug || 'pattern'}-1to1-${paper}.pdf`;
-    a.click();
-    URL.revokeObjectURL(url);
+    downloadFile(`${slug || 'pattern'}-1to1-${paper}.pdf`, pdfBytes.buffer as ArrayBuffer, 'application/pdf');
     closePrintModal();
   });
 
@@ -1554,7 +1555,7 @@ async function main(): Promise<void> {
   document.getElementById('mi-save-proj')!.addEventListener('click', async () => {
     closeMenus();
     const slug = getProject().name.toLowerCase().replace(/[^a-z0-9]+/g, '-');
-    downloadText(`${slug || 'garment'}.atelier.json`, await projectText(), 'application/json');
+    downloadFile(`${slug || 'garment'}.atelier.json`, await projectText(), 'application/json');
   });
 
   // Share link

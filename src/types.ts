@@ -1,5 +1,5 @@
 // Changed from upstream Atelier 3D: handleType in PatternPoint; seamLines in GarmentMeshData; mirrorId and mirrorTurn in PatternPanel; rotationX, rotationZ, moved, turn and shift in PanelPlacement; SheetReference with joined pages;
-// sewing marks (Dart, Pleat, EdgeMarks with stay tape) and grain; InnerLine; closures (ButtonMark, zip and open in Seam, buttons and closureLines in GarmentMeshData); pressure; countA and countB in Seam; unrolled in PatternPanel; flat in PanelPlacement; wrap in PanelPlacement; layer groups, hidden, off and locked pieces; TextBox; weave in FabricPreset; edgeStrips in GarmentMeshData.
+// sewing marks (Dart, Pleat, EdgeMarks with stay tape) and grain; InnerLine; closures (ButtonMark, zip and open in Seam, buttons and closureLines in GarmentMeshData); pressure; countA and countB in Seam; unrolled in PatternPanel; flat in PanelPlacement; wrap in PanelPlacement; layer groups, hidden, off and locked pieces; TextBox; weave in FabricPreset; LayoutSpot and SavedLayout; edgeStrips in GarmentMeshData.
 import type { Weave } from './fabric/surface';
 // Shared domain contracts for Atelier 3D (OSS CLO 3D alternative powered by NeDO WebGPU)
 
@@ -346,6 +346,31 @@ export interface TextBox {
   size: number;
 }
 
+/** Where a piece was put by hand on the fabric, its lowest corner in cm. */
+export interface LayoutSpot extends Vec2 {
+  /** The first piece, if two are cut together. */
+  id: string;
+  /** Its top points to the start of the roll. */
+  turned?: true;
+}
+
+/** How the pieces of one fabric are laid out on the roll; see pattern/fabricLayout.ts. */
+export interface SavedLayout {
+  /** Of the fabric when it is not folded (cm). */
+  width: number;
+  /** How much fabric there is (cm); undefined is as much as needed. */
+  length?: number;
+  folded?: true;
+  /** Pieces may be turned by 180 degrees. */
+  turn?: true;
+  /** Stripes or checks match at the seams. They repeat every `along` cm of the roll and every `across` cm of its width. */
+  match?: true;
+  along?: number;
+  across?: number;
+  /** Only if a piece was moved by hand. */
+  spots?: LayoutSpot[];
+}
+
 export interface GarmentProject {
   name: string;
   /** From the bottom layer to the top one. */
@@ -361,6 +386,8 @@ export interface GarmentProject {
   /** The mannequin is not drawn in 3D. */
   hideBody?: boolean;
   texts?: TextBox[];
+  /** By id of the fabric. */
+  layouts?: Record<string, SavedLayout>;
   reference?: SheetReference;
   /** The file of `reference` as a data URL. Only in saved project files, never in the autosave. */
   referenceFile?: string;
