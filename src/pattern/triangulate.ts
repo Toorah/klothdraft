@@ -78,8 +78,6 @@ interface PanelInfo {
 
 /** Stitches that hold one button, which carries what a seam spreads over many corners. */
 const BUTTON_STITCHES = 4;
-/** The same for each point where the end of a tie is sewn on. */
-const TIE_STITCHES = 4;
 /** Round cords are as hard to stretch, and as heavy, as a strip of the fabric this wide (cm). */
 const CORD_CLOTH = 2.5;
 /** Around a knot, the two ties do not push each other apart (cm). */
@@ -1283,8 +1281,8 @@ export function buildGarmentMesh(
   const seenStitches = new Set<string>();
 
   const seamLineValues: number[] = [];
-  /** For each end of a tie, the corners of the garment it is sewn to. */
-  const tieEnds: number[][] = [];
+  /** Corners where a tie is sewn on or knotted. */
+  const heldCorners: number[] = [];
   const closureLineValues: number[] = [];
   const buttonValues: number[] = [];
   const floatBits = (value: number): number => new Uint32Array(new Float32Array([value]).buffer)[0]!;
@@ -1359,26 +1357,20 @@ export function buildGarmentMesh(
       ...(rangeB.sewn ?? []).map(({ at }) => (seam.reversed ? 1 - at : at)),
     ];
     for (const t of between) if (isJoinedAt(seam, t)) addStitch(...sewnPair(t));
-    const garment = isTie(infoA.panel, [seam]) ? 1 : isTie(infoB.panel, [seam]) ? 0 : null;
-    if (garment !== null && seam.panelA !== seam.panelB) {
-      const own = stitchValues.slice(firstStitch);
-      for (let k = 1; k < TIE_STITCHES; k += 1) stitchValues.push(...own);
-      if (own.length > 0) tieEnds.push(own.filter((_, i) => i % 2 === garment));
-    }
+    if ([infoA, infoB].some(({ panel }) => isTie(panel, [seam]))) heldCorners.push(...stitchValues.slice(firstStitch));
     if (seam.zip) drawButton(sewnPair(sliderAt(seam))[0], DRAWN.slider, SLIDER_SIZE);
   }
 
   // A closed button is drawn on top of its buttonhole, which shows past its sides.
   // A line joins it to the place where it is sewn on.
   const heldPairs: number[] = [];
-  /** Lets pieces lie against each other around corners that are held together. */
-  const hold = (corners: number[], room: number): void => {
+  /** Lets two ties lie against each other around their knot. */
+  const hold = (corners: number[]): void => {
     const near = panelIdValues.flatMap((piece, v) =>
-      corners.some((c) => piece === panelIdValues[c] && Math.hypot(uvValues[v * 2]! - uvValues[c * 2]!, uvValues[v * 2 + 1]! - uvValues[c * 2 + 1]!) <= room) ? [v] : [],
+      corners.some((c) => piece === panelIdValues[c] && Math.hypot(uvValues[v * 2]! - uvValues[c * 2]!, uvValues[v * 2 + 1]! - uvValues[c * 2 + 1]!) <= HELD_ROOM) ? [v] : [],
     );
     for (const v of near) heldPairs.push(near[0]!, v);
   };
-  const heldCorners = tieEnds.flat();
 
   const closed = new Map<string, number>();
   for (const { button, hole, open, id, knot } of buttonPairs) {
@@ -1387,7 +1379,7 @@ export function buildGarmentMesh(
     if (!knot) closed.set(id, hole);
     closureLineValues.push(button, hole, BUTTON_LINE_COLOR);
     if (!knot) continue;
-    hold([button, hole], HELD_ROOM);
+    hold([button, hole]);
     heldCorners.push(button, hole);
     // Rings show the two spots until they meet, and then the knot takes their place.
     const { size } = panels.flatMap((panel) => panel.buttons ?? []).find((b) => b.id === id)!;

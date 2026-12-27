@@ -72,9 +72,10 @@ export function tiedJacket(): ReturnType<typeof wrapJacket> {
     return added.tie;
   });
   ties.forEach((tie, i) => {
-    // 7 cm from the end that is sewn on
+    // Far enough from the end that is sewn on to go around the body without pulling the jacket along (cm)
+    const knotAt = 9.5;
     const [a, b, c, d] = tie.points as [Vec2, Vec2, Vec2, Vec2];
-    const along = (from: Vec2, to: Vec2): Vec2 => ({ x: from.x + (to.x - from.x) * (7 / 30), y: from.y + (to.y - from.y) * (7 / 30) });
+    const along = (from: Vec2, to: Vec2): Vec2 => ({ x: from.x + (to.x - from.x) * (knotAt / 30), y: from.y + (to.y - from.y) * (knotAt / 30) });
     const [p, q] = [along(a, d), along(b, c)];
     tie.buttons = [{ id: `knot${i}`, kind: 'knot', at: { x: (p.x + q.x) / 2, y: (p.y + q.y) / 2 }, size: 3 }];
   });
