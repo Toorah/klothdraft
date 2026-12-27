@@ -2,7 +2,7 @@
 // Pure TypeScript PDF 1.4 vector generator — zero external dependencies, exact 1 cm = 72/2.54 pt.
 
 // Changed from upstream Atelier 3D: draws each piece's own seam allowance, darts, pleats, notches and grainline, and lines inside it;
-// curves with a single handle print as drawn; pages can overlap.
+// curves with a single handle print as drawn; pages can overlap; buildPdf is shared.
 import type { PatternPanel } from '../types';
 import { edgeCurve } from './curve';
 import { allowanceOf, innerLinePaths, markLines, maxAllowance, type MarkKind } from './marks';
@@ -69,16 +69,16 @@ export interface PdfTilePlan {
 
 const PT_PER_CM = 72 / 2.54;
 
-function pt(cm: number): number {
+export function pt(cm: number): number {
   return cm * PT_PER_CM;
 }
 
-function fmt(n: number): string {
+export function fmt(n: number): string {
   const r = Math.abs(n) < 1e-6 ? 0 : n;
   return r.toFixed(2).replace(/\.?0+$/, '') || '0';
 }
 
-function escapePdfText(s: string): string {
+export function escapePdfText(s: string): string {
   // Keep printable ASCII so standard Helvetica encodes cleanly without CID font tables
   const clean = s.replace(/[^\x20-\x7E]/g, ' ');
   return clean.replace(/\\/g, '\\\\').replace(/\(/g, '\\(').replace(/\)/g, '\\)');
@@ -348,9 +348,20 @@ export function exportPanelsToPdf(panels: PatternPanel[], opts: PdfExportOptions
   const pad = padFor(validPanels, opts.marks);
   const panelBoxes = validPanels.map((p) => panelWorldBBox(p, pad));
 
-  const pageW = pt(spec.widthCm);
-  const pageH = pt(spec.heightCm);
+  const tiles =
+    plan.nonEmptyTiles.length > 0
+      ? plan.nonEmptyTiles
+      : [{ col: 0, row: 0, xMin: 0, yMin: 0, xMax: spec.widthCm - 2 * spec.marginCm, yMax: spec.heightCm - 2 * spec.marginCm }];
 
+  return buildPdf(
+    tiles.map((tile, i) => buildPageStream(validPanels, panelBoxes, tile, plan, i, tiles.length, spec, opts)),
+    pt(spec.widthCm),
+    pt(spec.heightCm),
+  );
+}
+
+/** A PDF of pages of one size, in points, from their drawing commands. Text can use the font /F1. */
+export function buildPdf(streams: string[], pageW: number, pageH: number): Uint8Array {
   // Assemble PDF objects:
   // 1 = Catalog, 2 = Pages, 3 = Font (Helvetica), then pairs (Page, ContentStream)
   const objects: string[] = [];
@@ -361,13 +372,7 @@ export function exportPanelsToPdf(panels: PatternPanel[], opts: PdfExportOptions
   objects.push(''); // obj 2
   objects.push('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>'); // obj 3
 
-  const tiles =
-    plan.nonEmptyTiles.length > 0
-      ? plan.nonEmptyTiles
-      : [{ col: 0, row: 0, xMin: 0, yMin: 0, xMax: spec.widthCm - 2 * spec.marginCm, yMax: spec.heightCm - 2 * spec.marginCm }];
-
-  for (let i = 0; i < tiles.length; i++) {
-    const stream = buildPageStream(validPanels, panelBoxes, tiles[i]!, plan, i, tiles.length, spec, opts);
+  for (const stream of streams) {
     const contentObjNum = objects.length + 1;
     objects.push(`<< /Length ${stream.length} >>\nstream\n${stream}\nendstream`);
 
