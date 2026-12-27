@@ -18,7 +18,7 @@ import { aroundAxis, multiply, NO_ROTATION, placementRotation, rotate, turnBetwe
 import { curvePoint, edgeCurve, type EdgeCurve } from './curve';
 import { foldPleats, lineAcross, pleatLean, pleatSpacing, type PleatFold, type PleatLine } from './pleats';
 import { closedShapes } from './pressure';
-import { isCord, stripOf } from './ties';
+import { isCord, isTie, stripOf } from './ties';
 import { edgePath, fractionAt, grainOf, pointOn, takenOn, toSewn, type EdgePath } from './marks';
 import { clothLook, edgeThickness } from '../fabric/surface';
 import { separateStartLayers, type ButtonPair, type PlacedPiece } from './startLayers';
@@ -78,6 +78,10 @@ interface PanelInfo {
 
 /** Stitches that hold one button, which carries what a seam spreads over many corners. */
 const BUTTON_STITCHES = 4;
+/** The same for each point where the end of a tie is sewn on. */
+const TIE_STITCHES = 4;
+/** The garment does not push the end of a tie away from this close to it (cm). */
+const TIE_ROOM = 1.5;
 /** Around a knot, the two ties do not push each other apart (cm). */
 const HELD_ROOM = 2;
 /** Part of its speed that a cord loses in each step. It weighs so little that it would never hang still. */
@@ -1272,6 +1276,8 @@ export function buildGarmentMesh(
   const seenStitches = new Set<string>();
 
   const seamLineValues: number[] = [];
+  /** For each end of a tie, the corners of the garment it is sewn to. */
+  const tieEnds: number[][] = [];
   const closureLineValues: number[] = [];
   const buttonValues: number[] = [];
   const floatBits = (value: number): number => new Uint32Array(new Float32Array([value]).buffer)[0]!;
@@ -1333,6 +1339,7 @@ export function buildGarmentMesh(
       if (isJoinedAt(seam, t)) seamLineValues.push(...sewnPair(t), connectorColor);
     }
 
+    const firstStitch = stitchValues.length;
     // Several edges have points at matching places, which are sewn below.
     const intervals = several ? 0 : Math.max(rangeA.count, rangeB.count);
     for (let k = 0; k <= intervals; k += 1) {
@@ -1345,19 +1352,26 @@ export function buildGarmentMesh(
       ...(rangeB.sewn ?? []).map(({ at }) => (seam.reversed ? 1 - at : at)),
     ];
     for (const t of between) if (isJoinedAt(seam, t)) addStitch(...sewnPair(t));
+    const garment = isTie(infoA.panel, [seam]) ? 1 : isTie(infoB.panel, [seam]) ? 0 : null;
+    if (garment !== null && seam.panelA !== seam.panelB) {
+      const own = stitchValues.slice(firstStitch);
+      for (let k = 1; k < TIE_STITCHES; k += 1) stitchValues.push(...own);
+      if (own.length > 0) tieEnds.push(own.filter((_, i) => i % 2 === garment));
+    }
     if (seam.zip) drawButton(sewnPair(sliderAt(seam))[0], DRAWN.slider, SLIDER_SIZE);
   }
 
   // A closed button is drawn on top of its buttonhole, which shows past its sides.
   // A line joins it to the place where it is sewn on.
   const heldPairs: number[] = [];
-  /** Lets two ties lie against each other around their knot. */
-  const hold = (corners: number[]): void => {
+  /** Lets pieces lie against each other around corners that are held together. */
+  const hold = (corners: number[], room: number): void => {
     const near = panelIdValues.flatMap((piece, v) =>
-      corners.some((c) => piece === panelIdValues[c] && Math.hypot(uvValues[v * 2]! - uvValues[c * 2]!, uvValues[v * 2 + 1]! - uvValues[c * 2 + 1]!) <= HELD_ROOM) ? [v] : [],
+      corners.some((c) => piece === panelIdValues[c] && Math.hypot(uvValues[v * 2]! - uvValues[c * 2]!, uvValues[v * 2 + 1]! - uvValues[c * 2 + 1]!) <= room) ? [v] : [],
     );
     for (const v of near) heldPairs.push(near[0]!, v);
   };
+  for (const corners of tieEnds) hold(corners, TIE_ROOM);
 
   const closed = new Map<string, number>();
   for (const { button, hole, open, id, knot } of buttonPairs) {
@@ -1366,7 +1380,7 @@ export function buildGarmentMesh(
     if (!knot) closed.set(id, hole);
     closureLineValues.push(button, hole, BUTTON_LINE_COLOR);
     if (!knot) continue;
-    hold([button, hole]);
+    hold([button, hole], HELD_ROOM);
     // Rings show the two spots until they meet, and then the knot takes their place.
     const { size } = panels.flatMap((panel) => panel.buttons ?? []).find((b) => b.id === id)!;
     drawButton(button, DRAWN.sewnOn + hole * 8, BUTTON_SIZE);

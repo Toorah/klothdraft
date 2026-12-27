@@ -86,15 +86,15 @@ describe('knots', () => {
     expect(kinds).toEqual([4, 4, KNOT]);
   });
 
-  it('do not push the ties apart that they hold', () => {
+  it('do not push the ties apart that they hold, nor a garment the end of a tie from where it is sewn on', () => {
     const jacket = tiedJacket();
     const mesh = build(jacket);
     const { weld } = buildCollisionMesh(mesh);
     const names = [...new Set(mesh.heldPairs)].map((v) => jacket.panels[mesh.panelIds[v]!]!.name);
-    expect(new Set(names)).toEqual(new Set(['Tie 1', 'Tie 2']));
+    expect(new Set(names)).toEqual(new Set(['Tie 1', 'Tie 2', 'Left front', 'Right front']));
     for (let i = 0; i < mesh.heldPairs.length; i += 2) expect(weld[mesh.heldPairs[i]!]).toBe(weld[mesh.heldPairs[i + 1]!]);
-    // Only close to the knot
-    expect(new Set(mesh.heldPairs).size).toBeLessThan(20);
+    // Only close to those places
+    expect(new Set(mesh.heldPairs).size).toBeLessThan(30);
     expect(build(wrapJacket(false)).heldPairs).toHaveLength(0);
   });
 
