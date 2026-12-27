@@ -1,4 +1,4 @@
-// The object that shows a fabric in the Fabrics panel: a ball with a round dish and a groove, on a foot that falls in folds.
+// The object on the small pictures of fabrics: a ball with a round dish and a groove, on a foot that falls in folds.
 // The dish, the groove and the folds show the fabric in shadow, on edges and on tight curves. It is the same for every
 // fabric, so it doesn't show how one falls.
 

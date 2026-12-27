@@ -18,7 +18,7 @@ input[type="range"] { width: 100%; height: calc(var(--control) * 0.75); margin: 
 
 .fabric-list { list-style: none; }
 .fabric-row { display: flex; align-items: center; border-bottom: 1px solid var(--border); }
-.fabric-row.worn { background: var(--accent-bg); }
+.fabric-row.picked { background: var(--accent-bg); }
 .fabric-use {
   display: flex;
   align-items: center;
@@ -36,8 +36,7 @@ input[type="range"] { width: 100%; height: calc(var(--control) * 0.75); margin: 
   touch-action: manipulation;
 }
 .fabric-use:hover { background: var(--surface-2); }
-.fabric-row.worn .fabric-use:hover { background: none; }
-.fabric-use:disabled { cursor: default; }
+.fabric-row.picked .fabric-use:hover { background: none; }
 .fabric-chip {
   flex: none;
   width: 36px;
@@ -54,10 +53,12 @@ input[type="range"] { width: 100%; height: calc(var(--control) * 0.75); margin: 
 .fabric-sub { color: var(--muted); font-size: var(--text-s); }
 .fabric-check { color: var(--accent); }
 
-.fabric-preview { position: relative; display: grid; gap: 8px; }
-.fabric-preview[hidden] { display: none; }
-.fabric-preview canvas { width: 100%; aspect-ratio: 1; border-radius: var(--radius); cursor: grab; touch-action: pan-y; }
-.fabric-preview canvas:active { cursor: grabbing; }
+/* Dialog that puts a fabric on a piece */
+.fabric-choices { width: 760px; max-height: calc(100vh - 48px); grid-template-rows: auto minmax(0, 1fr) auto; }
+.fabric-choices .library-grid { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); }
+.fabric-choices .library-open { width: 100%; }
+.fabric-choices .library-open[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-bg); }
+.fabric-choices .fabric-chip { width: 100%; height: auto; aspect-ratio: 1; }
 
 .fabric-use-row { display: flex; align-items: center; gap: 8px; min-width: 0; overflow-wrap: anywhere; }
 .fabric-use-row:empty { display: none; }

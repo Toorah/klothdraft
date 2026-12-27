@@ -2,9 +2,16 @@
 // Every pull request that people using the app will notice adds a line at the top, in plain words.
 export const CHANGES: ReadonlyArray<{ date: string; items: readonly string[] }> = [
   {
+    date: '2026-12-27',
+    items: [
+      'New menu Setup with a full page for the mannequin and one for fabrics. They replace the Mannequin and Fabrics tabs of the side panel. Back to pattern, or Esc, closes a page.',
+      'The Fabrics page shows a fabric as a large sheet that hangs from two corners and falls over a stone. Turn it, zoom in, or pull it, and switch on Wind or Wiggle to see how it moves.',
+      'Choosing a fabric for a piece opens a window with pictures of all fabrics. There are 12 more of them, sorted into groups.',
+    ],
+  },
+  {
     date: '2026-12-26',
     items: [
-      'Fabrics tab: 12 more fabrics in groups, with pictures instead of plain colours. View shows a fabric on a slowly turning object, in the same light as the garment.',
       'Fabrics look more like themselves in 3D: denim has ribs, linen uneven threads, jersey stitches, charmeuse a silky shine, and organza is see-through. Threads follow the grainline and show when you zoom in. Folds are darker inside, edges are smooth and show how thick the fabric is, and the dotted gaps along seams are mostly gone.',
       'The mannequin has three more measurements: underbust, wrist and calf. While they are empty, the body looks as before.',
       'Lay out on fabric, in the File menu, places the pieces on a roll with their grain along it. Enter the width to see what length you need, or the length too, to see whether they fit.',

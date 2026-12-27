@@ -36,7 +36,7 @@ Klothdraft is free and open source. There is nothing to install and no account. 
 
 **Fitting in 3D**
 - Female and male mannequins, set by bust, waist, hips, height, shoulder width, back length, arm length, inside leg, underbust, neck, upper arm, wrist, thigh and calf, with sliders for posture and shape
-- 20 built-in fabrics with a turning 3D preview, and your own with weight, stretch, stiffness and a photo
+- 20 built-in fabrics, and your own with weight, stretch, stiffness and a photo, each shown as a simulated sheet that you can turn, zoom, pull and let the wind blow on
 - Layers of fabric that rest on each other
 - Buttons, zippers and ties that open and close
 - Pins that hold a piece in place in 3D
@@ -56,7 +56,7 @@ Klothdraft is free and open source. There is nothing to install and no account. 
 
 1. Choose **File > New project** and open a preset.
 2. Press **Simulate** (`Space`) to sew the garment on the mannequin. Press it again to pause.
-3. Enter measurements under **Mannequin** in the side panel.
+3. Enter measurements under **Mannequin** in the **Setup** menu.
 4. Select a piece and turn on **Edit points** (`Shift+V`) to change its shape. This resets the garment, so press **Simulate** again.
 5. Choose **File > Print pattern at full size**.
 

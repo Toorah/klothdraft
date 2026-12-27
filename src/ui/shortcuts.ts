@@ -20,6 +20,8 @@ export const SHORTCUTS: ReadonlyArray<{ title: string; items: readonly Shortcut[
       { label: '2D fullscreen', keys: '1', button: '[data-fullscreen="2d"]' },
       { label: '3D fullscreen', keys: '2', button: '[data-fullscreen="3d"]' },
       { label: 'Side panel', keys: '3', button: '#btn-panel' },
+      { label: 'Mannequin', keys: 'F8', button: '#mi-page-mannequin' },
+      { label: 'Fabrics', keys: 'F9', button: '#mi-page-fabrics' },
       { label: 'Undo', keys: 'Mod+Z', button: '#mi-undo' },
       { label: 'Redo', keys: 'Shift+Mod+Z', button: '#mi-redo' },
       { label: 'Open project', keys: 'Mod+O', button: '#mi-open-proj' },
@@ -204,9 +206,10 @@ export function pressTarget(button: HTMLButtonElement): HTMLButtonElement {
   return button.dataset.press ? document.querySelector<HTMLButtonElement>(button.dataset.press)! : button;
 }
 
-/** A button in a closed menu can be used, but not one whose part of the window is hidden. */
+/** A button in a closed menu can be used, but not one whose part of the window is hidden or switched off. */
 export function isUsable(button: HTMLButtonElement): boolean {
   const target = pressTarget(button);
+  if (button.closest('[inert]') || target.closest('[inert]')) return false;
   const place = target.closest('.tool-rail, .action-bar, .pane-toolbar, .panel-page, .pane');
   return !target.hidden && !target.disabled && (!place || place.getClientRects().length > 0);
 }

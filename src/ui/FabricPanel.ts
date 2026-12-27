@@ -1,4 +1,5 @@
-// Changed from upstream Atelier 3D: rewritten as a fabric manager with a list view and an edit view; pictures and a turning preview of each fabric.
+// Changed from upstream Atelier 3D: rewritten as a fabric manager with a list view and an edit view; pictures of the fabrics.
+// It is the panel of the Fabrics page, where FabricSheet shows the fabric picked here.
 import type { FabricPreset } from '../types';
 import { hexToRgb, isBuiltInFabric, rgbToHex } from '../fabric/presets';
 
@@ -13,12 +14,8 @@ export interface FabricPanelCallbacks {
   onError(message: string): void;
 }
 
-/** Draws fabrics in 3D, see FabricPreview. */
-export interface FabricPictures {
-  readonly canvas: HTMLCanvasElement;
-  turning: boolean;
-  pictureOf(fabric: FabricPreset): string | undefined;
-}
+/** A picture of a fabric as a data URL, or undefined while there is none; see FabricPictures. */
+export type PictureOf = (fabric: FabricPreset) => string | undefined;
 
 /** Headings of the built-in fabrics. */
 const GROUPS: ReadonlyArray<[FabricPreset['category'], string]> = [
@@ -27,6 +24,15 @@ const GROUPS: ReadonlyArray<[FabricPreset['category'], string]> = [
   ['knit', 'Knits'],
   ['heavy', 'Heavy'],
 ];
+
+/** All fabrics under their headings. */
+export function groupFabrics(fabrics: FabricPreset[]): Array<[string, FabricPreset[]]> {
+  const groups: Array<[string, FabricPreset[]]> = [['Your fabrics', fabrics.filter((f) => !isBuiltInFabric(f.id))]];
+  for (const [category, heading] of GROUPS) {
+    groups.push([heading, fabrics.filter((f) => isBuiltInFabric(f.id) && f.category === category)]);
+  }
+  return groups.filter(([, members]) => members.length > 0);
+}
 
 const WEIGHT_MIN = 20;
 const WEIGHT_MAX = 600;
@@ -89,16 +95,16 @@ const FEEL: readonly FeelSpec[] = [
 
 const HTML_ESCAPES: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
 
-function escapeHtml(value: string): string {
+export function escapeHtml(value: string): string {
   return value.replace(/[&<>"']/g, (character) => HTML_ESCAPES[character] ?? character);
 }
 
-function weightOf(fabric: FabricPreset): number {
+export function weightOf(fabric: FabricPreset): number {
   return Math.round(fabric.density * 1000);
 }
 
 /** Its photo, or else its picture in 3D, on its colour. */
-function chipStyle(fabric: FabricPreset, picture?: string): string {
+export function chipStyle(fabric: FabricPreset, picture?: string): string {
   const url = fabric.textureUrl ?? picture;
   const photo = url ? `;background-image:url("${encodeURI(url)}")` : '';
   return `background-color:${rgbToHex(fabric.color)}${photo}`;
@@ -123,10 +129,12 @@ export class FabricPanel {
   private pieceCount = 0;
   /** The fabric open in the edit view, or null for the list. */
   private openId: string | null = null;
+  /** The fabric on the sheet: the open one, or the one picked in the list. */
+  private shownId = '';
   private listScroll = 0;
   private shownHtml = '';
   /** Missing until the 3D view has started, and where there is none. */
-  private pictures: FabricPictures | null = null;
+  private pictureOf: PictureOf = () => undefined;
 
   constructor(
     private readonly container: HTMLElement,
@@ -148,33 +156,19 @@ export class FabricPanel {
     else this.renderList();
   }
 
-  setPictures(pictures: FabricPictures): void {
-    this.pictures = pictures;
-    this.picturesReady();
+  setPictures(pictureOf: PictureOf): void {
+    this.pictureOf = pictureOf;
+    this.renderList();
   }
 
-  /** New pictures are there, or they have to be made again for another light. */
+  /** New pictures are there, they have to be made again for another light, or the page was opened. */
   picturesReady(): void {
-    if (this.openId) this.showPreview();
-    else this.renderList();
+    if (!this.openId) this.renderList();
   }
 
-  /** The fabric whose preview is seen now. */
-  get previewed(): FabricPreset | undefined {
-    return this.pictures?.canvas.offsetParent ? this.openFabric() : undefined;
-  }
-
-  /** Puts the preview in its place in the edit view. */
-  private showPreview(): void {
-    const fabric = this.openFabric();
-    const place = this.container.querySelector<HTMLElement>('[data-role="preview"]');
-    if (!this.pictures || !fabric || !place) return;
-    this.pictures.canvas.setAttribute('aria-label', `${fabric.name} on a turning object`);
-    place.hidden = false;
-    if (!place.contains(this.pictures.canvas)) place.prepend(this.pictures.canvas);
-    const turn = place.querySelector('[data-action="turn"]')!;
-    turn.classList.toggle('active', this.pictures.turning);
-    turn.setAttribute('aria-pressed', String(this.pictures.turning));
+  /** The fabric that the sheet is made of: until one is picked, one that is used on the garment. */
+  get shown(): FabricPreset {
+    return this.fabrics.find((f) => f.id === this.shownId) ?? this.fabrics.find((f) => this.worn.has(f.id)) ?? this.fabrics[0]!;
   }
 
   private openFabric(): FabricPreset | undefined {
@@ -188,16 +182,16 @@ export class FabricPanel {
 
   /** Switch between the list (null) and the edit view, keeping keyboard focus and the list's scroll position. */
   private show(id: string | null): void {
-    const scroller = this.container.closest<HTMLElement>('.panel-page');
+    const scroller = this.container.closest<HTMLElement>('.setup-panel');
     const previous = this.openId;
     if (!previous && scroller) this.listScroll = scroller.scrollTop;
     this.openId = id;
     const fabric = this.openFabric();
     if (fabric) {
+      this.shownId = fabric.id;
       this.shownHtml = '';
       this.container.innerHTML = this.editMarkup(fabric);
       this.syncUseRow();
-      this.showPreview();
       this.container.querySelector<HTMLElement>('[data-action="back"]')?.focus({ preventScroll: true });
     } else {
       this.renderList();
@@ -208,22 +202,14 @@ export class FabricPanel {
   }
 
   private renderList(): void {
-    if (this.container.closest('[hidden]')) return; // opening the tab does it, so no pictures are made for nothing
-    const own = this.fabrics.filter((f) => !isBuiltInFabric(f.id));
-    const builtIn = this.fabrics.filter((f) => isBuiltInFabric(f.id));
-    const target = this.targetText();
+    if (this.container.closest('[hidden]')) return; // opening the page does it, so no pictures are made for nothing
     const html = `
       <div class="fabric-head">
-        <p class="fabric-hint">${
-          target ? `Tap one to use it on <strong>${escapeHtml(target)}</strong>.` : 'There are no pieces to put a fabric on yet.'
-        }</p>
-        <button type="button" class="btn" data-action="new" aria-label="New fabric"><svg><use href="#i-plus" /></svg>New</button>
+        <button type="button" class="btn" data-action="new" aria-label="New fabric"><svg><use href="#i-plus" /></svg>New fabric</button>
       </div>
-      ${own.length > 0 ? `<h3>Your fabrics</h3><ul class="fabric-list">${own.map((f) => this.rowMarkup(f)).join('')}</ul>` : ''}
-      ${GROUPS.map(([category, heading]) => {
-        const rows = builtIn.filter((f) => f.category === category).map((f) => this.rowMarkup(f));
-        return `<h3>${heading}</h3><ul class="fabric-list">${rows.join('')}</ul>`;
-      }).join('')}`;
+      ${groupFabrics(this.fabrics)
+        .map(([heading, members]) => `<h3>${heading}</h3><ul class="fabric-list">${members.map((f) => this.rowMarkup(f)).join('')}</ul>`)
+        .join('')}`;
     if (html === this.shownHtml) return;
 
     const focused = document.activeElement instanceof HTMLElement && this.container.contains(document.activeElement)
@@ -240,14 +226,13 @@ export class FabricPanel {
   }
 
   private rowMarkup(fabric: FabricPreset): string {
-    const worn = this.worn.has(fabric.id);
+    const shown = fabric === this.shown;
     const name = escapeHtml(fabric.name);
     const verb = isBuiltInFabric(fabric.id) ? 'View' : 'Edit';
-    return `<li class="fabric-row${worn ? ' worn' : ''}" data-id="${escapeHtml(fabric.id)}">
-      <button type="button" class="fabric-use" data-action="use" aria-pressed="${worn}"${this.pieceCount === 0 ? ' disabled' : ''}>
-        <span class="fabric-chip" style="${escapeHtml(chipStyle(fabric, this.pictures?.pictureOf(fabric)))}"></span>
+    return `<li class="fabric-row${shown ? ' picked' : ''}" data-id="${escapeHtml(fabric.id)}">
+      <button type="button" class="fabric-use" data-action="pick" aria-pressed="${shown}">
+        <span class="fabric-chip" style="${escapeHtml(chipStyle(fabric, this.pictureOf(fabric)))}"></span>
         <span class="fabric-text"><span class="fabric-name">${name}</span><span class="fabric-sub">${weightOf(fabric)} g/m²</span></span>
-        ${worn ? '<svg class="fabric-check"><use href="#i-check" /></svg>' : ''}
       </button>
       <button type="button" class="btn quiet" data-action="open" aria-label="${verb}: ${name}">${verb}</button>
     </li>`;
@@ -270,10 +255,6 @@ export class FabricPanel {
         <button type="button" class="btn" data-action="back"><svg><use href="#i-back" /></svg>All fabrics</button>
       </div>
       <h2 class="fabric-title" data-role="title">${escapeHtml(fabric.name)}</h2>
-      <div class="fabric-preview" data-role="preview" hidden>
-        <button type="button" class="btn toggle" data-action="turn">Turn slowly</button>
-        <p class="fabric-hint">Drag to turn it. The shape is the same for every fabric, so it does not show how one falls.</p>
-      </div>
       ${
         builtIn
           ? `<p class="fabric-hint">${escapeHtml(fabric.description)}</p>
@@ -353,9 +334,9 @@ export class FabricPanel {
       case 'open':
         if (fabric) this.show(fabric.id);
         break;
-      case 'turn':
-        if (this.pictures) this.pictures.turning = !this.pictures.turning;
-        this.showPreview();
+      case 'pick':
+        if (fabric) this.shownId = fabric.id;
+        this.renderList();
         break;
       case 'use':
         if (fabric) this.callbacks.onUse(fabric.id);
@@ -402,7 +383,6 @@ export class FabricPanel {
       if (name && name !== fabric.name) {
         fabric.name = name;
         this.container.querySelector('[data-role="title"]')!.textContent = name;
-        this.showPreview();
         this.callbacks.onEdit(fabric, false);
       }
       input.value = fabric.name;

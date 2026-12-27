@@ -3,7 +3,7 @@
 // pen moves cloth while fingers move the view, sideways panning, front/side/back buttons,
 // move and turn handles on the selected piece; the garment can be unbound; buttons, zippers and pins; pictures of the garment for the library;
 // a press takes the cloth that is seen under the pointer; pieces can be hidden; wind arrows on the floor;
-// smooth edges (multisampling), see-through fabrics and strips along the edges of the pieces; draws the preview of a fabric.
+// smooth edges (multisampling), see-through fabrics and strips along the edges of the pieces; draws a fabric by itself or over a stone.
 import { fitColorUniforms } from './fitColors';
 import { type AvatarGender } from './avatar';
 import { SKINNED_VERTEX_STRIDE } from './avatarLoader';
@@ -50,8 +50,20 @@ interface ClothGroups {
 /** Everything that decides how _draw shows the cloth. */
 type DrawnView = Pick<
   Viewport3D,
-  'yaw' | 'pitch' | 'dist' | 'targetY' | 'floorY' | 'sceneId' | 'showDressForm' | 'bodyOnly' | 'showSeamColors' | 'heatmapMode' | 'windFrom'
-> & { targetX: number; targetZ: number };
+  | 'yaw' | 'pitch' | 'dist' | 'targetX' | 'targetY' | 'targetZ' | 'floorY'
+  | 'sceneId' | 'showDressForm' | 'bodyOnly' | 'showSeamColors' | 'heatmapMode' | 'windFrom'
+> & { form: DrawnForm | null };
+
+/** What cloth lies on: the mannequin, or the shape under a sheet of fabric. */
+export interface DrawnForm {
+  vertices: GPUBuffer;
+  indices: GPUBuffer;
+  count: number;
+  bones: GPUBindGroup;
+}
+
+/** Where a fabric is looked at from: at the vertical axis, at a height of targetY. */
+export type FabricCamera = Pick<Viewport3D, 'yaw' | 'pitch' | 'dist' | 'targetY'>;
 
 export type Viewport3DTool = 'orbit' | 'grab';
 
@@ -103,6 +115,42 @@ function mat4Mul(a: Float32Array, b: Float32Array): Float32Array {
   return out;
 }
 
+type Camera = Pick<Viewport3D, 'yaw' | 'pitch' | 'dist' | 'targetX' | 'targetY' | 'targetZ'>;
+type CameraBasis = Record<'eye' | 'fwd' | 'right' | 'up', [number, number, number]>;
+
+function cameraBasis({ yaw, pitch, dist, targetX, targetY, targetZ }: Camera): CameraBasis {
+  const eye: [number, number, number] = [
+    dist * Math.cos(pitch) * Math.sin(yaw) + targetX,
+    dist * Math.sin(pitch) + targetY,
+    dist * Math.cos(pitch) * Math.cos(yaw) + targetZ,
+  ];
+  let fx = targetX - eye[0], fy = targetY - eye[1], fz = targetZ - eye[2];
+  const fl = Math.hypot(fx, fy, fz) || 1;
+  fx /= fl; fy /= fl; fz /= fl;
+  let rx = -fz, ry = 0, rz = fx;
+  const rl = Math.hypot(rx, ry, rz) || 1;
+  rx /= rl; rz /= rl;
+  const ux = ry * fz - rz * fy;
+  const uy = rz * fx - rx * fz;
+  const uz = rx * fy - ry * fx;
+  return { eye, fwd: [fx, fy, fz], right: [rx, ry, rz], up: [ux, uy, uz] };
+}
+
+/** From the camera through a place on the screen. */
+export function screenRay(camera: Camera, canvas: HTMLCanvasElement, clientX: number, clientY: number): Ray {
+  const rect = canvas.getBoundingClientRect();
+  const ndcX = ((clientX - rect.left) / Math.max(rect.width, 1)) * 2 - 1;
+  const ndcY = 1 - ((clientY - rect.top) / Math.max(rect.height, 1)) * 2;
+  const aspect = Math.max(rect.width, 1) / Math.max(rect.height, 1);
+  const tanHalf = Math.tan(Math.PI / 8);
+  const { eye, fwd, right, up } = cameraBasis(camera);
+  const dx = fwd[0] + right[0] * ndcX * aspect * tanHalf + up[0] * ndcY * tanHalf;
+  const dy = fwd[1] + right[1] * ndcX * aspect * tanHalf + up[1] * ndcY * tanHalf;
+  const dz = fwd[2] + right[2] * ndcX * aspect * tanHalf + up[2] * ndcY * tanHalf;
+  const dl = Math.hypot(dx, dy, dz) || 1;
+  return { origin: eye, dir: [dx / dl, dy / dl, dz / dl] };
+}
+
 export class Viewport3D {
   readonly device: GPUDevice;
   readonly canvas: HTMLCanvasElement;
@@ -110,9 +158,9 @@ export class Viewport3D {
   private camBuf: GPUBuffer;
   private studioBuf: GPUBuffer;
   private boneMatsBuf: GPUBuffer;
-  private avatarVB: GPUBuffer | null = null;
-  private avatarIB: GPUBuffer | null = null;
-  private avatarIndexCount = 0;
+  private body: DrawnForm | null = null;
+  /** Drawn in place of the mannequin. */
+  private form: DrawnForm | null = null;
   /** The body as it is drawn, because it always stands in the pose it was made in. */
   private bodyTriangles: Triangles | null = null;
 
@@ -134,7 +182,7 @@ export class Viewport3D {
 
   // Bind groups
   private sceneBG: GPUBindGroup; // group 0 for backdrop, floor, static
-  private formBG1: GPUBindGroup; // group 1 (bone matrices) for static
+  private bglBones1: GPUBindGroupLayout;
   private shadowStaticBG: GPUBindGroup;
   private clothGroups = new WeakMap<DrawnCloth, ClothGroups>();
 
@@ -168,8 +216,8 @@ export class Viewport3D {
   /** Off: fingers only turn the view; the pen or mouse moves pieces and cloth. */
   fingerEdits = false;
   /** Point the camera circles around; two fingers or the middle mouse button move it. */
-  private targetX = 0;
-  private targetZ = 0;
+  targetX = 0;
+  targetZ = 0;
   tool: Viewport3DTool = 'orbit';
   onPanelSelect?: (panelIndex: number) => void;
   onPanelArrangeCommit?: (panelIndex: number, move: PieceMove) => void;
@@ -234,7 +282,7 @@ export class Viewport3D {
       label: 'scene_bgl_main0',
       entries: sceneEntries(),
     });
-    const bglBones1 = device.createBindGroupLayout({
+    this.bglBones1 = device.createBindGroupLayout({
       label: 'scene_bgl_bones1',
       entries: [{ binding: 0, visibility: visAll, buffer: { type: 'read-only-storage' } }],
     });
@@ -247,10 +295,10 @@ export class Viewport3D {
     });
 
     const mainLayout = device.createPipelineLayout({ label: 'studio_main_layout', bindGroupLayouts: [bglMain0] });
-    const formLayout = device.createPipelineLayout({ label: 'studio_form_layout', bindGroupLayouts: [bglMain0, bglBones1] });
+    const formLayout = device.createPipelineLayout({ label: 'studio_form_layout', bindGroupLayouts: [bglMain0, this.bglBones1] });
     const clothLayout = device.createPipelineLayout({ label: 'studio_cloth_layout', bindGroupLayouts: [this.bglCloth0] });
     const shadowClothLayout = device.createPipelineLayout({ label: 'studio_shadow_cloth_layout', bindGroupLayouts: [this.bglShadowCloth0] });
-    const shadowStaticLayout = device.createPipelineLayout({ label: 'studio_shadow_static_layout', bindGroupLayouts: [bglShadowStatic0, bglBones1] });
+    const shadowStaticLayout = device.createPipelineLayout({ label: 'studio_shadow_static_layout', bindGroupLayouts: [bglShadowStatic0, this.bglBones1] });
 
     const skinnedBuffers: GPUVertexBufferLayout = {
       arrayStride: SKINNED_VERTEX_STRIDE,
@@ -470,11 +518,6 @@ export class Viewport3D {
         { binding: 3, resource: this.shadowSampler },
       ],
     });
-    this.formBG1 = device.createBindGroup({
-      label: 'form_bones_bg',
-      layout: bglBones1,
-      entries: [{ binding: 0, resource: { buffer: this.boneMatsBuf } }],
-    });
     this.shadowStaticBG = device.createBindGroup({
       label: 'shadow_static_bg',
       layout: bglShadowStatic0,
@@ -501,57 +544,44 @@ export class Viewport3D {
   setBody({ gender, vertexBytes: vertBytes }: ShapedBody, indices: Uint32Array): void {
     this.avatarGender = gender;
 
-    this.avatarVB?.destroy();
-    this.avatarIB?.destroy();
-    this.avatarVB = this.device.createBuffer({
-      size: vertBytes.byteLength,
-      usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST,
-    });
-    this.device.queue.writeBuffer(this.avatarVB, 0, vertBytes.buffer, vertBytes.byteOffset, vertBytes.byteLength);
-    this.avatarIB = this.device.createBuffer({
-      size: indices.byteLength,
-      usage: GPUBufferUsage.INDEX | GPUBufferUsage.COPY_DST,
-    });
-    this.device.queue.writeBuffer(this.avatarIB, 0, indices.buffer, indices.byteOffset, indices.byteLength);
-    this.avatarIndexCount = indices.length;
+    this.body?.vertices.destroy();
+    this.body?.indices.destroy();
+    this.body = this._makeForm(vertBytes, indices, this.boneMatsBuf);
     this.bodyTriangles = { positions: new Float32Array(vertBytes.slice().buffer), stride: SKINNED_VERTEX_STRIDE / 4, indices };
   }
 
-  private _cameraBasis(): {
-    eye: [number, number, number];
-    fwd: [number, number, number];
-    right: [number, number, number];
-    up: [number, number, number];
-  } {
-    const eye: [number, number, number] = [
-      this.dist * Math.cos(this.pitch) * Math.sin(this.yaw) + this.targetX,
-      this.dist * Math.sin(this.pitch) + this.targetY,
-      this.dist * Math.cos(this.pitch) * Math.cos(this.yaw) + this.targetZ,
-    ];
-    let fx = this.targetX - eye[0], fy = this.targetY - eye[1], fz = this.targetZ - eye[2];
-    const fl = Math.hypot(fx, fy, fz) || 1;
-    fx /= fl; fy /= fl; fz /= fl;
-    let rx = -fz, ry = 0, rz = fx;
-    const rl = Math.hypot(rx, ry, rz) || 1;
-    rx /= rl; rz /= rl;
-    const ux = ry * fz - rz * fy;
-    const uy = rz * fx - rx * fz;
-    const uz = rx * fy - ry * fx;
-    return { eye, fwd: [fx, fy, fz], right: [rx, ry, rz], up: [ux, uy, uz] };
+  /** `vertexBytes` is laid out as LoadedAvatarMesh.vertexBytes. */
+  private _makeForm(vertexBytes: Uint8Array, indices: Uint32Array, bones: GPUBuffer): DrawnForm {
+    const buffer = (data: Uint8Array | Uint32Array, usage: number) => {
+      const made = this.device.createBuffer({ size: data.byteLength, usage: usage | GPUBufferUsage.COPY_DST });
+      this.device.queue.writeBuffer(made, 0, data.buffer, data.byteOffset, data.byteLength);
+      return made;
+    };
+    return {
+      vertices: buffer(vertexBytes, GPUBufferUsage.VERTEX),
+      indices: buffer(indices, GPUBufferUsage.INDEX),
+      count: indices.length,
+      bones: this.device.createBindGroup({
+        label: 'form_bones_bg',
+        layout: this.bglBones1,
+        entries: [{ binding: 0, resource: { buffer: bones } }],
+      }),
+    };
+  }
+
+  /** Something else that cloth can lie on, with the surface of the mannequin. Its corners all belong to the first bone. */
+  makeForm(vertexBytes: Uint8Array, indices: Uint32Array): DrawnForm {
+    const still = this.device.createBuffer({ size: this.boneMatsBuf.size, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
+    this.device.queue.writeBuffer(still, 0, new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]));
+    return this._makeForm(vertexBytes, indices, still);
+  }
+
+  private _cameraBasis(): CameraBasis {
+    return cameraBasis(this);
   }
 
   private _screenRay(clientX: number, clientY: number): Ray {
-    const rect = this.canvas.getBoundingClientRect();
-    const ndcX = ((clientX - rect.left) / Math.max(rect.width, 1)) * 2 - 1;
-    const ndcY = 1 - ((clientY - rect.top) / Math.max(rect.height, 1)) * 2;
-    const aspect = Math.max(rect.width, 1) / Math.max(rect.height, 1);
-    const tanHalf = Math.tan(Math.PI / 8);
-    const { eye, fwd, right, up } = this._cameraBasis();
-    let dx = fwd[0] + right[0] * ndcX * aspect * tanHalf + up[0] * ndcY * tanHalf;
-    let dy = fwd[1] + right[1] * ndcX * aspect * tanHalf + up[1] * ndcY * tanHalf;
-    let dz = fwd[2] + right[2] * ndcX * aspect * tanHalf + up[2] * ndcY * tanHalf;
-    const dl = Math.hypot(dx, dy, dz) || 1;
-    return { origin: eye, dir: [dx / dl, dy / dl, dz / dl] };
+    return screenRay(this, this.canvas, clientX, clientY);
   }
 
   /** The cloth seen under the pointer; `positions` is where the cloth is now. */
@@ -905,6 +935,7 @@ export class Viewport3D {
       targetY: (min[1]! + max[1]!) / 2,
       targetZ: (min[2]! + max[2]!) / 2,
       floorY: this.floorY,
+      form: null,
       sceneId: 'daylight-loft',
       showDressForm: !lies,
       bodyOnly: false,
@@ -920,19 +951,20 @@ export class Viewport3D {
     });
   }
 
-  /** The object that shows a fabric, `height` metres tall. Sends off its own commands, so the garment can be drawn before or after it. */
-  drawObject(cloth: DrawnCloth, height: number, yaw: number, target: GPUTexture, targets: DrawTargets): void {
+  /**
+   * Shows a fabric by itself or on `form`, seen from `camera`. Sends off its own commands, so the garment can be drawn
+   * before or after it.
+   */
+  drawFabric(cloth: DrawnCloth, form: DrawnForm | null, camera: FabricCamera, target: GPUTexture, targets: DrawTargets): void {
     const encoder = this.device.createCommandEncoder({ label: 'fabric_preview' });
     const view: DrawnView = {
-      yaw,
-      pitch: 0.3,
-      dist: height * 1.75,
+      ...camera,
       targetX: 0,
-      targetY: PREVIEW_FLOOR + height * 0.45,
       targetZ: 0,
       floorY: PREVIEW_FLOOR,
+      form,
       sceneId: this.sceneId,
-      showDressForm: false,
+      showDressForm: form !== null,
       bodyOnly: false,
       showSeamColors: false,
       heatmapMode: false,
@@ -943,10 +975,10 @@ export class Viewport3D {
   }
 
   private _drawView(view: DrawnView, encoder: GPUCommandEncoder, cloth: DrawnCloth, target: GPUTexture, targets: DrawTargets): void {
-    const { yaw, pitch, dist, targetX, targetY, targetZ, floorY, sceneId, showDressForm, bodyOnly, showSeamColors, heatmapMode, windFrom } = this;
+    const { yaw, pitch, dist, targetX, targetY, targetZ, floorY, form, sceneId, showDressForm, bodyOnly, showSeamColors, heatmapMode, windFrom } = this;
     Object.assign(this, view);
     this._draw(encoder, cloth, target, targets);
-    Object.assign(this, { yaw, pitch, dist, targetX, targetY, targetZ, floorY, sceneId, showDressForm, bodyOnly, showSeamColors, heatmapMode, windFrom });
+    Object.assign(this, { yaw, pitch, dist, targetX, targetY, targetZ, floorY, form, sceneId, showDressForm, bodyOnly, showSeamColors, heatmapMode, windFrom });
   }
 
   /** Has `draw` make a picture and send off its commands, and reads it back. The width is a multiple of 64, see PICTURE_SIZE. */
@@ -979,6 +1011,7 @@ export class Viewport3D {
   private _draw(encoder: GPUCommandEncoder, cloth: DrawnCloth | null, target: GPUTexture, samples: DrawTargets): void {
     const { eye } = this._cameraBasis();
     const groups = cloth && this._groupsOf(cloth);
+    const form = this.showDressForm || this.bodyOnly ? (this.form ?? this.body) : null;
     const proj = mat4Perspective(Math.PI / 4, target.width / target.height, 0.02, 20.0);
     const view = mat4LookAt(eye, [this.targetX, this.targetY, this.targetZ], [0, 1, 0]);
     const vp = mat4Mul(proj, view);
@@ -1021,13 +1054,13 @@ export class Viewport3D {
       },
     });
 
-    if ((this.showDressForm || this.bodyOnly) && this.avatarVB && this.avatarIB) {
+    if (form) {
       shadowPass.setPipeline(this.shadowStaticPipeline);
       shadowPass.setBindGroup(0, this.shadowStaticBG);
-      shadowPass.setBindGroup(1, this.formBG1);
-      shadowPass.setVertexBuffer(0, this.avatarVB);
-      shadowPass.setIndexBuffer(this.avatarIB, 'uint32');
-      shadowPass.drawIndexed(this.avatarIndexCount);
+      shadowPass.setBindGroup(1, form.bones);
+      shadowPass.setVertexBuffer(0, form.vertices);
+      shadowPass.setIndexBuffer(form.indices, 'uint32');
+      shadowPass.drawIndexed(form.count);
     }
 
     if (cloth && groups) {
@@ -1068,13 +1101,13 @@ export class Viewport3D {
     rpass.setBindGroup(0, this.sceneBG);
     rpass.draw(6);
 
-    if ((this.showDressForm || this.bodyOnly) && this.avatarVB && this.avatarIB) {
+    if (form) {
       rpass.setPipeline(this.staticPipeline);
       rpass.setBindGroup(0, this.sceneBG);
-      rpass.setBindGroup(1, this.formBG1);
-      rpass.setVertexBuffer(0, this.avatarVB);
-      rpass.setIndexBuffer(this.avatarIB, 'uint32');
-      rpass.drawIndexed(this.avatarIndexCount);
+      rpass.setBindGroup(1, form.bones);
+      rpass.setVertexBuffer(0, form.vertices);
+      rpass.setIndexBuffer(form.indices, 'uint32');
+      rpass.drawIndexed(form.count);
     }
 
     if (cloth && groups) {
