@@ -421,7 +421,10 @@ async function main(): Promise<void> {
   } else {
     try {
       const adapter = await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' });
-      if (!adapter) throw new Error('no usable graphics device');
+      if (!adapter) {
+        // An app that shows this page in its own window can switch WebGPU off, and so can the browser's settings.
+        throw new Error('the browser gives no access to the graphics chip. Drafting still works. If this page is open inside another app, open it in Chrome instead. In Chrome, check that graphics acceleration is on, then restart it.');
+      }
       halfPrecision = adapter.features.has('shader-f16');
       device = await adapter.requestDevice({ requiredFeatures: halfPrecision ? ['shader-f16'] : [] });
       device.addEventListener('uncapturederror', (e) => {
