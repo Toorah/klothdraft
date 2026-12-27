@@ -8,6 +8,10 @@ input[type="range"] { width: 100%; height: calc(var(--control) * 0.75); margin: 
 .measure-group { padding-top: 12px; border-top: 1px solid var(--border); }
 .measure-group, .measure-hint, .figure-ends { color: var(--muted); font-size: var(--text-s); line-height: 1.4; }
 
+.mannequin-save { display: flex; gap: 8px; }
+.mannequin-save input { flex: 1; min-width: 0; }
+#mannequin-list:empty { display: none; }
+
 /* Fabric manager */
 #fabric-panel-host { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; line-height: 1.4; }
 #fabric-panel-host h3 { margin-top: 8px; font-size: var(--text-m); font-weight: 600; }

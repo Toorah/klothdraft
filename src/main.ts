@@ -44,6 +44,7 @@ import { initTextDialog } from './ui/textDialog';
 import { ImportDialog, type ImportChoice } from './ui/ImportDialog';
 import { LayersPanel } from './ui/LayersPanel';
 import { initFabricLayout } from './ui/FabricLayoutDialog';
+import { MannequinList } from './ui/MannequinList';
 import { LibraryDialog } from './ui/LibraryDialog';
 import { LinkDialog } from './ui/LinkDialog';
 import { openReference } from './ui/referenceSource';
@@ -773,6 +774,7 @@ async function main(): Promise<void> {
     layersPanel.render(project);
     syncBodyVisible();
     avatarPanel.render(avatarGender, measurements, body?.sizes ?? null);
+    mannequinList.render({ gender: avatarGender, measurements });
     fabricPanel.render(library, new Set(fabricTargets().map((p) => p.fabricId)), sel?.name ?? null, project.panels.length);
     const closures = closureState({ panels: worn, seams: project.seams.filter((s) => !off.has(s.panelA) && !off.has(s.panelB)) });
     for (const button of [fastenBtn, document.getElementById('btn-fasten3d')!]) {
@@ -1107,6 +1109,15 @@ async function main(): Promise<void> {
       pushUndoState();
       changeBody(avatarGender, getDefaultMeasurements(avatarGender));
     },
+  });
+
+  const mannequinList = new MannequinList({
+    onLoad(mannequin) {
+      pushUndoState();
+      changeBody(mannequin.gender, { ...mannequin.measurements });
+    },
+    onDeleted: ({ name }, undo) => showNotice(`Deleted ${name}.`, { label: 'Undo', run: undo }),
+    onError: showError,
   });
 
   function changeBody(gender: AvatarGender, next: AvatarMeasurements): void {

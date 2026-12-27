@@ -381,6 +381,12 @@
       </aside>
       <aside class="setup-panel" id="setup-mannequin" aria-labelledby="setup-mannequin-title" hidden>
         <div class="setup-head"><h2 id="setup-mannequin-title">Mannequin</h2><button class="btn" data-setup-close><svg><use href="#i-back" /></svg>Back to pattern</button></div>
+        <ul class="fabric-list" id="mannequin-list" aria-label="Saved mannequins"></ul>
+        <form class="mannequin-save" id="mannequin-form">
+          <input id="mannequin-name" type="text" maxlength="60" required autocomplete="off" aria-label="Name of this mannequin" placeholder="Name of this mannequin" />
+          <button class="btn" id="btn-save-mannequin">Save</button>
+        </form>
+        <p class="measure-hint">Saved in this browser only. Loading one copies its sizes into the open pattern, which does not follow later changes.</p>
         <div class="field">
           <label for="avatar-select">Body</label>
           <select id="avatar-select">
@@ -690,14 +696,16 @@
         <ul>
           <li>Your open patterns, including body measurements</li>
           <li>Patterns you saved to the library, including their body measurements, reference files and a picture</li>
+          <li>Mannequins you saved, with the names you gave them and their body measurements</li>
           <li>Fabrics you added, with their photos</li>
           <li>Reference files you imported</li>
           <li>Your settings, such as design, layout, finger editing and which marks are shown</li>
           <li>While devices are linked, what they need to link again after a reload. This goes when you close the window.</li>
         </ul>
-        <p>The rest has no expiry date. An open pattern is removed when you close its tab, and its reference file the next time the app starts. A pattern in the library stays until you delete it there. To remove everything, delete the data for this site in your browser’s settings. That also deletes your open patterns and your library, so use Save project first. Your browser may delete the data too, for example when storage runs low.</p>
+        <p>The rest has no expiry date. An open pattern is removed when you close its tab, and its reference file the next time the app starts. A pattern in the library and a saved mannequin stay until you delete them there. To remove everything, delete the data for this site in your browser’s settings. That also deletes your open patterns, your library and your saved mannequins, so use Save project first. It saves the measurements of that pattern, not the list of mannequins. Your browser may delete the data too, for example when storage runs low.</p>
 
         <h3>When you send something</h3>
+        <p>The list of saved mannequins, with its names, is never sent and is not part of any file. A pattern only holds a copy of the measurements it uses.</p>
         <ul>
           <li><b>Share link:</b> the pattern, with its text boxes, is in the link itself. Anyone who gets the link can open it, including the service you send it through. Body measurements, references and fabric photos are left out.</li>
           <li><b>Saved projects:</b> the file holds everything in the pattern, including body measurements and the reference file.</li>
@@ -717,7 +725,7 @@
         <p><b>You can object to the use of your personal data at any time.</b></p>
         <p>You can complain to me at the address above, and to the <a href="https://ico.org.uk/make-a-complaint/" target="_blank" rel="noreferrer">Information Commission (ICO)</a>, which oversees data protection in the UK.</p>
       </div>
-      <p class="modal-note">Last changed on 26 December 2026</p>
+      <p class="modal-note">Last changed on 27 December 2026</p>
     </div>
   </div>
 

@@ -37,6 +37,7 @@ Klothdraft is free and open source. There is nothing to install and no account. 
 **Fitting in 3D**
 - Female and male mannequins, set by bust, waist, hips, height, shoulder width, back length, arm length, inside leg, underbust, neck, upper arm, wrist, thigh and calf, with sliders for posture and shape
 - 20 built-in fabrics, and your own with weight, stretch, stiffness and a photo, each shown as a simulated sheet that you can turn, zoom, pull and let the wind blow on
+- Saved mannequins for the people you sew for, kept in your browser
 - Layers of fabric that rest on each other
 - Buttons, zippers and ties that open and close
 - Pins that hold a piece in place in 3D
