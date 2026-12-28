@@ -1,5 +1,5 @@
 // Asks before Auto arrange: when its button is pressed, and when the pattern gets another mannequin.
-const TEXT = 'Each piece goes back to its place on the body, in the order of the Layers tab, and sleeves and trouser legs go onto the arms and legs of this mannequin. Moves and turns made by hand in 3D are lost. Locked pieces stay. Undo brings the old arrangement back.';
+const TEXT = 'Moves made by hand in 3D will be replaced.';
 
 export function initArrangeDialog(onArrange: () => void): (newMannequin: boolean) => void {
   const byId = (id: string) => document.getElementById(id)!;
@@ -16,9 +16,9 @@ export function initArrangeDialog(onArrange: () => void): (newMannequin: boolean
     onArrange();
   });
   return (newMannequin) => {
-    byId('arrange-title').textContent = newMannequin ? 'Arrange the pieces for this mannequin?' : 'Arrange all pieces again?';
+    byId('arrange-title').textContent = newMannequin ? 'Auto arrange for this mannequin?' : 'Auto arrange all pieces?';
     byId('arrange-text').textContent = TEXT;
-    cancel.textContent = newMannequin ? 'Keep as they are' : 'Cancel';
+    cancel.textContent = newMannequin ? 'Keep as is' : 'Cancel';
     modal.hidden = false;
     ok.focus();
   };
