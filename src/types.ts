@@ -108,6 +108,8 @@ export interface PanelPlacement {
   flat?: true;
   /** Placed by hand in 3D, so turning the piece in 2D no longer turns it on the body. */
   moved?: boolean;
+  /** Where it was before it was first moved by hand in 3D. Auto arrange puts it back there. */
+  home?: PlacementHome;
   /** Outline to body: undo this turn (radians), then shift (cm). See bodyOutline in pattern/turn.ts. */
   turn?: number;
   shift?: Vec2;
@@ -116,6 +118,8 @@ export interface PanelPlacement {
   /** On the halves of a cut piece: how the whole piece was wrapped, so that they start where it was. */
   wrap?: Wrap;
 }
+
+export type PlacementHome = Pick<PanelPlacement, 'position' | 'rotationX' | 'rotationY' | 'rotationZ' | 'moved'>;
 
 /** How a piece is wrapped around the body; all in the outline as put on the body. */
 export interface Wrap {

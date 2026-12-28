@@ -86,6 +86,7 @@
     <symbol id="i-play" viewBox="0 0 24 24"><path d="m8 5 11 7-11 7z" /></symbol>
     <symbol id="i-pause" viewBox="0 0 24 24"><path d="M8 5v14M16 5v14" /></symbol>
     <symbol id="i-reset" viewBox="0 0 24 24"><path d="M5.5 8.5A8 8 0 1 1 4 13" /><path d="M5 3.500v5h5" /></symbol>
+    <symbol id="i-arrange" viewBox="0 0 24 24"><circle cx="12" cy="5" r="2" /><path d="M9 10h6v10H9zM2 14h4M18 14h4M4.500 12l2 2-2 2M19.500 12l-2 2 2 2" /></symbol>
     <symbol id="i-pull" viewBox="0 0 24 24"><path d="M5 3c0 4.500 1.500 6 5.500 7 2.400.6 2.400 3.400 0 4-4 1-5.500 2.500-5.500 7" /><path d="M16 12h5.500M18.500 9l3 3-3 3" /></symbol>
     <symbol id="i-fastened" viewBox="0 0 24 24"><path d="M2.500 12H7M17 12h4.500" /><circle cx="12" cy="12" r="5" /><path d="M10.500 12v.01M13.500 12v.01" stroke-width="2.2" /></symbol>
     <symbol id="i-unfastened" viewBox="0 0 24 24"><path d="M2.500 12h6" /><circle cx="16.500" cy="12" r="5" /><path d="M15 12v.01M18 12v.01" stroke-width="2.2" /></symbol>
@@ -155,6 +156,7 @@
           <div class="dropdown-menu">
             <button class="menu-item menu-toggle" data-press="#btn-sim-toggle" aria-pressed="false">Simulate<svg class="check"><use href="#i-check" /></svg></button>
             <button class="menu-item" data-press="#btn-sim-arrange">Reset</button>
+            <button class="menu-item" data-press="#btn-auto-arrange">Auto arrange</button>
             <button class="menu-item menu-toggle" id="btn-fasten" title="Close or open every button, zipper and knot" hidden aria-pressed="false">Fastened<svg class="check"><use href="#i-check" /></svg></button>
             <div class="menu-field" id="pressure-field" title="Inflates pieces that are sewn together on every edge" hidden>
               <label for="inp-pressure">Pressure inside</label>
@@ -321,6 +323,7 @@
         <div class="pane-toolbar" data-pattern-only>
           <button id="btn-sim-toggle" class="btn toggle labelled" aria-label="Simulate" aria-pressed="false" title="Simulate"><svg class="when-off"><use href="#i-play" /></svg><svg class="when-on"><use href="#i-pause" /></svg><span>Simulate</span></button>
           <button id="btn-sim-arrange" class="btn labelled" aria-label="Reset" title="Reset: stop and put the pieces back around the body"><svg><use href="#i-reset" /></svg><span>Reset</span></button>
+          <button id="btn-auto-arrange" class="btn labelled" aria-label="Auto arrange" title="Auto arrange: undo moves made by hand in 3D and fit sleeves and legs to the mannequin"><svg><use href="#i-arrange" /></svg><span>Arrange</span></button>
           <button id="btn-grab3d" class="btn toggle labelled" aria-label="Pull cloth" aria-pressed="false" title="Pull cloth: drag the garment on the body"><svg><use href="#i-pull" /></svg><span>Pull cloth</span></button>
           <button id="btn-fasten3d" class="btn toggle labelled" data-press="#btn-fasten" aria-label="Fastened" aria-pressed="false" title="Fastened: close or open every button, zipper and knot" hidden><svg class="when-off"><use href="#i-unfastened" /></svg><svg class="when-on"><use href="#i-fastened" /></svg><span>Fastened</span></button>
           <button class="btn toggle icon pane-full" data-fullscreen="3d" aria-label="3D fullscreen" aria-pressed="false" title="3D fullscreen"><svg class="when-off"><use href="#i-full" /></svg><svg class="when-on"><use href="#i-small" /></svg></button>
@@ -546,6 +549,17 @@
       </div>
       <div class="library-list" id="fabric-choices" tabindex="0"></div>
       <div class="modal-footer"><button class="btn" id="btn-fabrics-page">Open Fabrics page</button></div>
+    </div>
+  </div>
+
+  <div id="arrange-modal" class="modal-backdrop" hidden>
+    <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="arrange-title" aria-describedby="arrange-text">
+      <div class="modal-header"><span id="arrange-title"></span></div>
+      <p class="modal-note" id="arrange-text"></p>
+      <div class="modal-footer">
+        <button class="btn" id="btn-arrange-cancel"></button>
+        <button class="btn primary" id="btn-arrange-ok">Auto arrange</button>
+      </div>
     </div>
   </div>
 

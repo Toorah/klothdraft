@@ -4,6 +4,7 @@ export const CHANGES: ReadonlyArray<{ date: string; items: readonly string[] }> 
   {
     date: '2026-12-27',
     items: [
+      'Auto arrange, above the 3D view, puts every piece back in place on the mannequin, sleeves and trouser legs included. It is also offered when you change the mannequin.',
       'Ties can be round cords: select a tie and turn on Round cord. Its thickness can be set there too.',
       'Lay out on fabric can do more: fold the fabric to cut left and right pieces together, match stripes or checks at the seams, drag pieces where you want them, and save the layout as a one-page plan. Your layout is kept with the pattern.',
       'Every example under New project has a text box that says which feature it shows, and where to find it or add it yourself. Text boxes under Marks hides it.',
