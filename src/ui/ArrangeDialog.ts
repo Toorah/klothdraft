@@ -1,5 +1,5 @@
 // Asks before Auto arrange: when its button is pressed, and when the pattern gets another mannequin.
-const TEXT = 'Moves made by hand in 3D will be replaced.';
+const TEXT = 'Moves made by hand in the 3D viewport will be replaced.';
 
 export function initArrangeDialog(onArrange: () => void): (newMannequin: boolean) => void {
   const byId = (id: string) => document.getElementById(id)!;
